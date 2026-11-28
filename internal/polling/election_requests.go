@@ -72,7 +72,7 @@ func ElectRequested(cands []Candidate, current []byte, approvedOnly bool) (out [
 	var ok []Candidate
 	seatShort := false
 	for _, c := range cands {
-		if !eligible(c) || !hasEvidence(c) || c.Foreign || c.AdminStopped || (approvedOnly && !c.Approved) {
+		if !eligible(c) || !hasEvidence(c) || c.AdminStopped || (approvedOnly && !c.Approved) {
 			continue
 		}
 		if !requestSeat(c) {
@@ -100,8 +100,6 @@ func ElectRequested(cands []Candidate, current []byte, approvedOnly bool) (out [
 // Decide is the election for one target. A target a local claimant holds keeps being polled as local, and the
 // requests ride on its readings. Otherwise a requested target goes to observers that take requests. Observers that
 // hold a target as requested but are not chosen are left out of the owners answer, which drops it on the device.
-// A foreign claimant cannot be relied on to keep polling, so it does not hold a requested target as local: it is
-// ranked behind the observers given the request, which keeps its readings counted.
 func Decide(in ElectionInput, cfg config.ResolvedPolling) Election {
 	approved := cfg.Authority == config.PollingAuthorityApproved
 	var local []Candidate
@@ -115,33 +113,14 @@ func Decide(in ElectionInput, cfg config.ResolvedPolling) Election {
 	}
 	if in.Requested {
 		hasLocal := false
-		var foreign []Candidate
 		for _, c := range local {
-			if eligible(c) && !c.Foreign {
+			if eligible(c) {
 				hasLocal = true
 				break
-			}
-			if c.Foreign {
-				foreign = append(foreign, c)
 			}
 		}
 		if !hasLocal {
 			out, wait := ElectRequested(in.RequestCands, in.Current, approved || cfg.RequestObservers != config.RequestObserversAll)
-			// A claimant whose mark was cleared between the two reads is already in out as a request observer.
-			chosen := map[string]bool{}
-			for _, a := range out {
-				chosen[string(a.Observer)] = true
-			}
-			for _, a := range Elect(foreign, in.Current) {
-				if chosen[string(a.Observer)] {
-					continue
-				}
-				a.Rank = len(out)
-				out = append(out, a)
-			}
-			if len(out) > 0 {
-				wait = ""
-			}
 			return Election{Assignments: out, WaitReason: wait}
 		}
 	}

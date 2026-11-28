@@ -303,11 +303,6 @@ type NodePollerClaim struct {
 	ReceivedAt      int64 `json:"receivedAt"` // epoch ms
 	Live            bool  `json:"live"`
 	AcceptsRequests bool  `json:"acceptsRequests"`
-	// Foreign is true when the poller follows another server: it ranks behind this server's own pollers and is
-	// never given a requested repeater.
-	Foreign bool `json:"foreign"`
-	// PollHost is the host of the server the poller says it follows, null when its firmware does not report it.
-	PollHost *string `json:"pollHost"`
 	// PollIntervalMinutes is how often the poller polls each target, null when its firmware does not report it.
 	PollIntervalMinutes *int            `json:"pollIntervalMinutes"`
 	Slots               NodePollerSlots `json:"slots"`

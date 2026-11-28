@@ -96,9 +96,6 @@ func TestPollingRejects(t *testing.T) {
 		"host with port":    {MQTTHosts: []string{"mqtt.example.net:443"}},
 		"host too long":     {MQTTHosts: []string{strings.Repeat("a", 64)}},
 		"empty host":        {MQTTHosts: []string{""}},
-		"five public hosts": {PublicHosts: []string{"a.b", "c.d", "e.f", "g.h", "i.j"}},
-		"public host url":   {PublicHosts: []string{"https://beacon.example.com"}},
-		"public host port":  {PublicHosts: []string{"beacon.example.com:8443"}},
 		"window under 30m":  {DirectWindow: duration{29 * time.Minute}},
 		"window over 24h":   {DirectWindow: duration{25 * time.Hour}},
 		"grace under 10m":   {Grace: duration{9 * time.Minute}},
@@ -131,15 +128,12 @@ func TestPollingAcceptsMinClientVersion(t *testing.T) {
 }
 
 func TestPollingLowercasesHosts(t *testing.T) {
-	r, err := PollingConfig{MQTTHosts: []string{"MQTT1.Meshcore.CA"}, PublicHosts: []string{"Beacon.Example.com"}}.Resolve()
+	r, err := PollingConfig{MQTTHosts: []string{"MQTT1.Meshcore.CA"}}.Resolve()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(r.MQTTHosts) != 1 || r.MQTTHosts[0] != "mqtt1.meshcore.ca" {
 		t.Fatalf("got %v", r.MQTTHosts)
-	}
-	if len(r.PublicHosts) != 1 || r.PublicHosts[0] != "beacon.example.com" {
-		t.Fatalf("got %v", r.PublicHosts)
 	}
 }
 

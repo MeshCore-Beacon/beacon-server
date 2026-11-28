@@ -14,10 +14,8 @@ import (
 // PollingConfig controls repeater polling. Bounds match the firmware clamps,
 // so a configured value is never silently changed on the device.
 type PollingConfig struct {
-	Enabled   bool     `yaml:"enabled"`
-	MQTTHosts []string `yaml:"mqtt_hosts"`
-	// PublicHosts are the hosts observers reach this server at (the host of their poll.url).
-	PublicHosts      []string `yaml:"public_hosts"`
+	Enabled          bool     `yaml:"enabled"`
+	MQTTHosts        []string `yaml:"mqtt_hosts"`
 	DirectWindow     duration `yaml:"direct_window"`     // default 1h
 	Grace            duration `yaml:"grace"`             // default 30m
 	MaxRequests      int      `yaml:"max_requests"`      // default 2
@@ -38,7 +36,6 @@ type PollingConfig struct {
 type ResolvedPolling struct {
 	Enabled          bool
 	MQTTHosts        []string // lowercased
-	PublicHosts      []string // lowercased; startup adds the accounts public host
 	DirectWindow     time.Duration
 	Grace            time.Duration
 	MaxRequests      int
@@ -142,15 +139,6 @@ func (p PollingConfig) Resolve() (ResolvedPolling, error) {
 		}
 		r.MQTTHosts = append(r.MQTTHosts, strings.ToLower(h))
 	}
-	if len(p.PublicHosts) > maxPollingHosts {
-		return ResolvedPolling{}, fmt.Errorf("polling.public_hosts: at most %d hosts", maxPollingHosts)
-	}
-	for _, h := range p.PublicHosts {
-		if !validPublicHost(h) {
-			return ResolvedPolling{}, fmt.Errorf("polling.public_hosts: %q must be a host name of letters, digits, dots or hyphens, with no scheme or port", h)
-		}
-		r.PublicHosts = append(r.PublicHosts, strings.ToLower(h))
-	}
 	if r.Enabled && len(r.MQTTHosts) == 0 {
 		return ResolvedPolling{}, fmt.Errorf("polling.mqtt_hosts: required when polling.enabled is true")
 	}
@@ -196,21 +184,6 @@ func (p PollingConfig) Resolve() (ResolvedPolling, error) {
 		r.ExcludedNodes = append(r.ExcludedNodes, b)
 	}
 	return r, nil
-}
-
-func validPublicHost(h string) bool {
-	if len(h) < 1 || len(h) > 253 {
-		return false
-	}
-	for i := 0; i < len(h); i++ {
-		c := h[i]
-		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '.', c == '-':
-		default:
-			return false
-		}
-	}
-	return true
 }
 
 func validPollingHost(h string) bool {

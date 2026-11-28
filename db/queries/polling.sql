@@ -1,41 +1,20 @@
 -- name: UpsertPollingClaim :execrows
 -- Applies only a claim newer than the stored one and received at least the claim interval after it, checked in
--- this statement so concurrent claims cannot both pass. Zero rows means it was ignored. A claim that may be foreign
--- is stored as foreign only when the observer has not asked since asked_after, read here so an ask that lands
--- first is never overwritten (both run under the observer's seat lock).
-INSERT INTO polling_claims (observer_public_key, observer_id, origin, client, policy_version, community, accepts_requests, request_slots, max_slots, poll_interval, poll_host, is_foreign, claimed_at, received_at)
+-- this statement so concurrent claims cannot both pass. Zero rows means it was ignored.
+INSERT INTO polling_claims (observer_public_key, observer_id, origin, client, policy_version, community, accepts_requests, request_slots, max_slots, poll_interval, claimed_at, received_at)
 VALUES (sqlc.arg(observer_public_key), sqlc.arg(observer_id), sqlc.arg(origin), sqlc.arg(client), sqlc.arg(policy_version),
         sqlc.arg(community), sqlc.arg(accepts_requests), sqlc.arg(request_slots), sqlc.narg(max_slots), sqlc.narg(poll_interval),
-        sqlc.arg(poll_host),
-        sqlc.arg(may_be_foreign)::boolean AND NOT EXISTS (
-            SELECT 1 FROM polling_asks a
-            WHERE a.observer_public_key = sqlc.arg(observer_public_key) AND a.asked_at >= sqlc.arg(asked_after)::timestamptz),
         sqlc.arg(claimed_at), sqlc.arg(received_at))
 ON CONFLICT (observer_public_key) DO UPDATE SET
     observer_id = EXCLUDED.observer_id, origin = EXCLUDED.origin, client = EXCLUDED.client,
     policy_version = EXCLUDED.policy_version, community = EXCLUDED.community,
     accepts_requests = EXCLUDED.accepts_requests, request_slots = EXCLUDED.request_slots,
     max_slots = EXCLUDED.max_slots, poll_interval = EXCLUDED.poll_interval,
-    poll_host = EXCLUDED.poll_host, is_foreign = EXCLUDED.is_foreign,
     claimed_at = EXCLUDED.claimed_at, received_at = EXCLUDED.received_at
 WHERE EXCLUDED.claimed_at > polling_claims.claimed_at AND polling_claims.received_at <= sqlc.arg(previous_received_by);
 
 -- name: PollingClaimReceivedAt :one
 SELECT received_at FROM polling_claims WHERE observer_public_key = $1;
-
--- name: RecordPollingAsk :execrows
--- Only for a key that is an observer here, so the open policy route cannot fill the table.
-INSERT INTO polling_asks (observer_public_key, asked_at)
-SELECT sqlc.arg(observer_public_key)::bytea, sqlc.arg(asked_at)::timestamptz
-WHERE EXISTS (SELECT 1 FROM observers o WHERE o.public_key = sqlc.arg(observer_public_key)::bytea)
-ON CONFLICT (observer_public_key) DO UPDATE SET asked_at = GREATEST(polling_asks.asked_at, EXCLUDED.asked_at);
-
--- name: ClearForeignClaim :exec
--- An observer that asks this server follows it. Run under LockPollingSeats, like the claim it changes.
-UPDATE polling_claims SET is_foreign = false WHERE observer_public_key = $1 AND is_foreign;
-
--- name: DeleteOldPollingAsks :exec
-DELETE FROM polling_asks WHERE asked_at < $1;
 
 -- name: IsPollerKey :one
 SELECT EXISTS (SELECT 1 FROM polling_claims WHERE observer_public_key = $1);
@@ -108,7 +87,7 @@ ORDER BY target_public_key;
 
 -- name: ListPollingCandidates :many
 -- Evidence: zero-hop adverts of the target this observer heard since $3, with missing signal (0/0) left out. mean_snr is 0 when n is 0.
-SELECT c.observer_public_key, c.claimed_snr, c.state, c.misses, c.requested, cl.is_foreign,
+SELECT c.observer_public_key, c.claimed_snr, c.state, c.misses, c.requested,
        COALESCE(po.blocked, false) AS blocked, COALESCE(po.approved, false) AS approved,
        ev.n AS evidence_count, ev.mean_snr AS evidence_snr
 FROM polling_candidates c
@@ -196,7 +175,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7);
 -- name: ListRequestCandidates :many
 -- Observers that could take a requested target: a live claim that accepts requests and zero-hop advert evidence for
 -- the target since first_heard_at (missing signal 0/0 left out). They need not name the target in their claim: a
--- device learns of a requested target from the owners answer, so a foreign claim, which never asks, is left out. held counts the requested targets the claim names;
+-- device learns of a requested target from the owners answer. held counts the requested targets the claim names;
 -- seats_elsewhere counts this observer's requested assignments to other still-requested targets whose oldest request
 -- is older than this target's, so seats go to the oldest requests first.
 WITH me AS (
@@ -228,7 +207,7 @@ CROSS JOIN me
 JOIN ev ON ev.observer_id = cl.observer_id AND ev.n > 0
 LEFT JOIN polling_candidates c ON c.observer_public_key = cl.observer_public_key AND c.target_public_key = sqlc.arg(target_public_key)
 LEFT JOIN polling_observers po ON po.observer_public_key = cl.observer_public_key
-WHERE cl.accepts_requests AND NOT cl.is_foreign AND cl.received_at > sqlc.arg(received_after)
+WHERE cl.accepts_requests AND cl.received_at > sqlc.arg(received_after)
 ORDER BY cl.observer_public_key;
 
 -- name: PollingOwnerRows :many
@@ -453,7 +432,7 @@ ORDER BY a.rank, o.id;
 -- delivered for the target, trusted or not. name is '' when the target has no node row or name.
 WITH cl AS MATERIALIZED (
     SELECT p.observer_public_key, p.received_at, p.accepts_requests, p.request_slots::int AS request_slots,
-           p.max_slots, p.poll_interval, p.poll_host, p.is_foreign,
+           p.max_slots, p.poll_interval,
            (SELECT count(*) FROM repeater_readings r
             WHERE r.observer_public_key = p.observer_public_key AND r.received_at > sqlc.arg(readings_after))::int AS readings,
            (SELECT count(*) FROM polling_assignments x
@@ -464,8 +443,7 @@ WITH cl AS MATERIALIZED (
     FROM polling_claims p
     WHERE p.observer_public_key = sqlc.arg(observer_public_key)
 )
-SELECT cl.received_at, cl.accepts_requests, cl.request_slots, cl.max_slots, cl.poll_interval, cl.poll_host, cl.is_foreign,
-       cl.readings, cl.pending_seats,
+SELECT cl.received_at, cl.accepts_requests, cl.request_slots, cl.max_slots, cl.poll_interval, cl.readings, cl.pending_seats,
        c.target_public_key, c.requested, c.state, c.misses, c.last_attempt, c.last_ok, c.claimed_snr,
        a.rank, a.evidence_snr, COALESCE(a.evidence_count, 0)::int AS evidence_count,
        n.id AS node_id, COALESCE(n.name, '')::text AS name,

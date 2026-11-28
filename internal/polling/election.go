@@ -25,8 +25,6 @@ type Candidate struct {
 	Misses        int
 	Blocked       bool
 	Approved      bool // set by the operator; only matters with polling.authority = approved
-	// Foreign is true when the observer follows another server: it ranks behind every observer that follows this one.
-	Foreign bool
 	// Requested is true when the claim names the target as a requested one (not a local target).
 	Requested bool
 	// The rest is only read for a requested target (see ElectRequested).
@@ -66,14 +64,10 @@ func failingCand(c Candidate) bool { return c.Misses >= MissLimit }
 
 func hasEvidence(c Candidate) bool { return c.EvidenceSNR != nil }
 
-// better reports whether a ranks ahead of b: an observer that follows this server before a foreign one, then
-// evidence before none, then healthy before failing, then evidence SNR
+// better reports whether a ranks ahead of b: evidence before none, then healthy before failing, then evidence SNR
 // and count, or claimed SNR for those without, with the key bytes last. Evidence leads so an observer Beacon has
 // never heard the repeater through cannot outrank one it has.
 func better(a, b Candidate) bool {
-	if a.Foreign != b.Foreign {
-		return !a.Foreign
-	}
 	if hasEvidence(a) != hasEvidence(b) {
 		return hasEvidence(a)
 	}
@@ -142,13 +136,10 @@ func bestOther(ranked []Candidate, ci int) Candidate {
 	return ranked[0]
 }
 
-// displaced reports whether the best other candidate takes a healthy current's slot. A foreign poller always gives
-// way to an observer that follows this server, and never takes its slot. Evidence beats no evidence
+// displaced reports whether the best other candidate takes a healthy current's slot. Evidence beats no evidence
 // even when failing; within the evidence group a failing challenger never displaces and hysteresis applies.
 func displaced(cur, best Candidate) bool {
 	switch {
-	case cur.Foreign != best.Foreign:
-		return cur.Foreign
 	case !hasEvidence(best):
 		return false
 	case !hasEvidence(cur):

@@ -9,9 +9,7 @@ import (
 	"encoding/hex"
 	"io"
 	"log/slog"
-	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/MeshCore-Beacon/beacon-server/internal/config"
@@ -29,13 +27,6 @@ const (
 	ReadingsPerObserverPerHour = 120
 
 	readingFutureMax = time.Minute
-
-	// AskWindow is how long after an observer last asked for its policy or owners answer it counts as following
-	// this server. The firmware asks far more often than this.
-	AskWindow = 6 * time.Hour
-	// askWriteEvery bounds how often one observer's ask is written.
-	askWriteEvery = 10 * time.Minute
-	maxAskCache   = 20000
 )
 
 // Store is what the service needs from the database. The time parameters named
@@ -60,12 +51,6 @@ type Store interface {
 	PollingState(ctx context.Context) (paused bool, pausedUntil *time.Time, excluded [][]byte, err error)
 }
 
-// AskStore records that an observer asked for its policy or owners answer. recorded is false when the key is not
-// an observer here.
-type AskStore interface {
-	RecordPollingAsk(ctx context.Context, observer []byte, at time.Time) (recorded bool, err error)
-}
-
 // Service takes in claims and readings, runs the election and answers the firmware's questions.
 type Service struct {
 	store Store
@@ -76,10 +61,6 @@ type Service struct {
 	reqs   RequestedStore
 	sealer *Sealer
 	rnd    io.Reader
-	// asks is nil when asks are not recorded; asked holds when each observer's ask was last written.
-	asks  AskStore
-	askMu sync.Mutex
-	asked map[string]time.Time
 }
 
 func NewService(store Store, cfg config.ResolvedPolling, now func() time.Time, log *slog.Logger) *Service {
@@ -90,47 +71,6 @@ func NewService(store Store, cfg config.ResolvedPolling, now func() time.Time, l
 // envelopes. Call it before the service takes traffic.
 func (s *Service) SetRequests(st RequestedStore, sealer *Sealer) {
 	s.reqs, s.sealer, s.rnd = st, sealer, rand.Reader
-}
-
-// SetAsks turns on recording of who asks for a policy or owners answer. Call it before the service takes traffic.
-func (s *Service) SetAsks(st AskStore) {
-	s.asks, s.asked = st, map[string]time.Time{}
-}
-
-// noteAsk records the caller's ask, at most once per askWriteEvery. A failure only delays the record.
-func (s *Service) noteAsk(ctx context.Context, observer []byte) {
-	if s.asks == nil {
-		return
-	}
-	now, key := s.now(), string(observer)
-	// The entry is taken before the write, so asks that arrive together write once.
-	s.askMu.Lock()
-	if last, ok := s.asked[key]; ok && now.Sub(last) < askWriteEvery {
-		s.askMu.Unlock()
-		return
-	}
-	if len(s.asked) >= maxAskCache {
-		clear(s.asked)
-	}
-	s.asked[key] = now
-	s.askMu.Unlock()
-	recorded, err := s.asks.RecordPollingAsk(ctx, observer, now)
-	if err != nil {
-		s.log.Warn("polling ask record", "observer", short(observer), "err", err)
-	}
-	if err != nil || !recorded {
-		s.askMu.Lock()
-		if s.asked[key].Equal(now) {
-			delete(s.asked, key)
-		}
-		s.askMu.Unlock()
-	}
-}
-
-// mayBeForeign reports whether the claim leaves it open that its observer follows another server: it does not name
-// one of this server's hosts. The store then checks for a recent ask. Without recorded asks nobody is foreign.
-func (s *Service) mayBeForeign(c Claim) bool {
-	return s.asks != nil && (c.PollHost == "" || !slices.Contains(s.cfg.PublicHosts, c.PollHost))
 }
 
 // short is the only form of an observer key that reaches the logs.
@@ -215,7 +155,6 @@ func (s *Service) HandleClaim(ctx context.Context, topicPubkeyHex string, raw []
 		s.log.Warn("polling observer id", "observer", obs, "err", err)
 		return
 	}
-	c.MayBeForeign, c.AskedAfter = s.mayBeForeign(c), now.Add(-AskWindow)
 	// With requests on, the claim's reports are stored with it, so a failed one leaves the claim out and the
 	// device's next claim, which repeats it, is taken.
 	var applied bool
@@ -311,9 +250,6 @@ func (s *Service) Policy(ctx context.Context, c Caller) (Policy, error) {
 			return Policy{}, err
 		}
 		c.Blocked = blocked
-		if !blocked {
-			s.noteAsk(ctx, c.Observer)
-		}
 	}
 	return BuildPolicy(s.cfg, rt, c, s.now()), nil
 }

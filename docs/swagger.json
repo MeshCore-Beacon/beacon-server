@@ -9378,16 +9378,8 @@
                 "acceptsRequests": {
                     "type": "boolean"
                 },
-                "foreign": {
-                    "description": "Foreign is true when the poller follows another server: it ranks behind this server's own pollers and is\nnever given a requested repeater.",
-                    "type": "boolean"
-                },
                 "live": {
                     "type": "boolean"
-                },
-                "pollHost": {
-                    "description": "PollHost is the host of the server the poller says it follows, null when its firmware does not report it.",
-                    "type": "string"
                 },
                 "pollIntervalMinutes": {
                     "description": "PollIntervalMinutes is how often the poller polls each target, null when its firmware does not report it.",

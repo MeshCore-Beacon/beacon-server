@@ -76,8 +76,6 @@ type Querier interface {
 	// Exact check of every packet with an observation in (after_id, through_id]: site rows the observations imply
 	// and the table lacks, rows whose hearing time or packet columns differ, and rows no observation backs.
 	CheckPacketSitesSlice(ctx context.Context, arg CheckPacketSitesSliceParams) (CheckPacketSitesSliceRow, error)
-	// An observer that asks this server follows it. Run under LockPollingSeats, like the claim it changes.
-	ClearForeignClaim(ctx context.Context, observerPublicKey []byte) error
 	// Run under LockPollingTarget.
 	ClearNoPasswordBlocked(ctx context.Context, targetPublicKey []byte) (int64, error)
 	// Keeps fetch timing so re-enabling still respects backoff; the ETag goes with the rows.
@@ -151,7 +149,6 @@ type Querier interface {
 	// Deletes one bounded cohort (observations cascade). SKIP LOCKED leaves packets an in-flight
 	// observation insert holds. raw_deleted_before tells the rollup which hours lost raw rows.
 	DeleteOldPackets(ctx context.Context, arg DeleteOldPacketsParams) (int64, error)
-	DeleteOldPollingAsks(ctx context.Context, askedAt pgtype.Timestamptz) error
 	// Bumps coverage when hours go, so cached responses that included them are not reused.
 	DeleteOldRollups(ctx context.Context, cutoff pgtype.Timestamptz) error
 	DeleteOldServedVersions(ctx context.Context, servedAt pgtype.Timestamptz) error
@@ -619,7 +616,7 @@ type Querier interface {
 	ListRepeaterSources(ctx context.Context) ([]MeshmapperRepeaterSource, error)
 	// Observers that could take a requested target: a live claim that accepts requests and zero-hop advert evidence for
 	// the target since first_heard_at (missing signal 0/0 left out). They need not name the target in their claim: a
-	// device learns of a requested target from the owners answer, so a foreign claim, which never asks, is left out. held counts the requested targets the claim names;
+	// device learns of a requested target from the owners answer. held counts the requested targets the claim names;
 	// seats_elsewhere counts this observer's requested assignments to other still-requested targets whose oldest request
 	// is older than this target's, so seats go to the oldest requests first.
 	ListRequestCandidates(ctx context.Context, arg ListRequestCandidatesParams) ([]ListRequestCandidatesRow, error)
@@ -773,8 +770,6 @@ type Querier interface {
 	// Keep 16 adverts, including the INSERT's row. Sibling CTEs share a snapshot:
 	// the table scan alone cannot see the new row. A conflict returns no extra row.
 	RecordClockDrift(ctx context.Context, arg RecordClockDriftParams) error
-	// Only for a key that is an observer here, so the open policy route cannot fill the table.
-	RecordPollingAsk(ctx context.Context, arg RecordPollingAskParams) (int64, error)
 	// Written on every owners answer that lists the target, so it only touches the row when the version changed or the
 	// last write is an hour old.
 	RecordServedVersion(ctx context.Context, arg RecordServedVersionParams) error
@@ -1000,9 +995,7 @@ type Querier interface {
 	// can't miss a stored packet. 'TRACE' > 'PING'; the longest path keeps the best payload.
 	UpsertPacket(ctx context.Context, arg UpsertPacketParams) (UpsertPacketRow, error)
 	// Applies only a claim newer than the stored one and received at least the claim interval after it, checked in
-	// this statement so concurrent claims cannot both pass. Zero rows means it was ignored. A claim that may be foreign
-	// is stored as foreign only when the observer has not asked since asked_after, read here so an ask that lands
-	// first is never overwritten (both run under the observer's seat lock).
+	// this statement so concurrent claims cannot both pass. Zero rows means it was ignored.
 	UpsertPollingClaim(ctx context.Context, arg UpsertPollingClaimParams) (int64, error)
 	UpsertRegion(ctx context.Context, arg UpsertRegionParams) (int32, error)
 	// ============================================================

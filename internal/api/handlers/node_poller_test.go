@@ -47,7 +47,7 @@ func TestGetNodePoller_Shape(t *testing.T) {
 		}, nil
 	}}
 	w := nodePollerGet(t, sr, uuid.NewString())
-	want := `{"claim":{"receivedAt":1795800000000,"live":true,"acceptsRequests":true,"foreign":false,"pollHost":null,"pollIntervalMinutes":60,` +
+	want := `{"claim":{"receivedAt":1795800000000,"live":true,"acceptsRequests":true,"pollIntervalMinutes":60,` +
 		`"slots":{"max":8,"used":2,"own":1,"requested":1,"free":3}},"readings24h":212,"targets":[` +
 		`{"nodeId":"` + node.String() + `","publicKey":"` + keyA + `","name":"Ridge","requested":false,"role":"poller","rank":0,` +
 		`"state":"ok","misses":0,"lastAttempt":1795799000000,"lastOk":1795799000000,"claimedSnr":9.5,"evidenceSnr":8.1,` +
