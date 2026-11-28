@@ -36,7 +36,13 @@ type Claim struct {
 	RequestSlots    int
 	MaxSlots        *int // the device's target limit, nil when it does not say
 	PollInterval    *int // minutes between polls of a target, nil when it does not say
-	Nodes           []ClaimNode
+	// PollHost is the host of the server the device asks for its policy, "" when its firmware does not say.
+	PollHost string
+	// MayBeForeign is set by the service: the claim does not name this server, so it is stored as foreign unless
+	// the observer asked this server since AskedAfter.
+	MayBeForeign bool
+	AskedAfter   time.Time
+	Nodes        []ClaimNode
 }
 
 type ClaimNode struct {
@@ -86,6 +92,7 @@ type claimWire struct {
 	RequestSlots    wireInt         `json:"request_slots"`
 	MaxSlots        wireInt         `json:"max_slots"`
 	PollInterval    wireInt         `json:"poll_interval"`
+	PollURL         string          `json:"poll_url"`
 	Nodes           []claimNodeWire `json:"nodes"`
 }
 
@@ -183,6 +190,30 @@ func cleanText(s string) string {
 	return strings.ReplaceAll(strings.ToValidUTF8(s, "�"), "\x00", "")
 }
 
+// pollHost takes the lowercase host out of a poll_url, which is a site URL or a bare host. Anything else is "".
+func pollHost(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if i := strings.Index(s, "://"); i >= 0 {
+		s = s[i+3:]
+	}
+	if i := strings.IndexAny(s, "/?#"); i >= 0 {
+		s = s[:i]
+	}
+	if i := strings.LastIndexByte(s, ':'); i >= 0 {
+		s = s[:i]
+	}
+	if len(s) == 0 || len(s) > 253 {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '.' && c != '-' {
+			return ""
+		}
+	}
+	return s
+}
+
 func hexN(name, s string, n int) ([]byte, error) {
 	if len(s) != n*2 {
 		return nil, fmt.Errorf("%s: want %d hex chars", name, n*2)
@@ -257,6 +288,7 @@ func ParseClaim(raw []byte) (Claim, error) {
 		PolicyVersion:   cleanText(w.PolicyVersion),
 		Community:       w.Community,
 		AcceptsRequests: w.AcceptsRequests,
+		PollHost:        pollHost(w.PollURL),
 		Nodes:           make([]ClaimNode, 0, len(w.Nodes)),
 	}
 	limit := MaxRequestSlots

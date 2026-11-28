@@ -538,6 +538,11 @@ type PollingAdminStop struct {
 	ReportedAt        pgtype.Timestamptz `json:"reported_at"`
 }
 
+type PollingAsk struct {
+	ObserverPublicKey []byte             `json:"observer_public_key"`
+	AskedAt           pgtype.Timestamptz `json:"asked_at"`
+}
+
 type PollingAssignment struct {
 	TargetPublicKey   []byte             `json:"target_public_key"`
 	ObserverPublicKey []byte             `json:"observer_public_key"`
@@ -573,6 +578,8 @@ type PollingClaim struct {
 	ReceivedAt        pgtype.Timestamptz `json:"received_at"`
 	MaxSlots          *int16             `json:"max_slots"`
 	PollInterval      *int32             `json:"poll_interval"`
+	PollHost          string             `json:"poll_host"`
+	IsForeign         bool               `json:"is_foreign"`
 }
 
 type PollingObserver struct {

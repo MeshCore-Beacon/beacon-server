@@ -23,6 +23,7 @@ import (
 type fakeClaim struct {
 	ts, recv time.Time
 	nodes    map[string]ClaimNode
+	foreign  bool
 }
 
 type fakeReading struct {
@@ -49,6 +50,27 @@ type fakeStore struct {
 	electCalls  map[string]int // target hex -> ReplacePollingAssignments calls
 	idCalls     int
 	targetsFail map[string]bool
+	asks        map[string]time.Time // observer hex -> last ask
+	askWrites   int
+	known       map[string]bool // nil: every key is an observer
+}
+
+func (f *fakeStore) RecordPollingAsk(_ context.Context, obs []byte, at time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	k := hex.EncodeToString(obs)
+	if f.known != nil && !f.known[k] {
+		return false, nil
+	}
+	if f.asks == nil {
+		f.asks = map[string]time.Time{}
+	}
+	f.asks[k] = at
+	f.askWrites++
+	if c := f.claims[k]; c != nil {
+		c.foreign = false
+	}
+	return true, nil
 }
 
 func newFakeStore() *fakeStore {
@@ -82,7 +104,9 @@ func (f *fakeStore) ReplacePollingClaim(_ context.Context, c Claim, _ uuid.UUID,
 	if old != nil && !c.Timestamp.After(old.ts) {
 		return false, nil
 	}
-	fc := &fakeClaim{ts: c.Timestamp, recv: at, nodes: map[string]ClaimNode{}}
+	asked, ok := f.asks[hx(c.Observer)]
+	fc := &fakeClaim{ts: c.Timestamp, recv: at, nodes: map[string]ClaimNode{},
+		foreign: c.MayBeForeign && !(ok && !asked.Before(c.AskedAfter))}
 	for _, n := range c.Nodes {
 		fc.nodes[hx(n.Target)] = n
 	}
@@ -164,7 +188,7 @@ func (f *fakeStore) candidates(target []byte, after time.Time) []Candidate {
 		}
 		b, _ := hex.DecodeString(obs)
 		n := f.claims[obs].nodes[hx(target)]
-		cand := Candidate{Observer: b, Blocked: f.blocked[obs], Approved: f.approved[obs],
+		cand := Candidate{Observer: b, Blocked: f.blocked[obs], Approved: f.approved[obs], Foreign: f.claims[obs].foreign,
 			ClaimedSNR: n.ClaimedSNR, State: n.State, Misses: n.Misses}
 		if v, ok := f.evidence[obs]; ok {
 			cand.EvidenceSNR = &v

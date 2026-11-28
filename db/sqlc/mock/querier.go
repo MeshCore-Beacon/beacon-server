@@ -470,6 +470,20 @@ func (mr *MockQuerierMockRecorder) CheckPacketSitesSlice(ctx, arg any) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CheckPacketSitesSlice", reflect.TypeOf((*MockQuerier)(nil).CheckPacketSitesSlice), ctx, arg)
 }
 
+// ClearForeignClaim mocks base method.
+func (m *MockQuerier) ClearForeignClaim(ctx context.Context, observerPublicKey []byte) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClearForeignClaim", ctx, observerPublicKey)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ClearForeignClaim indicates an expected call of ClearForeignClaim.
+func (mr *MockQuerierMockRecorder) ClearForeignClaim(ctx, observerPublicKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClearForeignClaim", reflect.TypeOf((*MockQuerier)(nil).ClearForeignClaim), ctx, observerPublicKey)
+}
+
 // ClearNoPasswordBlocked mocks base method.
 func (m *MockQuerier) ClearNoPasswordBlocked(ctx context.Context, targetPublicKey []byte) (int64, error) {
 	m.ctrl.T.Helper()
@@ -1008,6 +1022,20 @@ func (m *MockQuerier) DeleteOldPackets(ctx context.Context, arg db.DeleteOldPack
 func (mr *MockQuerierMockRecorder) DeleteOldPackets(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteOldPackets", reflect.TypeOf((*MockQuerier)(nil).DeleteOldPackets), ctx, arg)
+}
+
+// DeleteOldPollingAsks mocks base method.
+func (m *MockQuerier) DeleteOldPollingAsks(ctx context.Context, askedAt pgtype.Timestamptz) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteOldPollingAsks", ctx, askedAt)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteOldPollingAsks indicates an expected call of DeleteOldPollingAsks.
+func (mr *MockQuerierMockRecorder) DeleteOldPollingAsks(ctx, askedAt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteOldPollingAsks", reflect.TypeOf((*MockQuerier)(nil).DeleteOldPollingAsks), ctx, askedAt)
 }
 
 // DeleteOldRollups mocks base method.
@@ -4996,6 +5024,21 @@ func (m *MockQuerier) RecordClockDrift(ctx context.Context, arg db.RecordClockDr
 func (mr *MockQuerierMockRecorder) RecordClockDrift(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordClockDrift", reflect.TypeOf((*MockQuerier)(nil).RecordClockDrift), ctx, arg)
+}
+
+// RecordPollingAsk mocks base method.
+func (m *MockQuerier) RecordPollingAsk(ctx context.Context, arg db.RecordPollingAskParams) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RecordPollingAsk", ctx, arg)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// RecordPollingAsk indicates an expected call of RecordPollingAsk.
+func (mr *MockQuerierMockRecorder) RecordPollingAsk(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordPollingAsk", reflect.TypeOf((*MockQuerier)(nil).RecordPollingAsk), ctx, arg)
 }
 
 // RecordServedVersion mocks base method.

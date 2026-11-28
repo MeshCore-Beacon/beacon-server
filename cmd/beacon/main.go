@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -520,13 +522,20 @@ func main() {
 		slog.Error("invalid polling configuration", "component", "startup", "error", err)
 		os.Exit(1)
 	}
+	// The web app's host is the usual poll.url host too; a claim naming it follows this server.
+	if resolvedAccounts.PublicURL != nil {
+		if h := strings.ToLower(resolvedAccounts.PublicURL.Hostname()); h != "" && !slices.Contains(resolvedPolling.PublicHosts, h) {
+			resolvedPolling.PublicHosts = append(resolvedPolling.PublicHosts, h)
+		}
+	}
 	maintStore.SetPollingEnabled(resolvedPolling.Enabled) // alerts read it: with polling off, telemetry rules go inactive
-	slog.Info("repeater polling", "component", "startup", "enabled", resolvedPolling.Enabled, "mqtt_hosts", len(resolvedPolling.MQTTHosts), "hosts", resolvedPolling.MQTTHosts)
+	slog.Info("repeater polling", "component", "startup", "enabled", resolvedPolling.Enabled, "mqtt_hosts", len(resolvedPolling.MQTTHosts), "hosts", resolvedPolling.MQTTHosts, "public_hosts", resolvedPolling.PublicHosts)
 	var pollingSvc *polling.Service
 	var guestPolling handlers.GuestPolling // stays an untyped nil unless polling is on
 	if resolvedPolling.Enabled {
 		if mode.Ingest {
 			pollingSvc = polling.NewService(ingestStore, resolvedPolling, time.Now, slog.Default())
+			pollingSvc.SetAsks(maintStore)
 			broker1.SetPolling(pollingSvc)
 			broker2.SetPolling(pollingSvc)
 			guestPolling = pollingSvc

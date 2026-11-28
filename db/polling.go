@@ -134,6 +134,7 @@ func (s *Store) ReplacePollingClaimReporting(ctx context.Context, c polling.Clai
 			Origin: clipText(c.Origin, 128), Client: clipText(c.Client, 128), PolicyVersion: clipText(c.PolicyVersion, 32),
 			Community: c.Community, AcceptsRequests: c.AcceptsRequests, RequestSlots: int16(c.RequestSlots),
 			MaxSlots: claimMaxSlots(c), PollInterval: claimPollInterval(c),
+			PollHost: c.PollHost, MayBeForeign: c.MayBeForeign, AskedAfter: ts(c.AskedAfter),
 			ClaimedAt: ts(c.Timestamp), ReceivedAt: ts(receivedAt),
 			PreviousReceivedBy: ts(receivedAt.Add(-polling.ClaimMinInterval)),
 		})
@@ -164,6 +165,26 @@ func (s *Store) ReplacePollingClaimReporting(ctx context.Context, c polling.Clai
 		return nil
 	})
 	return applied, err
+}
+
+// RecordPollingAsk notes that the observer asked at the given time and, since asking means it follows this server,
+// clears the foreign mark on its stored claim. recorded is false when the key is not an observer here. It takes
+// the observer's seat lock, as a claim and a requested election do, so neither sees the mark change under it.
+func (s *Store) RecordPollingAsk(ctx context.Context, observer []byte, at time.Time) (bool, error) {
+	recorded := false
+	err := s.pollTx(ctx, func(q *sqlc.Queries) error {
+		recorded = false
+		if err := q.LockPollingSeats(ctx, observer); err != nil {
+			return err
+		}
+		n, err := q.RecordPollingAsk(ctx, sqlc.RecordPollingAskParams{ObserverPublicKey: observer, AskedAt: ts(at)})
+		if err != nil || n == 0 {
+			return err
+		}
+		recorded = true
+		return q.ClearForeignClaim(ctx, observer)
+	})
+	return recorded, err
 }
 
 // lockTargets takes the target locks in key order.
@@ -259,7 +280,8 @@ func listPollingCandidates(ctx context.Context, q sqlc.Querier, target []byte, r
 	out := make([]polling.Candidate, 0, len(rows))
 	for _, r := range rows {
 		c := polling.Candidate{Observer: r.ObserverPublicKey, EvidenceCount: int(r.EvidenceCount),
-			ClaimedSNR: r.ClaimedSnr, State: r.State, Misses: int(r.Misses), Blocked: r.Blocked, Approved: r.Approved, Requested: r.Requested}
+			ClaimedSNR: r.ClaimedSnr, State: r.State, Misses: int(r.Misses), Blocked: r.Blocked, Approved: r.Approved, Requested: r.Requested,
+			Foreign: r.IsForeign}
 		if r.EvidenceCount > 0 {
 			v := r.EvidenceSnr
 			c.EvidenceSNR = &v
@@ -580,6 +602,10 @@ func (s *Store) DeleteExpiredPolling(ctx context.Context, claimsBefore, readings
 	if err := s.q.DeleteExpiredPollingClaims(ctx, ts(claimsBefore)); err != nil {
 		return err
 	}
+	// An ask this old decides nothing; claimsBefore is a day back, well past polling.AskWindow.
+	if err := s.q.DeleteOldPollingAsks(ctx, ts(claimsBefore)); err != nil {
+		return err
+	}
 	orphans, err := s.q.ListOrphanPollingTargets(ctx)
 	if err != nil {
 		return err
@@ -873,6 +899,11 @@ func (s *Store) GetNodePoller(ctx context.Context, nodeID uuid.UUID) (*api.NodeP
 	}
 	out.Claim = &api.NodePollerClaim{
 		ReceivedAt: cl.ReceivedAt.Time.UnixMilli(), Live: live, AcceptsRequests: cl.AcceptsRequests, Slots: slots,
+		Foreign: cl.IsForeign,
+	}
+	if cl.PollHost != "" {
+		h := cl.PollHost
+		out.Claim.PollHost = &h
 	}
 	if cl.PollInterval != nil {
 		n := int(*cl.PollInterval)
