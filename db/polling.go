@@ -129,10 +129,15 @@ func (s *Store) ReplacePollingClaimReporting(ctx context.Context, c polling.Clai
 		if err := lockTargets(ctx, q, keys); err != nil {
 			return err
 		}
+		if ok, err := admitClaim(ctx, q, c, receivedAt, true); err != nil || !ok {
+			return err
+		}
 		n, err := q.UpsertPollingClaim(ctx, sqlc.UpsertPollingClaimParams{
 			ObserverPublicKey: c.Observer, ObserverID: observerID,
 			Origin: clipText(c.Origin, 128), Client: clipText(c.Client, 128), PolicyVersion: clipText(c.PolicyVersion, 32),
 			Community: c.Community, AcceptsRequests: c.AcceptsRequests, RequestSlots: int16(c.RequestSlots),
+			MaxSlots: claimMaxSlots(c), PollInterval: claimPollInterval(c),
+			PollHost: clipText(c.PollHost, 255), Signed: c.Signed, ClaimPolicy: c.Policy,
 			ClaimedAt: ts(c.Timestamp), ReceivedAt: ts(receivedAt),
 			PreviousReceivedBy: ts(receivedAt.Add(-polling.ClaimMinInterval)),
 		})
@@ -140,6 +145,10 @@ func (s *Store) ReplacePollingClaimReporting(ctx context.Context, c polling.Clai
 			return err
 		}
 		applied = true
+		// A claim of this server's own replaces any foreign one the observer had.
+		if _, err := q.DeleteForeignClaim(ctx, c.Observer); err != nil {
+			return err
+		}
 		if err := q.DeletePollingCandidates(ctx, c.Observer); err != nil {
 			return err
 		}
@@ -163,6 +172,123 @@ func (s *Store) ReplacePollingClaimReporting(ctx context.Context, c polling.Clai
 		return nil
 	})
 	return applied, err
+}
+
+// admitClaim reads what the observer has stored, own and foreign, and asks polling.AdmitClaim whether c may
+// replace it. Call it under the observer's seat lock.
+func admitClaim(ctx context.Context, q *sqlc.Queries, c polling.Claim, receivedAt time.Time, own bool) (bool, error) {
+	rows, err := q.ObserverClaimRows(ctx, c.Observer)
+	if err != nil {
+		return false, err
+	}
+	stored := make([]polling.StoredClaim, len(rows))
+	for i, r := range rows {
+		stored[i] = polling.StoredClaim{Foreign: r.IsForeign, ClaimedAt: r.ClaimedAt.Time, ReceivedAt: r.ReceivedAt.Time, Signed: r.Signed}
+	}
+	return polling.AdmitClaim(c, own, receivedAt, stored), nil
+}
+
+// ReplaceForeignClaim stores the claim as one from an observer this server does not manage and takes the
+// observer out of every election: its own claim goes, and so does each assignment it held, with the ranks closed
+// up and the requests of those targets set to follow what is left. affected lists those targets for the caller to
+// elect again. It holds the observer's seat lock, as a claim of its own and a requested election do, and the locks
+// of every target it touches or names, so neither an election nor a request being made for one of them sees it
+// half done.
+func (s *Store) ReplaceForeignClaim(ctx context.Context, c polling.Claim, observerID uuid.UUID, receivedAt time.Time) (bool, [][]byte, error) {
+	applied := false
+	var affected [][]byte
+	err := s.pollTx(ctx, func(q *sqlc.Queries) error {
+		applied, affected = false, nil
+		if err := q.LockPollingSeats(ctx, c.Observer); err != nil {
+			return err
+		}
+		// With the seat lock held no requested election can hand this observer another target, and an ordinary
+		// one only assigns targets its claim already names, so this list is complete.
+		held, err := q.ListObserverPollingTargets(ctx, c.Observer)
+		if err != nil {
+			return err
+		}
+		keys := append([][]byte{}, held...)
+		for _, n := range c.Nodes {
+			keys = append(keys, n.Target)
+		}
+		if err := lockTargets(ctx, q, keys); err != nil {
+			return err
+		}
+		if ok, err := admitClaim(ctx, q, c, receivedAt, false); err != nil || !ok {
+			return err
+		}
+		n, err := q.UpsertForeignClaim(ctx, sqlc.UpsertForeignClaimParams{
+			ObserverPublicKey: c.Observer, ObserverID: observerID, Client: clipText(c.Client, 128),
+			PollHost: clipText(c.PollHost, 255), Signed: c.Signed,
+			ClaimedAt: ts(c.Timestamp), ReceivedAt: ts(receivedAt),
+			PreviousReceivedBy: ts(receivedAt.Add(-polling.ClaimMinInterval)),
+		})
+		if err != nil || n == 0 {
+			return err
+		}
+		applied = true
+		if err := q.DeleteForeignTargets(ctx, c.Observer); err != nil {
+			return err
+		}
+		for _, node := range c.Nodes {
+			if err := q.InsertForeignTarget(ctx, sqlc.InsertForeignTargetParams{
+				ObserverPublicKey: c.Observer, TargetPublicKey: node.Target, State: node.State, Misses: int16(node.Misses),
+			}); err != nil {
+				return err
+			}
+		}
+		if _, err := q.DeletePollingClaim(ctx, c.Observer); err != nil {
+			return err
+		}
+		for _, t := range held {
+			gone, err := q.DeleteObserverTargetAssignment(ctx, sqlc.DeleteObserverTargetAssignmentParams{TargetPublicKey: t, ObserverPublicKey: c.Observer})
+			if err != nil {
+				return err
+			}
+			if gone > 0 {
+				if err := q.CompactTargetAssignments(ctx, t); err != nil {
+					return err
+				}
+				// A target with requests follows its assignments: active while one is left, waiting when none is.
+				if _, err := q.GetPollingTarget(ctx, t); err == nil {
+					if err := mutateRequestTarget(ctx, q, t, uuid.Nil, func(*polling.TargetState) error { return nil }); err != nil {
+						return err
+					}
+				} else if !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+			}
+			affected = append(affected, t)
+		}
+		return nil
+	})
+	return applied, affected, err
+}
+
+// DropUnplacedPollingClaims removes the claims that were not taken as this server's own under policy, the name
+// of the check-mode settings now in force. A server that starts checking foreign claims calls it once: until an
+// observer claims again there is nothing to say whose it is. The next election pass clears their assignments.
+func (s *Store) DropUnplacedPollingClaims(ctx context.Context, policy string) (int64, error) {
+	return s.q.DeleteUnplacedPollingClaims(ctx, policy)
+}
+
+// InsertForeignReading stores a reading from an observer with no claim of its own for the target, marked foreign.
+// It is trusted when Beacon saw the observer hear the target's zero-hop adverts since evidenceSince.
+func (s *Store) InsertForeignReading(ctx context.Context, r polling.Reading, observerID uuid.UUID, receivedAt, evidenceSince time.Time, approvedOnly bool) (bool, error) {
+	inserted := false
+	err := s.pollTx(ctx, func(q *sqlc.Queries) error {
+		var err error
+		inserted, err = storeReading(ctx, q, r, observerID, receivedAt, &foreignReading{evidenceSince: evidenceSince, approvedOnly: approvedOnly})
+		return err
+	})
+	return inserted, err
+}
+
+// foreignReading is how a reading with no claim behind it is judged.
+type foreignReading struct {
+	evidenceSince time.Time
+	approvedOnly  bool
 }
 
 // lockTargets takes the target locks in key order.
@@ -206,6 +332,11 @@ func (s *Store) InsertRepeaterReading(ctx context.Context, r polling.Reading, ob
 
 // insertRepeaterReading takes the observer's lock first, so concurrent inserts cannot both pass the checks.
 func insertRepeaterReading(ctx context.Context, q *sqlc.Queries, r polling.Reading, observerID uuid.UUID, receivedAt time.Time) (bool, error) {
+	return storeReading(ctx, q, r, observerID, receivedAt, nil)
+}
+
+// storeReading stores a reading of this server's own observer, or with foreign set, one with no claim behind it.
+func storeReading(ctx context.Context, q *sqlc.Queries, r polling.Reading, observerID uuid.UUID, receivedAt time.Time, foreign *foreignReading) (bool, error) {
 	if err := q.LockPollingObserver(ctx, r.Observer); err != nil {
 		return false, err
 	}
@@ -216,11 +347,12 @@ func insertRepeaterReading(ctx context.Context, q *sqlc.Queries, r polling.Readi
 	st := r.Stats
 	i32 := func(v int) int32 { return int32(v) }
 	f32 := func(v float64) float32 { return float32(v) }
-	n, err := q.InsertRepeaterReading(ctx, sqlc.InsertRepeaterReadingParams{
+	params := sqlc.InsertRepeaterReadingParams{
 		TargetPublicKey: r.Target, ObserverPublicKey: r.Observer, ObserverID: pgtype.UUID{Bytes: observerID, Valid: true},
 		SampledAt: ts(r.SampledAt), ReceivedAt: ts(receivedAt),
 		Method: r.Method, Tag: tag,
 		BatteryMv: ptrConv(r.BatteryMV, i32), TemperatureC: ptrConv(r.TemperatureC, f32), PollSnr: ptrConv(r.PollSNR, f32),
+		PollRssi: ptrConv(r.PollRSSI, func(v int) int16 { return int16(v) }), Signed: r.Signed,
 		UptimeSecs: st.UptimeSecs, PacketsRecv: st.PacketsRecv, PacketsSent: st.PacketsSent,
 		RecvFlood: st.RecvFlood, RecvDirect: st.RecvDirect, SentFlood: st.SentFlood, SentDirect: st.SentDirect,
 		TxAirSecs: st.TxAirSecs, RxAirSecs: st.RxAirSecs, RecvErrors: st.RecvErrors,
@@ -230,7 +362,11 @@ func insertRepeaterReading(ctx context.Context, q *sqlc.Queries, r polling.Readi
 		Lpp:     r.LPP, PacketHash: r.PacketHash, Client: clipText(r.Client, 128),
 		RecentAfter: ts(receivedAt.Add(-polling.ReadingMinInterval)),
 		BudgetAfter: ts(receivedAt.Add(-time.Hour)), Budget: polling.ReadingsPerObserverPerHour,
-	})
+	}
+	if foreign != nil {
+		params.ForeignSource, params.EvidenceSince, params.ApprovedOnly = true, ts(foreign.evidenceSince), foreign.approvedOnly
+	}
+	n, err := q.InsertRepeaterReading(ctx, params)
 	return n > 0, err
 }
 
@@ -503,7 +639,7 @@ func listRequestCandidates(ctx context.Context, q sqlc.Querier, target []byte, r
 		out = append(out, polling.Candidate{
 			Observer: r.ObserverPublicKey, EvidenceSNR: &ev, EvidenceCount: int(r.EvidenceCount),
 			ClaimedSNR: r.ClaimedSnr, State: r.State, Misses: int(r.Misses), Blocked: r.Blocked, Approved: r.Approved,
-			Requested: r.Requested, RequestSlots: int(r.RequestSlots), Held: int(r.Held),
+			Requested: r.Requested, RequestSlots: int(r.RequestSlots), MaxSlots: int(r.MaxSlots), Held: int(r.Held),
 			AdminStopped: r.AdminStopped, SeatsElsewhere: int(r.SeatsElsewhere),
 		})
 	}
@@ -520,7 +656,7 @@ func (s *Store) PollingOwnerRows(ctx context.Context, observer []byte, receivedA
 	for _, r := range rows {
 		row := polling.OwnerRow{Target: r.TargetPublicKey, Rank: int(r.Rank), Assigned: int(r.Assigned),
 			Requested: r.Requested, ClaimedRequested: r.ClaimedRequested,
-			TargetRequested: r.TargetRequested, AcceptsRequests: r.AcceptsRequests, RequestSlots: int(r.RequestSlots),
+			TargetRequested: r.TargetRequested, AcceptsRequests: r.AcceptsRequests, RequestSlots: int(r.RequestSlots), MaxSlots: int(r.MaxSlots),
 			ObserverApproved: r.ObserverApproved, ObserverBlocked: r.ObserverBlocked, TargetIsObserver: r.TargetIsObserver}
 		if r.RequestID.Valid && r.PasswordVer != nil {
 			row.Password = &polling.RequestedPassword{RequestID: r.RequestID.Bytes, Ver: *r.PasswordVer, CT: r.PasswordCt, Nonce: r.PasswordNonce}
@@ -577,6 +713,9 @@ func (s *Store) CorroborateReadings(ctx context.Context, receivedSince time.Time
 // and readings received before readingsBefore. Expiry runs on receive time, not the observer's clock.
 func (s *Store) DeleteExpiredPolling(ctx context.Context, claimsBefore, readingsBefore time.Time) error {
 	if err := s.q.DeleteExpiredPollingClaims(ctx, ts(claimsBefore)); err != nil {
+		return err
+	}
+	if err := s.q.DeleteExpiredForeignClaims(ctx, ts(claimsBefore)); err != nil {
 		return err
 	}
 	orphans, err := s.q.ListOrphanPollingTargets(ctx)
@@ -717,7 +856,7 @@ func (l *PollingElectionLock) Close(ctx context.Context) {
 
 func nodeReading(r sqlc.ListNodeReadingsRow) api.NodeReading {
 	return api.NodeReading{
-		SampledAt: r.SampledAt.Time, Method: r.Method, Trusted: r.Trusted,
+		SampledAt: r.SampledAt.Time, Method: r.Method, Trusted: r.Trusted, Foreign: r.ForeignSource,
 		BatteryMV: r.BatteryMv, TemperatureC: r.TemperatureC, NoiseFloorDB: r.NoiseFloor, LastRSSIDB: r.LastRssi,
 		LastSNRDB: r.LastSnr, UptimeSeconds: r.UptimeSecs, QueueLength: r.TxQueue,
 		AirtimeTxSecs: r.TxAirSecs, AirtimeRxSecs: r.RxAirSecs, PacketsReceived: r.PacketsRecv,
@@ -778,9 +917,24 @@ func (s *Store) GetNodePolling(ctx context.Context, nodeID uuid.UUID) (*api.Node
 	if err != nil {
 		return nil, err
 	}
-	out := &api.NodePolling{Standbys: []api.NodePollingObserver{}}
+	out := &api.NodePolling{Standbys: []api.NodePollingObserver{}, Foreign: []api.NodePollingForeign{}}
 	if out.Polled, err = s.q.NodeHasReadings(ctx, key); err != nil {
 		return nil, err
+	}
+	now := time.Now()
+	foreign, err := s.q.ListForeignReporters(ctx, sqlc.ListForeignReportersParams{
+		TargetPublicKey: key, ClaimsAfter: ts(now.Add(-polling.ClaimTTL)), ReadingsAfter: ts(now.Add(-polling.ForeignReporterWindow))})
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range foreign {
+		o := api.NodePollingForeign{ObserverID: f.ObserverID, Name: f.Name, Signed: f.Signed,
+			Claimed: f.Claimed, LatestReadingAt: epochMs(f.LatestReadingAt)}
+		if f.PollHost != "" {
+			h := f.PollHost
+			o.PollHost = &h
+		}
+		out.Foreign = append(out.Foreign, o)
 	}
 	latest, err := s.q.NodeLatestTrustedReadingAt(ctx, key)
 	if err != nil {
@@ -819,9 +973,9 @@ func (s *Store) GetNodePoller(ctx context.Context, nodeID uuid.UUID) (*api.NodeP
 		return nil, err
 	}
 	if len(rows) == 0 {
-		return out, nil
+		return s.foreignPoller(ctx, key, out, now)
 	}
-	slots := api.NodePollerSlots{Max: polling.MaxRequestSlots}
+	var slots api.NodePollerSlots
 	for _, r := range rows {
 		if r.TargetPublicKey == nil { // the claim names nothing
 			continue
@@ -830,7 +984,8 @@ func (s *Store) GetNodePoller(ctx context.Context, nodeID uuid.UUID) (*api.NodeP
 			PublicKey: hex.EncodeToString(r.TargetPublicKey), Requested: r.Requested != nil && *r.Requested, Role: "unassigned",
 			LastAttempt: epochMs(r.LastAttempt), LastOk: epochMs(r.LastOk),
 			ClaimedSnr: r.ClaimedSnr, EvidenceSnr: r.EvidenceSnr, EvidenceCount: int(r.EvidenceCount),
-			LatestReadingAt: epochMs(r.LatestReadingAt),
+			LatestReadingAt: epochMs(r.LatestReadingAt), LatestReadingRssi: ptrConv(r.LatestReadingRssi, func(v int16) int { return int(v) }),
+			LatestReadingSigned: r.LatestReadingSigned,
 		}
 		if r.State != nil {
 			t.State = *r.State
@@ -862,11 +1017,77 @@ func (s *Store) GetNodePoller(ctx context.Context, nodeID uuid.UUID) (*api.NodeP
 	cl := rows[0]
 	live := cl.ReceivedAt.Time.After(now.Add(-polling.ClaimTTL))
 	slots.Own = slots.Used - slots.Requested
-	slots.Free = polling.FreeRequestSeats(live && cl.AcceptsRequests, int(cl.RequestSlots), slots.Used, int(cl.PendingSeats))
+	// A device that reports a limit of 0 holds nothing; one that reports none has the firmware default.
+	slots.Max = polling.MaxRequestSlots
+	if cl.MaxSlots != nil {
+		slots.Max = int(*cl.MaxSlots)
+	}
+	if slots.Max > 0 {
+		slots.Free = polling.FreeRequestSeats(live && cl.AcceptsRequests, int(cl.RequestSlots), slots.Max, slots.Used, int(cl.PendingSeats))
+	}
 	out.Claim = &api.NodePollerClaim{
 		ReceivedAt: cl.ReceivedAt.Time.UnixMilli(), Live: live, AcceptsRequests: cl.AcceptsRequests, Slots: slots,
+		Signed: cl.Signed,
+	}
+	if cl.PollHost != "" {
+		h := cl.PollHost
+		out.Claim.PollHost = &h
+	}
+	out.ForeignReadings24h = int(cl.ForeignReadings)
+	if cl.PollInterval != nil {
+		n := int(*cl.PollInterval)
+		out.Claim.PollIntervalMinutes = &n
 	}
 	out.Readings24h = int(cl.Readings)
+	return out, nil
+}
+
+// foreignPoller fills the poller view of an observer with no claim of this server's own: its foreign claim and the
+// targets that names, when it has one, and the readings it delivered either way.
+func (s *Store) foreignPoller(ctx context.Context, key []byte, out *api.NodePoller, now time.Time) (*api.NodePoller, error) {
+	counts, err := s.q.CountObserverReadings(ctx, sqlc.CountObserverReadingsParams{ObserverPublicKey: key, ReceivedAt: ts(now.Add(-24 * time.Hour))})
+	if err != nil {
+		return nil, err
+	}
+	out.Readings24h, out.ForeignReadings24h = int(counts.Readings), int(counts.ForeignReadings)
+	rows, err := s.q.NodeForeignPoller(ctx, key)
+	if err != nil || len(rows) == 0 {
+		return out, err
+	}
+	cl := rows[0]
+	slots := api.NodePollerSlots{Max: polling.MaxRequestSlots}
+	for _, r := range rows {
+		if r.TargetPublicKey == nil {
+			continue
+		}
+		t := api.NodePollerTarget{PublicKey: hex.EncodeToString(r.TargetPublicKey), Role: "unassigned", LatestReadingAt: epochMs(r.LatestReadingAt),
+			LatestReadingRssi: ptrConv(r.LatestReadingRssi, func(v int16) int { return int(v) }), LatestReadingSigned: r.LatestReadingSigned}
+		if r.State != nil {
+			t.State = *r.State
+		}
+		if r.Misses != nil {
+			t.Misses = int(*r.Misses)
+		}
+		if r.NodeID.Valid {
+			id := uuid.UUID(r.NodeID.Bytes)
+			t.NodeID = &id
+		}
+		if r.Name != "" {
+			name := r.Name
+			t.Name = &name
+		}
+		slots.Used++
+		out.Targets = append(out.Targets, t)
+	}
+	slots.Own = slots.Used
+	out.Claim = &api.NodePollerClaim{
+		ReceivedAt: cl.ReceivedAt.Time.UnixMilli(), Live: cl.ReceivedAt.Time.After(now.Add(-polling.ClaimTTL)),
+		Signed: cl.Signed, Foreign: true, Slots: slots,
+	}
+	if cl.PollHost != "" {
+		h := cl.PollHost
+		out.Claim.PollHost = &h
+	}
 	return out, nil
 }
 
@@ -881,4 +1102,20 @@ func (s *Store) ListLatestNodeReadings(ctx context.Context, iatas []string, sinc
 		out = append(out, api.NodeLatestReading{NodeID: r.NodeID, SampledAt: r.SampledAt.Time.UnixMilli(), BatteryMV: r.BatteryMv, TemperatureC: r.TemperatureC})
 	}
 	return out, nil
+}
+
+func claimMaxSlots(c polling.Claim) *int16 {
+	if c.MaxSlots == nil {
+		return nil
+	}
+	n := int16(*c.MaxSlots)
+	return &n
+}
+
+func claimPollInterval(c polling.Claim) *int32 {
+	if c.PollInterval == nil {
+		return nil
+	}
+	n := int32(*c.PollInterval)
+	return &n
 }

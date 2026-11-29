@@ -1,8 +1,10 @@
 [
  "Sort",
- "  Seq Scan on polling_claims p [InitPlan]",
- "    Aggregate partial=Simple [SubPlan]",
- "      Index Only Scan on repeater_readings r using idx_repeater_readings_observer_received scan=Forward",
+ "  Nested Loop [InitPlan]",
+ "    Seq Scan on polling_claims p",
+ "    Aggregate partial=Simple",
+ "      Bitmap Heap Scan on repeater_readings r_1",
+ "        Bitmap Index Scan using idx_repeater_readings_observer_received",
  "    Aggregate partial=Simple [SubPlan]",
  "      Nested Loop (Anti)",
  "        Nested Loop",
@@ -12,11 +14,12 @@
  "  Nested Loop (Left)",
  "    Nested Loop (Left)",
  "      Nested Loop (Left)",
- "        CTE Scan",
- "        Bitmap Heap Scan on polling_candidates c",
- "          Bitmap Index Scan using polling_candidates_pkey",
- "      Index Scan on polling_assignments a using polling_assignments_pkey scan=Forward",
- "    Index Scan on nodes n using nodes_public_key_key scan=Forward",
- "    Limit [SubPlan]",
- "      Index Only Scan on repeater_readings r_1 using idx_repeater_readings_target_observer scan=Forward"
+ "        Nested Loop (Left)",
+ "          CTE Scan",
+ "          Bitmap Heap Scan on polling_candidates c",
+ "            Bitmap Index Scan using polling_candidates_pkey",
+ "        Index Scan on polling_assignments a using polling_assignments_pkey scan=Forward",
+ "      Index Scan on nodes n using nodes_public_key_key scan=Forward",
+ "    Limit",
+ "      Index Scan on repeater_readings r using idx_repeater_readings_target_observer scan=Forward"
 ]

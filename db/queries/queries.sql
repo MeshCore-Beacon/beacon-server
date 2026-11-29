@@ -165,10 +165,17 @@ SELECT * FROM observers WHERE public_key = $1;
 SELECT * FROM observers WHERE id = $1;
 
 -- name: GetObserverBrokers :many
+-- A broker the observer has not been seen on for 30 days is no longer listed.
 SELECT broker_name, last_seen, last_packet_at
 FROM observer_brokers
-WHERE observer_id = $1
+WHERE observer_id = $1 AND last_seen > NOW() - INTERVAL '30 days'
 ORDER BY last_seen DESC;
+
+-- name: ListObserverBrokerNames :many
+-- The brokers any observer was seen on in the last 30 days, for the observers filter.
+SELECT DISTINCT broker_name FROM observer_brokers
+WHERE last_seen > NOW() - INTERVAL '30 days'
+ORDER BY broker_name;
 
 -- name: ListObservers :many
 -- Observers newest last_seen first; the cursor is the (last_seen, id) of the last row.
@@ -194,7 +201,7 @@ LEFT JOIN transport_scopes ts ON ts.id = os.scope_id
 WHERE
   (COALESCE(cardinality($1::bpchar[]), 0) = 0 OR o.last_iata = ANY($1::bpchar[]))
   AND ($2 = '' OR o.observer_type = $2)
-  AND ($3 = '' OR ob.broker_name = $3)
+  AND ($3 = '' OR (ob.broker_name = $3 AND ob.last_seen > NOW() - INTERVAL '30 days'))
   AND ($4 = '' OR CASE
     WHEN GREATEST(COALESCE(o.last_status_at, o.last_seen), o.last_seen) > NOW() - INTERVAL '5 minutes' THEN 'online'
     ELSE 'offline'
@@ -450,12 +457,17 @@ INSERT INTO packets (
   scope_id,
   trace_tag,
   first_heard_at,
-  last_heard_at
+  last_heard_at,
+  brokers
 ) VALUES (
-  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW()
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW(),
+  CASE WHEN sqlc.arg(broker)::text = '' THEN '{}'::text[] ELSE ARRAY[sqlc.arg(broker)::text] END
 )
 ON CONFLICT (packet_hash) DO UPDATE SET
-  last_heard_at = NOW()
+  last_heard_at = NOW(),
+  -- The set only grows. Ingest accepts a bounded number of broker names, which bounds it.
+  brokers = CASE WHEN sqlc.arg(broker)::text = '' OR sqlc.arg(broker)::text = ANY(packets.brokers)
+                 THEN packets.brokers ELSE array_append(packets.brokers, sqlc.arg(broker)::text) END
 RETURNING packet_hash, payload_type, payload_version, route_type, transport_codes_present, region_code, sub_region_code, origin_pubkey, raw_payload, raw_header, parsed_payload, decrypted, channel_hash, first_heard_at, last_heard_at, trace_tag, scope_id, (xmax = 0)
 AS inserted
 ), trace AS (
@@ -480,11 +492,16 @@ FROM up;
 UPDATE packets SET decrypted = true WHERE packet_hash = $1;
 
 -- name: TouchPackets :exec
+-- brokers holds, per packet, the comma-joined names of brokers that delivered it since the last flush, '' for
+-- none. They are merged into the stored set, never written over it, so two flushes cannot lose each other's names.
 UPDATE packets p SET
-  last_heard_at = GREATEST(p.last_heard_at, v.heard)
+  last_heard_at = GREATEST(p.last_heard_at, v.heard),
+  brokers = CASE WHEN v.brokers = '' OR string_to_array(v.brokers, ',') <@ p.brokers THEN p.brokers
+                 ELSE (SELECT array_agg(DISTINCT b ORDER BY b) FROM unnest(p.brokers || string_to_array(v.brokers, ',')) b) END
 FROM (
   SELECT unnest($1::bytea[]) AS packet_hash,
-         unnest($2::timestamptz[]) AS heard
+         unnest($2::timestamptz[]) AS heard,
+         unnest($3::text[]) AS brokers
 ) v
 WHERE p.packet_hash = v.packet_hash;
 
@@ -1350,7 +1367,8 @@ UPDATE nodes SET default_scope_id = $2 WHERE id = $1;
 -- name: GetNodeByID :one
 SELECT n.*, ts.name AS default_scope_name,
   EXISTS (SELECT 1 FROM observers o WHERE o.public_key = n.public_key) AS is_observer,
-  EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) AS is_poller,
+  (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key))::boolean AS is_poller,
+  EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key) AS is_foreign_poller,
   (SELECT o.id FROM observers o WHERE o.public_key = n.public_key LIMIT 1) AS observer_id,
   (SELECT json_agg(json_build_object('iata', ni.iata, 'lastHeard', (extract(epoch from ni.last_heard) * 1000)::bigint) ORDER BY ni.last_heard DESC)
    FROM node_iatas ni WHERE ni.node_id = n.id) AS iatas,
@@ -1404,8 +1422,8 @@ WHERE
   AND ($11::text = '' OR encode(n.public_key, 'hex') ILIKE $11 || '%')
   AND (
     $13::text = 'any'
-    OR ($13::text = 'true' AND EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key))
-    OR ($13::text = 'false' AND NOT EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key))
+    OR ($13::text = 'true' AND (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key)))
+    OR ($13::text = 'false' AND NOT (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key)))
   )
 ORDER BY n.last_seen DESC, n.id DESC
 LIMIT $8
@@ -1415,7 +1433,8 @@ SELECT n.id, n.public_key, n.node_type, n.name, n.latitude, n.longitude, n.last_
   (SELECT json_agg(json_build_object('iata', ni.iata, 'lastHeard', (extract(epoch from ni.last_heard) * 1000)::bigint) ORDER BY ni.last_heard DESC)
    FROM node_iatas ni WHERE ni.node_id = n.id) AS iatas,
   EXISTS (SELECT 1 FROM observers o WHERE o.public_key = n.public_key) AS is_observer,
-  EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) AS is_poller,
+  (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key))::boolean AS is_poller,
+  EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key) AS is_foreign_poller,
   (SELECT o.id FROM observers o WHERE o.public_key = n.public_key LIMIT 1) AS observer_id,
   (SELECT COUNT(DISTINCT nn.neighbor_id) FROM node_neighbors nn WHERE nn.node_id = n.id)::bigint AS known_neighbor_count,
   (CASE WHEN $10::bool THEN
@@ -1466,8 +1485,8 @@ WHERE
   AND (@pubkey_prefix::text = '' OR encode(n.public_key, 'hex') ILIKE @pubkey_prefix::text || '%')
   AND (
     @poller::text = 'any'
-    OR (@poller::text = 'true' AND EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key))
-    OR (@poller::text = 'false' AND NOT EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key))
+    OR (@poller::text = 'true' AND (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key)))
+    OR (@poller::text = 'false' AND NOT (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key)))
   )
 ), page AS (
 SELECT * FROM keyed
@@ -1490,7 +1509,8 @@ SELECT n.id, n.public_key, n.node_type, n.name, n.latitude, n.longitude, n.last_
   (SELECT json_agg(json_build_object('iata', ni.iata, 'lastHeard', (extract(epoch from ni.last_heard) * 1000)::bigint) ORDER BY ni.last_heard DESC)
    FROM node_iatas ni WHERE ni.node_id = n.id) AS iatas,
   EXISTS (SELECT 1 FROM observers o WHERE o.public_key = n.public_key) AS is_observer,
-  EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) AS is_poller,
+  (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key))::boolean AS is_poller,
+  EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key) AS is_foreign_poller,
   (SELECT o.id FROM observers o WHERE o.public_key = n.public_key LIMIT 1) AS observer_id,
   (SELECT COUNT(DISTINCT nn.neighbor_id) FROM node_neighbors nn WHERE nn.node_id = n.id)::bigint AS known_neighbor_count,
   (CASE WHEN @include_neighbors::bool THEN

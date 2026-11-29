@@ -6,13 +6,12 @@ package ingest
 import (
 	"context"
 	"fmt"
-	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"strings"
 	"testing"
 )
 
 func TestEnvelopeLimitBeforeQueueAdmission(t *testing.T) {
-	q := newMessageQueue(1, 1, 2*maxEnvelopeBytes, func(context.Context, mqtt.Message) { t.Error("oversized input reached handler") })
+	q := newMessageQueue(1, 1, 2*maxEnvelopeBytes, func(context.Context, message) { t.Error("oversized input reached handler") })
 	defer q.close(context.Background())
 	m := queuedTestMessage{malformedTopicMessage{"meshcore/SEA/" + strings.Repeat("a", 64) + "/packets"}, make([]byte, maxEnvelopeBytes+1)}
 	if q.enqueue(m) {

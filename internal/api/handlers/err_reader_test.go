@@ -91,6 +91,8 @@ func (e errReader) GetNodePolling(ctx context.Context, nodeID uuid.UUID) (v *api
 	return v, e.err
 }
 
+func (e errReader) ListObserverBrokerNames(context.Context) (v []string, err error) { return v, e.err }
+
 func (e errReader) GetNodePoller(ctx context.Context, nodeID uuid.UUID) (v *api.NodePoller, err error) {
 	return v, e.err
 }

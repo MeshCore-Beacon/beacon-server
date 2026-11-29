@@ -444,6 +444,13 @@ cache:
 #  reading_retention: 744h     # how long readings are kept; at least 1h (default 31 days)
 #  min_client_version: ""      # oldest observer firmware allowed to poll, as X.Y.Z; empty allows all
 #  excluded_nodes: []          # repeaters that are never polled; up to 16 public keys, 64 hex characters each
+#  foreign_claims: off         # off: every polling claim is treated as this server's own.
+#                              # check: a claim is this server's own only when its signed poll_url names this
+#                              #   server's DOMAIN (from the environment). Older observer firmware sends no
+#                              #   poll_url; its claim is judged by the broker it came through, which needs
+#                              #   MQTT_BROKER_n_REBROADCAST=true on a rebroadcaster and is its own when that
+#                              #   broker is in mqtt_hosts. A claim with neither is dropped. Readings from
+#                              #   other observers are kept and shown as foreign.
 #  paused: false               # true tells every observer to stop polling, without turning the feature off
 #  authority: evidence         # who can be chosen to poll. evidence: any observer, ranked by how well Beacon
 #                              # has heard the repeater through it. approved: only observers you approve
@@ -468,12 +475,16 @@ cache:
 #  username: ""                # SMTP login; empty sends without signing in
 #  from: ""                    # the sender people see, e.g. "Beacon <no-reply@example.org>"
 #  starttls: true              # require an encrypted connection; the send fails if the server lacks STARTTLS
+#  tls_skip_verify: false      # true accepts a certificate that cannot be verified (self-signed, private CA),
+#                              # for a mail server you host yourself. The link stays encrypted but the server
+#                              # is not checked, so use it only on a network you trust.
 
 # User accounts: sign-in for the web app and the mobile app. Off by default; with it off
 # no account route is served. Mode local sends mail through the mail block above.
+# Mailed links use the server's public address: DOMAIN from the environment (WEB_DOMAIN when the
+# web app is on another host). Accounts need it set.
 #accounts:
 #  mode: off                   # off, or local for sign-up with username, email and password
-#  public_url: ""              # https URL of the web app, no path; used in mailed links
 #  registration: open          # open: anyone can sign up. closed: no new sign-ups, existing users still sign in
 
 # Alerts on Atlas radios (gone quiet, low battery, reboots and more). Both channels need accounts;

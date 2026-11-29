@@ -11,12 +11,11 @@ import (
 	"sync"
 
 	"github.com/MeshCore-Beacon/beacon-server/internal/metrics"
-	mqtt "github.com/eclipse/paho.mqtt.golang"
 )
 
 type messageQueue struct {
 	mu              sync.Mutex
-	lanes           []chan mqtt.Message
+	lanes           []chan message
 	bytes, maxBytes int
 	dropped         uint64
 	closed          bool
@@ -24,12 +23,12 @@ type messageQueue struct {
 	cancel          context.CancelFunc
 }
 
-func newMessageQueue(workers, capacity, maxBytes int, handle func(context.Context, mqtt.Message)) *messageQueue {
+func newMessageQueue(workers, capacity, maxBytes int, handle func(context.Context, message)) *messageQueue {
 	ctx, cancel := context.WithCancel(context.Background())
-	q := &messageQueue{lanes: make([]chan mqtt.Message, workers), maxBytes: maxBytes, done: make(chan struct{}), cancel: cancel}
+	q := &messageQueue{lanes: make([]chan message, workers), maxBytes: maxBytes, done: make(chan struct{}), cancel: cancel}
 	var wg sync.WaitGroup
 	for i := range q.lanes {
-		lane := make(chan mqtt.Message, capacity)
+		lane := make(chan message, capacity)
 		q.lanes[i] = lane
 		wg.Go(func() {
 			for m := range lane {
@@ -39,7 +38,7 @@ func newMessageQueue(workers, capacity, maxBytes int, handle func(context.Contex
 				handleSafely(ctx, m, handle)
 				metrics.IngestQueueDepth.Dec()
 				q.mu.Lock()
-				q.bytes -= len(m.Topic()) + len(m.Payload())
+				q.bytes -= messageSize(m)
 				q.mu.Unlock()
 			}
 		})
@@ -49,7 +48,7 @@ func newMessageQueue(workers, capacity, maxBytes int, handle func(context.Contex
 }
 
 // handleSafely keeps one bad message from killing the lane, and with it the process.
-func handleSafely(ctx context.Context, m mqtt.Message, handle func(context.Context, mqtt.Message)) {
+func handleSafely(ctx context.Context, m message, handle func(context.Context, message)) {
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("ingest handler panicked", "component", "ingest", "topic", m.Topic(), "panic", r, "stack", string(debug.Stack()))
@@ -58,7 +57,7 @@ func handleSafely(ctx context.Context, m mqtt.Message, handle func(context.Conte
 	handle(ctx, m)
 }
 
-func (q *messageQueue) enqueue(m mqtt.Message) bool {
+func (q *messageQueue) enqueue(m message) bool {
 	if len(m.Topic()) > 256 || len(m.Payload()) > maxEnvelopeBytes {
 		metrics.IngestRejected.WithLabelValues("envelope_size").Inc()
 		return false
@@ -77,7 +76,7 @@ func (q *messageQueue) enqueue(m mqtt.Message) bool {
 		}
 		hash = (hash ^ uint32(c)) * 16777619
 	}
-	size := len(m.Topic()) + len(m.Payload())
+	size := messageSize(m)
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.closed {
@@ -100,6 +99,16 @@ func (q *messageQueue) enqueue(m mqtt.Message) bool {
 		metrics.IngestDropped.Inc()
 		return false
 	}
+}
+
+// messageSize is what a queued message is charged against the byte budget: everything of it the queue holds.
+func messageSize(m message) int {
+	n := len(m.Topic()) + len(m.Payload())
+	if s, ok := m.(sourced); ok {
+		src := s.Source()
+		n += len(src.Broker) + len(src.Host)
+	}
+	return n
 }
 
 func (q *messageQueue) takeDropped() uint64 {

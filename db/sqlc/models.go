@@ -498,6 +498,7 @@ type Packet struct {
 	FirstHeardAt          pgtype.Timestamptz `json:"first_heard_at"`
 	LastHeardAt           pgtype.Timestamptz `json:"last_heard_at"`
 	ObservationCount      int64              `json:"observation_count"`
+	Brokers               []string           `json:"brokers"`
 }
 
 type PacketObservation struct {
@@ -571,6 +572,28 @@ type PollingClaim struct {
 	RequestSlots      int16              `json:"request_slots"`
 	ClaimedAt         pgtype.Timestamptz `json:"claimed_at"`
 	ReceivedAt        pgtype.Timestamptz `json:"received_at"`
+	MaxSlots          *int16             `json:"max_slots"`
+	PollInterval      *int32             `json:"poll_interval"`
+	PollHost          string             `json:"poll_host"`
+	Signed            bool               `json:"signed"`
+	ClaimPolicy       string             `json:"claim_policy"`
+}
+
+type PollingForeignClaim struct {
+	ObserverPublicKey []byte             `json:"observer_public_key"`
+	ObserverID        uuid.UUID          `json:"observer_id"`
+	Client            string             `json:"client"`
+	PollHost          string             `json:"poll_host"`
+	Signed            bool               `json:"signed"`
+	ClaimedAt         pgtype.Timestamptz `json:"claimed_at"`
+	ReceivedAt        pgtype.Timestamptz `json:"received_at"`
+}
+
+type PollingForeignTarget struct {
+	ObserverPublicKey []byte `json:"observer_public_key"`
+	TargetPublicKey   []byte `json:"target_public_key"`
+	State             string `json:"state"`
+	Misses            int16  `json:"misses"`
 }
 
 type PollingObserver struct {
@@ -676,6 +699,9 @@ type RepeaterReading struct {
 	Corroborated      *int16             `json:"corroborated"`
 	Client            string             `json:"client"`
 	Trusted           bool               `json:"trusted"`
+	ForeignSource     bool               `json:"foreign_source"`
+	PollRssi          *int16             `json:"poll_rssi"`
+	Signed            bool               `json:"signed"`
 }
 
 type RollupOb struct {

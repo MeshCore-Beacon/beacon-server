@@ -6,7 +6,13 @@ package mail
 import (
 	"bufio"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"math/big"
 	"net"
 	"strings"
 	"sync"
@@ -59,6 +65,12 @@ type captured struct {
 // answers rejectRcpt to RCPT TO when set.
 func fakeSMTP(t *testing.T, rejectRcpt bool) (port int, done <-chan captured) {
 	t.Helper()
+	return fakeSMTPTLS(t, rejectRcpt, nil)
+}
+
+// fakeSMTPTLS is fakeSMTP that offers STARTTLS with tlsCfg when it is set.
+func fakeSMTPTLS(t *testing.T, rejectRcpt bool, tlsCfg *tls.Config) (port int, done <-chan captured) {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -67,11 +79,12 @@ func fakeSMTP(t *testing.T, rejectRcpt bool) (port int, done <-chan captured) {
 	ch := make(chan captured, 1)
 	go func() {
 		defer close(ch)
+		var c net.Conn
 		c, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		defer c.Close()
+		defer func() { c.Close() }()
 		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 		br := bufio.NewReader(c)
 		w := func(s string) { _, _ = c.Write([]byte(s + "\r\n")) }
@@ -84,8 +97,15 @@ func fakeSMTP(t *testing.T, rejectRcpt bool) (port int, done <-chan captured) {
 			}
 			cmd := strings.ToUpper(strings.TrimSpace(line))
 			switch {
+			case strings.HasPrefix(cmd, "EHLO") && tlsCfg != nil:
+				w("250-fake")
+				w("250 STARTTLS")
 			case strings.HasPrefix(cmd, "EHLO"), strings.HasPrefix(cmd, "HELO"):
 				w("250 fake")
+			case cmd == "STARTTLS" && tlsCfg != nil:
+				w("220 go ahead")
+				c = tls.Server(c, tlsCfg)
+				br = bufio.NewReader(c)
 			case strings.HasPrefix(cmd, "MAIL FROM:"):
 				got.from = strings.TrimSpace(line[len("MAIL FROM:"):])
 				w("250 ok")
@@ -127,7 +147,7 @@ func fakeSMTP(t *testing.T, rejectRcpt bool) (port int, done <-chan captured) {
 
 func TestSMTPDelivers(t *testing.T) {
 	port, done := fakeSMTP(t, false)
-	s := NewSMTP("127.0.0.1", port, "", "", "Beacon <no-reply@example.org>", false)
+	s := NewSMTP("127.0.0.1", port, "", "", "Beacon <no-reply@example.org>", false, false)
 	err := s.Send(context.Background(), Message{To: "user@example.net", Subject: "Verify your email", Text: "hello\nline two\n"})
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +175,7 @@ func TestSMTPDelivers(t *testing.T) {
 
 func TestSMTPEncodesSubject(t *testing.T) {
 	port, done := fakeSMTP(t, false)
-	s := NewSMTP("127.0.0.1", port, "", "", "no-reply@example.org", false)
+	s := NewSMTP("127.0.0.1", port, "", "", "no-reply@example.org", false, false)
 	if err := s.Send(context.Background(), Message{To: "u@example.net", Subject: "Vérifiez votre courriel", Text: "x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +187,7 @@ func TestSMTPEncodesSubject(t *testing.T) {
 
 func TestSMTPRejectedRecipient(t *testing.T) {
 	port, _ := fakeSMTP(t, true)
-	s := NewSMTP("127.0.0.1", port, "", "", "no-reply@example.org", false)
+	s := NewSMTP("127.0.0.1", port, "", "", "no-reply@example.org", false, false)
 	if err := s.Send(context.Background(), Message{To: "u@example.net", Subject: "s", Text: "x"}); err == nil {
 		t.Fatal("want an error when the server rejects the recipient")
 	}
@@ -175,7 +195,7 @@ func TestSMTPRejectedRecipient(t *testing.T) {
 
 func TestSMTPStartTLSRequired(t *testing.T) {
 	port, _ := fakeSMTP(t, false)
-	s := NewSMTP("127.0.0.1", port, "", "", "no-reply@example.org", true)
+	s := NewSMTP("127.0.0.1", port, "", "", "no-reply@example.org", true, false)
 	err := s.Send(context.Background(), Message{To: "u@example.net", Subject: "s", Text: "x"})
 	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "starttls") {
 		t.Fatalf("err = %v, want a STARTTLS error", err)
@@ -183,7 +203,7 @@ func TestSMTPStartTLSRequired(t *testing.T) {
 }
 
 func TestSMTPRejectsHeaderInjection(t *testing.T) {
-	s := NewSMTP("127.0.0.1", 1, "", "", "no-reply@example.org", false)
+	s := NewSMTP("127.0.0.1", 1, "", "", "no-reply@example.org", false, false)
 	for name, m := range map[string]Message{
 		"subject": {To: "u@example.net", Subject: "a\r\nBcc: x@y.z", Text: "x"},
 		"to":      {To: "u@example.net\r\nBcc: x@y.z", Subject: "s", Text: "x"},
@@ -209,7 +229,7 @@ func TestSMTPHonoursContext(t *testing.T) {
 		}
 	}()
 	port := ln.Addr().(*net.TCPAddr).Port
-	s := NewSMTP("127.0.0.1", port, "", "", "no-reply@example.org", false)
+	s := NewSMTP("127.0.0.1", port, "", "", "no-reply@example.org", false, false)
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
@@ -243,7 +263,7 @@ func TestWithDisplayName(t *testing.T) {
 
 func TestSMTPAccentedNameAndSubject(t *testing.T) {
 	port, done := fakeSMTP(t, false)
-	s := NewSMTP("127.0.0.1", port, "", "", WithDisplayName("no-reply@example.org", "Réseau Mesh"), false)
+	s := NewSMTP("127.0.0.1", port, "", "", WithDisplayName("no-reply@example.org", "Réseau Mesh"), false, false)
 	if err := s.Send(context.Background(), Message{To: "u@example.net", Subject: "Confirm your email address for Réseau Mesh", Text: "x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -255,5 +275,45 @@ func TestSMTPAccentedNameAndSubject(t *testing.T) {
 		if !strings.Contains(got.data, want) {
 			t.Errorf("lacks %q:\n%s", want, got.data)
 		}
+	}
+}
+
+// selfSigned returns a TLS config with a fresh self-signed certificate for 127.0.0.1.
+func selfSigned(t *testing.T) *tls.Config {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+}
+
+func TestSMTPRejectsUntrustedCertificate(t *testing.T) {
+	port, _ := fakeSMTPTLS(t, false, selfSigned(t))
+	s := NewSMTP("127.0.0.1", port, "", "", "no-reply@example.org", true, false)
+	err := s.Send(context.Background(), Message{To: "a@x.org", Subject: "hi", Text: "body"})
+	if err == nil || !strings.Contains(err.Error(), "starttls") {
+		t.Fatalf("want a starttls certificate error, got %v", err)
+	}
+}
+
+func TestSMTPSkipVerifyAcceptsUntrustedCertificate(t *testing.T) {
+	port, done := fakeSMTPTLS(t, false, selfSigned(t))
+	s := NewSMTP("127.0.0.1", port, "", "", "no-reply@example.org", true, true)
+	if err := s.Send(context.Background(), Message{To: "a@x.org", Subject: "hi", Text: "body"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got.rcpt != "<a@x.org>" || !strings.Contains(got.data, "body") {
+		t.Fatalf("captured: %+v", got)
 	}
 }

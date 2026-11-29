@@ -7,9 +7,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/MeshCore-Beacon/beacon-server/internal/config"
@@ -27,6 +30,10 @@ const (
 	ReadingsPerObserverPerHour = 120
 
 	readingFutureMax = time.Minute
+
+	// ForeignReporterWindow is how long after its last reading an observer that sends no claim still counts as
+	// checking a repeater.
+	ForeignReporterWindow = 24 * time.Hour
 )
 
 // Store is what the service needs from the database. The time parameters named
@@ -49,6 +56,15 @@ type Store interface {
 	PollingOwnerRows(ctx context.Context, observer []byte, receivedAfter time.Time) ([]OwnerRow, error)
 	PollingObserverFlags(ctx context.Context, observer []byte) (blocked, approved bool, err error)
 	PollingState(ctx context.Context) (paused bool, pausedUntil *time.Time, excluded [][]byte, err error)
+	// ReplaceForeignClaim stores the claim as one from an observer this server does not manage, in place of any
+	// claim of its own: the observer leaves every election, and affected lists the targets it held, for the
+	// caller to elect again. It changes nothing and reports applied=false when AdmitClaim refuses the claim.
+	ReplaceForeignClaim(ctx context.Context, c Claim, observerID uuid.UUID, receivedAt time.Time) (applied bool, affected [][]byte, err error)
+	// InsertForeignReading stores a reading from an observer with no claim of its own for the target. It is
+	// trusted when Beacon saw the observer hear the target's zero-hop adverts since evidenceSince and, with
+	// approvedOnly, the operator approved the observer. An observer this server assigned the target keeps its
+	// reading as its own. The same spacing and budget apply as in InsertRepeaterReading.
+	InsertForeignReading(ctx context.Context, r Reading, observerID uuid.UUID, receivedAt, evidenceSince time.Time, approvedOnly bool) (bool, error)
 }
 
 // Service takes in claims and readings, runs the election and answers the firmware's questions.
@@ -61,6 +77,9 @@ type Service struct {
 	reqs   RequestedStore
 	sealer *Sealer
 	rnd    io.Reader
+	// dropped holds when each observer's refused claim was last logged.
+	dropMu  sync.Mutex
+	dropped map[string]time.Time
 }
 
 func NewService(store Store, cfg config.ResolvedPolling, now func() time.Time, log *slog.Logger) *Service {
@@ -71,6 +90,54 @@ func NewService(store Store, cfg config.ResolvedPolling, now func() time.Time, l
 // envelopes. Call it before the service takes traffic.
 func (s *Service) SetRequests(st RequestedStore, sealer *Sealer) {
 	s.reqs, s.sealer, s.rnd = st, sealer, rand.Reader
+}
+
+// claimStanding is what a check-mode server makes of a claim.
+type claimStanding int
+
+const (
+	standingOwn claimStanding = iota
+	standingForeign
+	standingRefused
+)
+
+// standing decides whose a claim is when polling.foreign_claims is check. A signed claim names its server, and
+// that settles it. Firmware that sends no poll_url is judged by the broker a rebroadcaster says the claim arrived
+// on. With neither there is nothing to go on and the claim is refused.
+func (s *Service) standing(c Claim, sourceHost string) (claimStanding, string) {
+	switch {
+	case c.Signed && c.PollHost == s.cfg.PublicHost:
+		return standingOwn, ""
+	case c.Signed:
+		return standingForeign, ""
+	case sourceHost == "":
+		return standingRefused, "no poll_url and no source broker"
+	case slices.Contains(s.cfg.MQTTHosts, sourceHost):
+		return standingOwn, ""
+	}
+	return standingForeign, ""
+}
+
+const (
+	dropLogEvery = 10 * time.Minute
+	maxDropLog   = 5000
+)
+
+// refuse logs a claim that was turned away, at most once per observer every dropLogEvery.
+func (s *Service) refuse(observer, reason string) {
+	now := s.now()
+	s.dropMu.Lock()
+	last, seen := s.dropped[observer]
+	if seen && now.Sub(last) < dropLogEvery {
+		s.dropMu.Unlock()
+		return
+	}
+	if s.dropped == nil || len(s.dropped) >= maxDropLog {
+		s.dropped = map[string]time.Time{}
+	}
+	s.dropped[observer] = now
+	s.dropMu.Unlock()
+	s.log.Warn("polling claim refused", "observer", observer, "reason", reason)
 }
 
 // short is the only form of an observer key that reaches the logs.
@@ -107,11 +174,16 @@ func topicMatches(topicHex string, observer []byte) bool {
 }
 
 // HandleClaim stores a claim published under the observer's own topic and re-elects the targets it touches.
-func (s *Service) HandleClaim(ctx context.Context, topicPubkeyHex string, raw []byte) {
+// sourceHost is the broker host a rebroadcaster says the message arrived on, "" on a direct connection.
+func (s *Service) HandleClaim(ctx context.Context, topicPubkeyHex, sourceHost string, raw []byte) {
 	if !s.cfg.Enabled {
 		return
 	}
 	c, err := ParseClaim(raw)
+	if errors.Is(err, ErrClaimSignature) {
+		s.refuse(topicPrefix(topicPubkeyHex), "signature does not check out")
+		return
+	}
 	if err != nil {
 		// Parse errors can quote payload text, so only the topic prefix is logged.
 		s.log.Debug("polling claim rejected", "observer", topicPrefix(topicPubkeyHex))
@@ -129,6 +201,25 @@ func (s *Service) HandleClaim(ctx context.Context, topicPubkeyHex string, raw []
 	obs := short(c.Observer)
 	if s.blocked(ctx, c.Observer) {
 		return
+	}
+	standing := standingOwn
+	if s.cfg.ForeignCheck {
+		var reason string
+		if standing, reason = s.standing(c, sourceHost); standing == standingRefused {
+			s.refuse(obs, reason)
+			return
+		}
+		// A signature only vouches for the moment it was made.
+		if c.Signed && now.Sub(c.Timestamp) > ClaimTTL {
+			s.refuse(obs, "signed claim is too old")
+			return
+		}
+		// The store refuses an unsigned claim while the observer has a live signed one, and one that is not newer
+		// than what it holds of either kind: both are decided where the claim is stored.
+		c.SignedSince = now.Add(-ClaimTTL)
+		if standing == standingOwn {
+			c.Policy = s.cfg.ClaimPolicy()
+		}
 	}
 	last, err := s.store.PollingClaimReceivedAt(ctx, c.Observer)
 	if err != nil {
@@ -153,6 +244,28 @@ func (s *Service) HandleClaim(ctx context.Context, topicPubkeyHex string, raw []
 	id, err := s.store.ObserverID(ctx, c.Observer)
 	if err != nil {
 		s.log.Warn("polling observer id", "observer", obs, "err", err)
+		return
+	}
+	if standing == standingForeign {
+		// Nothing a foreign claim reports is acted on: it only takes the observer out of this server's elections
+		// and records what it says it polls.
+		applied, affected, err := s.store.ReplaceForeignClaim(ctx, c, id, now)
+		if err != nil {
+			s.log.Warn("polling foreign claim store", "observer", obs, "err", err)
+			return
+		}
+		if !applied {
+			return
+		}
+		// affected is read under the observer's lock; targets was read before it and can miss one.
+		for _, t := range affected {
+			targets[string(t)] = t
+		}
+		for _, t := range targets {
+			if err := s.ElectTarget(ctx, t); err != nil {
+				s.log.Warn("polling election", "observer", obs, "err", err)
+			}
+		}
 		return
 	}
 	// With requests on, the claim's reports are stored with it, so a failed one leaves the claim out and the
@@ -190,6 +303,10 @@ func (s *Service) HandleReading(ctx context.Context, topicPubkeyHex string, raw 
 		return
 	}
 	rs, err := ParseReadings(raw)
+	if errors.Is(err, ErrReadingSignature) {
+		s.refuse(topicPrefix(topicPubkeyHex), "reading signature does not check out")
+		return
+	}
 	if err != nil {
 		s.log.Debug("polling reading rejected", "observer", topicPrefix(topicPubkeyHex))
 		return
@@ -219,6 +336,13 @@ func (s *Service) HandleReading(ctx context.Context, topicPubkeyHex string, raw 
 			continue
 		}
 		if !live {
+			// With foreign_claims on check a reading needs no claim: an observer that follows another server, or
+			// none, is not claiming here.
+			if s.cfg.ForeignCheck {
+				if _, err := s.store.InsertForeignReading(ctx, r, id, now, now.Add(-s.evidenceWindow()), s.cfg.Authority == config.PollingAuthorityApproved); err != nil {
+					s.log.Warn("polling foreign reading store", "observer", obs, "err", err)
+				}
+			}
 			continue
 		}
 		if _, err := s.store.InsertRepeaterReading(ctx, r, id, now); err != nil {

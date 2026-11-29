@@ -26,6 +26,9 @@ type Reader interface {
 	ListObserverDirectory(context.Context, ObserverDirectoryQuery) (*ObserverDirectory, error)
 	// GetRouteEvidence returns the full saved route and exact-prefix retained ordinary reports.
 	GetRouteEvidence(ctx context.Context, iata, pathKey string, query RouteEvidenceQuery) (*RouteEvidence, error)
+	// ListObserverBrokerNames returns the brokers any observer was seen on in the last 30 days, by name.
+	ListObserverBrokerNames(ctx context.Context) ([]string, error)
+
 	// ListIATAs returns all known IATA codes with display name and coordinates.
 	// IATAs are auto-created on first packet arrival from that location.
 	ListIATAs(ctx context.Context) ([]IATA, error)

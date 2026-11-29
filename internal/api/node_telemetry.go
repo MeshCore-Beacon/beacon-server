@@ -23,8 +23,10 @@ type NodeReading struct {
 	SampledAt time.Time
 	// Method is how the reading was taken, "status" or "telemetry". Only consecutive status readings make counter
 	// pairs, whatever their counters hold.
-	Method          string
-	Trusted         bool
+	Method  string
+	Trusted bool
+	// Foreign is true when the reading came from an observer this server does not manage.
+	Foreign         bool
 	BatteryMV       *int32
 	TemperatureC    *float32
 	NoiseFloorDB    *int32
@@ -64,11 +66,36 @@ type NodeTelemetryPoint struct {
 
 // NodeTelemetry is the telemetry response for a polled node.
 type NodeTelemetry struct {
-	Range             string               `json:"range"`
-	Interval          string               `json:"interval"`
-	Polled            bool                 `json:"polled"`            // any reading has ever been stored for the node
-	UntrustedReadings int                  `json:"untrustedReadings"` // readings in range left out because include=untrusted was not set
-	Points            []NodeTelemetryPoint `json:"points"`
+	Range             string `json:"range"`
+	Interval          string `json:"interval"`
+	Polled            bool   `json:"polled"`            // any reading has ever been stored for the node
+	UntrustedReadings int    `json:"untrustedReadings"` // readings in range left out because include=untrusted was not set
+	// Foreign says how many of the readings behind the points came from observers this server does not manage:
+	// none, some or all. It is none when there are no points.
+	Foreign string               `json:"foreign" enums:"none,some,all"`
+	Points  []NodeTelemetryPoint `json:"points"`
+}
+
+// ForeignShare is NodeTelemetry.Foreign for the readings BucketNodeReadings turns into points: those sampled at or
+// after since. The earlier reading that only serves as a counter baseline is not one of them.
+func ForeignShare(readings []NodeReading, since time.Time) string {
+	total, foreign := 0, 0
+	for i := range readings {
+		if readings[i].SampledAt.Before(since) {
+			continue
+		}
+		total++
+		if readings[i].Foreign {
+			foreign++
+		}
+	}
+	switch {
+	case foreign == 0:
+		return "none"
+	case foreign == total:
+		return "all"
+	}
+	return "some"
 }
 
 // nodeCounters are the five since-boot counters on a status reading, each with the fastest
@@ -281,15 +308,32 @@ type NodePollingObserver struct {
 	Rank       int       `json:"rank,omitempty"`
 }
 
+// NodePollingForeign is an observer this server does not manage that checks a node: it follows another server, or
+// none. It is never the poller or a standby here.
+type NodePollingForeign struct {
+	ObserverID uuid.UUID `json:"observerId"`
+	Name       string    `json:"name"`
+	// PollHost is the server the observer says it follows, null when it sends no claim or its firmware does not say.
+	PollHost *string `json:"pollHost"`
+	// Signed is true when its claim carried a signature that checked out.
+	Signed bool `json:"signed"`
+	// Claimed is true when it has a live claim naming the node; false for one that only sends readings.
+	Claimed         bool   `json:"claimed"`
+	LatestReadingAt *int64 `json:"latestReadingAt"` // its newest reading of the node, epoch ms
+}
+
 // NodePolling says who polls a node and when it last got a trusted reading.
 type NodePolling struct {
 	Polled          bool                  `json:"polled"`          // any reading has ever been stored for the node
 	LatestReadingAt *int64                `json:"latestReadingAt"` // newest trusted reading, epoch ms
 	Poller          *NodePollingObserver  `json:"poller"`          // null when nobody is assigned
 	Standbys        []NodePollingObserver `json:"standbys"`
+	// Foreign lists the observers this server does not manage that check the node: a live claim names it, or
+	// they delivered a reading of it in the last 24 hours. Empty unless polling.foreign_claims is check.
+	Foreign []NodePollingForeign `json:"foreign"`
 }
 
-// NodePollerSlots is how a poller's target slots are used. Max is the firmware limit.
+// NodePollerSlots is how a poller's target slots are used. Max is the limit the poller reports, 8 when it reports none.
 type NodePollerSlots struct {
 	Max       int `json:"max"`
 	Used      int `json:"used"`      // targets the claim names
@@ -300,10 +344,20 @@ type NodePollerSlots struct {
 
 // NodePollerClaim is the newest claim a poller sent. Live is false once it is older than the claim TTL.
 type NodePollerClaim struct {
-	ReceivedAt      int64           `json:"receivedAt"` // epoch ms
-	Live            bool            `json:"live"`
-	AcceptsRequests bool            `json:"acceptsRequests"`
-	Slots           NodePollerSlots `json:"slots"`
+	ReceivedAt      int64 `json:"receivedAt"` // epoch ms
+	Live            bool  `json:"live"`
+	AcceptsRequests bool  `json:"acceptsRequests"`
+	// Signed is true when the claim carried a signature by the observer's own key and it checked out: the claim
+	// came from this observer and was not changed on the way.
+	Signed bool `json:"signed"`
+	// Foreign is true when this server does not manage the observer: it follows another server, or none. It is
+	// then never a poller or standby here and its targets all have the role unassigned.
+	Foreign bool `json:"foreign"`
+	// PollHost is the server the observer says it follows, null when its firmware does not say.
+	PollHost *string `json:"pollHost"`
+	// PollIntervalMinutes is how often the poller polls each target, null when its firmware does not report it.
+	PollIntervalMinutes *int            `json:"pollIntervalMinutes"`
+	Slots               NodePollerSlots `json:"slots"`
 }
 
 // NodePollerTarget is one repeater a poller's claim names. Role is poller (rank 0), standby (rank 1+) or
@@ -323,13 +377,21 @@ type NodePollerTarget struct {
 	EvidenceSnr     *float32   `json:"evidenceSnr"` // as of the last election
 	EvidenceCount   int        `json:"evidenceCount"`
 	LatestReadingAt *int64     `json:"latestReadingAt"` // newest reading this poller delivered, epoch ms
+	// LatestReadingRssi is how strongly the poller heard the repeater's reply for that reading, in dBm. Null when
+	// there is no reading or its firmware does not report it.
+	LatestReadingRssi *int `json:"latestReadingRssi"`
+	// LatestReadingSigned is true when that reading carried the poller's signature and it checked out.
+	LatestReadingSigned bool `json:"latestReadingSigned"`
 }
 
 // NodePoller is what a node polls as an observer. Claim is null when the node has no polling claim.
 type NodePoller struct {
-	Claim       *NodePollerClaim   `json:"claim"`
-	Readings24h int                `json:"readings24h"` // readings it delivered in the last 24 h
-	Targets     []NodePollerTarget `json:"targets"`
+	Claim       *NodePollerClaim `json:"claim"`
+	Readings24h int              `json:"readings24h"` // readings it delivered in the last 24 h
+	// ForeignReadings24h is how many of those were stored as foreign: delivered without a claim of this server's
+	// own behind them. An observer in local mode sends readings and no claim, so it has these and a null claim.
+	ForeignReadings24h int                `json:"foreignReadings24h"`
+	Targets            []NodePollerTarget `json:"targets"`
 }
 
 // NodeLatestReading is the newest trusted battery and temperature of one polled node. SampledAt is the later of

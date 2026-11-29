@@ -589,6 +589,21 @@ func (mr *MockQuerierMockRecorder) CountChannelMessagesSentSince(ctx, arg any) *
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountChannelMessagesSentSince", reflect.TypeOf((*MockQuerier)(nil).CountChannelMessagesSentSince), ctx, arg)
 }
 
+// CountObserverReadings mocks base method.
+func (m *MockQuerier) CountObserverReadings(ctx context.Context, arg db.CountObserverReadingsParams) (db.CountObserverReadingsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountObserverReadings", ctx, arg)
+	ret0, _ := ret[0].(db.CountObserverReadingsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountObserverReadings indicates an expected call of CountObserverReadings.
+func (mr *MockQuerierMockRecorder) CountObserverReadings(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountObserverReadings", reflect.TypeOf((*MockQuerier)(nil).CountObserverReadings), ctx, arg)
+}
+
 // CountTargetAssignments mocks base method.
 func (m *MockQuerier) CountTargetAssignments(ctx context.Context, targetPublicKey []byte) (int32, error) {
 	m.ctrl.T.Helper()
@@ -823,6 +838,20 @@ func (mr *MockQuerierMockRecorder) DeleteExhaustedAlerts(ctx, arg any) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteExhaustedAlerts", reflect.TypeOf((*MockQuerier)(nil).DeleteExhaustedAlerts), ctx, arg)
 }
 
+// DeleteExpiredForeignClaims mocks base method.
+func (m *MockQuerier) DeleteExpiredForeignClaims(ctx context.Context, receivedAt pgtype.Timestamptz) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteExpiredForeignClaims", ctx, receivedAt)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteExpiredForeignClaims indicates an expected call of DeleteExpiredForeignClaims.
+func (mr *MockQuerierMockRecorder) DeleteExpiredForeignClaims(ctx, receivedAt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteExpiredForeignClaims", reflect.TypeOf((*MockQuerier)(nil).DeleteExpiredForeignClaims), ctx, receivedAt)
+}
+
 // DeleteExpiredPollingClaims mocks base method.
 func (m *MockQuerier) DeleteExpiredPollingClaims(ctx context.Context, receivedAt pgtype.Timestamptz) error {
 	m.ctrl.T.Helper()
@@ -906,6 +935,35 @@ func (m *MockQuerier) DeleteExpiredUserTokens(ctx context.Context, cutoff pgtype
 func (mr *MockQuerierMockRecorder) DeleteExpiredUserTokens(ctx, cutoff any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteExpiredUserTokens", reflect.TypeOf((*MockQuerier)(nil).DeleteExpiredUserTokens), ctx, cutoff)
+}
+
+// DeleteForeignClaim mocks base method.
+func (m *MockQuerier) DeleteForeignClaim(ctx context.Context, observerPublicKey []byte) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteForeignClaim", ctx, observerPublicKey)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteForeignClaim indicates an expected call of DeleteForeignClaim.
+func (mr *MockQuerierMockRecorder) DeleteForeignClaim(ctx, observerPublicKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteForeignClaim", reflect.TypeOf((*MockQuerier)(nil).DeleteForeignClaim), ctx, observerPublicKey)
+}
+
+// DeleteForeignTargets mocks base method.
+func (m *MockQuerier) DeleteForeignTargets(ctx context.Context, observerPublicKey []byte) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteForeignTargets", ctx, observerPublicKey)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteForeignTargets indicates an expected call of DeleteForeignTargets.
+func (mr *MockQuerierMockRecorder) DeleteForeignTargets(ctx, observerPublicKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteForeignTargets", reflect.TypeOf((*MockQuerier)(nil).DeleteForeignTargets), ctx, observerPublicKey)
 }
 
 // DeleteGraceRoutesSlice mocks base method.
@@ -1137,6 +1195,21 @@ func (mr *MockQuerierMockRecorder) DeletePollingCandidates(ctx, observerPublicKe
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeletePollingCandidates", reflect.TypeOf((*MockQuerier)(nil).DeletePollingCandidates), ctx, observerPublicKey)
 }
 
+// DeletePollingClaim mocks base method.
+func (m *MockQuerier) DeletePollingClaim(ctx context.Context, observerPublicKey []byte) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeletePollingClaim", ctx, observerPublicKey)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeletePollingClaim indicates an expected call of DeletePollingClaim.
+func (mr *MockQuerierMockRecorder) DeletePollingClaim(ctx, observerPublicKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeletePollingClaim", reflect.TypeOf((*MockQuerier)(nil).DeletePollingClaim), ctx, observerPublicKey)
+}
+
 // DeleteRegionIATAsNotIn mocks base method.
 func (m *MockQuerier) DeleteRegionIATAsNotIn(ctx context.Context, arg db.DeleteRegionIATAsNotInParams) error {
 	m.ctrl.T.Helper()
@@ -1247,6 +1320,21 @@ func (m *MockQuerier) DeleteUnpinnedAlertRules(ctx context.Context, userID uuid.
 func (mr *MockQuerierMockRecorder) DeleteUnpinnedAlertRules(ctx, userID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteUnpinnedAlertRules", reflect.TypeOf((*MockQuerier)(nil).DeleteUnpinnedAlertRules), ctx, userID)
+}
+
+// DeleteUnplacedPollingClaims mocks base method.
+func (m *MockQuerier) DeleteUnplacedPollingClaims(ctx context.Context, claimPolicy string) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteUnplacedPollingClaims", ctx, claimPolicy)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteUnplacedPollingClaims indicates an expected call of DeleteUnplacedPollingClaims.
+func (mr *MockQuerierMockRecorder) DeleteUnplacedPollingClaims(ctx, claimPolicy any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteUnplacedPollingClaims", reflect.TypeOf((*MockQuerier)(nil).DeleteUnplacedPollingClaims), ctx, claimPolicy)
 }
 
 // DeleteUser mocks base method.
@@ -2587,6 +2675,21 @@ func (mr *MockQuerierMockRecorder) GetTransportScopes(ctx any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTransportScopes", reflect.TypeOf((*MockQuerier)(nil).GetTransportScopes), ctx)
 }
 
+// HasForeignReporter mocks base method.
+func (m *MockQuerier) HasForeignReporter(ctx context.Context, arg db.HasForeignReporterParams) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "HasForeignReporter", ctx, arg)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// HasForeignReporter indicates an expected call of HasForeignReporter.
+func (mr *MockQuerierMockRecorder) HasForeignReporter(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HasForeignReporter", reflect.TypeOf((*MockQuerier)(nil).HasForeignReporter), ctx, arg)
+}
+
 // HasLivePollingCandidate mocks base method.
 func (m *MockQuerier) HasLivePollingCandidate(ctx context.Context, arg db.HasLivePollingCandidateParams) (bool, error) {
 	m.ctrl.T.Helper()
@@ -2673,6 +2776,20 @@ func (m *MockQuerier) InsertChannelMessageUnseeded(ctx context.Context, arg db.I
 func (mr *MockQuerierMockRecorder) InsertChannelMessageUnseeded(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertChannelMessageUnseeded", reflect.TypeOf((*MockQuerier)(nil).InsertChannelMessageUnseeded), ctx, arg)
+}
+
+// InsertForeignTarget mocks base method.
+func (m *MockQuerier) InsertForeignTarget(ctx context.Context, arg db.InsertForeignTargetParams) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "InsertForeignTarget", ctx, arg)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// InsertForeignTarget indicates an expected call of InsertForeignTarget.
+func (mr *MockQuerierMockRecorder) InsertForeignTarget(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertForeignTarget", reflect.TypeOf((*MockQuerier)(nil).InsertForeignTarget), ctx, arg)
 }
 
 // InsertObservation mocks base method.
@@ -3225,6 +3342,21 @@ func (mr *MockQuerierMockRecorder) ListDirtyRollupHours(ctx, limit any) *gomock.
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListDirtyRollupHours", reflect.TypeOf((*MockQuerier)(nil).ListDirtyRollupHours), ctx, limit)
 }
 
+// ListForeignReporters mocks base method.
+func (m *MockQuerier) ListForeignReporters(ctx context.Context, arg db.ListForeignReportersParams) ([]db.ListForeignReportersRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListForeignReporters", ctx, arg)
+	ret0, _ := ret[0].([]db.ListForeignReportersRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListForeignReporters indicates an expected call of ListForeignReporters.
+func (mr *MockQuerierMockRecorder) ListForeignReporters(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListForeignReporters", reflect.TypeOf((*MockQuerier)(nil).ListForeignReporters), ctx, arg)
+}
+
 // ListHeardIATAs mocks base method.
 func (m *MockQuerier) ListHeardIATAs(ctx context.Context) ([]string, error) {
 	m.ctrl.T.Helper()
@@ -3480,6 +3612,21 @@ func (mr *MockQuerierMockRecorder) ListObserverAdverts(ctx, arg any) *gomock.Cal
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListObserverAdverts", reflect.TypeOf((*MockQuerier)(nil).ListObserverAdverts), ctx, arg)
 }
 
+// ListObserverBrokerNames mocks base method.
+func (m *MockQuerier) ListObserverBrokerNames(ctx context.Context) ([]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListObserverBrokerNames", ctx)
+	ret0, _ := ret[0].([]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListObserverBrokerNames indicates an expected call of ListObserverBrokerNames.
+func (mr *MockQuerierMockRecorder) ListObserverBrokerNames(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListObserverBrokerNames", reflect.TypeOf((*MockQuerier)(nil).ListObserverBrokerNames), ctx)
+}
+
 // ListObserverDirectory mocks base method.
 func (m *MockQuerier) ListObserverDirectory(ctx context.Context, arg db.ListObserverDirectoryParams) (string, error) {
 	m.ctrl.T.Helper()
@@ -3493,6 +3640,21 @@ func (m *MockQuerier) ListObserverDirectory(ctx context.Context, arg db.ListObse
 func (mr *MockQuerierMockRecorder) ListObserverDirectory(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListObserverDirectory", reflect.TypeOf((*MockQuerier)(nil).ListObserverDirectory), ctx, arg)
+}
+
+// ListObserverPollingTargets mocks base method.
+func (m *MockQuerier) ListObserverPollingTargets(ctx context.Context, observerPublicKey []byte) ([][]byte, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListObserverPollingTargets", ctx, observerPublicKey)
+	ret0, _ := ret[0].([][]byte)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListObserverPollingTargets indicates an expected call of ListObserverPollingTargets.
+func (mr *MockQuerierMockRecorder) ListObserverPollingTargets(ctx, observerPublicKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListObserverPollingTargets", reflect.TypeOf((*MockQuerier)(nil).ListObserverPollingTargets), ctx, observerPublicKey)
 }
 
 // ListObserverRequestedSeats mocks base method.
@@ -4521,6 +4683,21 @@ func (mr *MockQuerierMockRecorder) NextChannelMessageID(ctx, afterID any) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NextChannelMessageID", reflect.TypeOf((*MockQuerier)(nil).NextChannelMessageID), ctx, afterID)
 }
 
+// NodeForeignPoller mocks base method.
+func (m *MockQuerier) NodeForeignPoller(ctx context.Context, observerPublicKey []byte) ([]db.NodeForeignPollerRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "NodeForeignPoller", ctx, observerPublicKey)
+	ret0, _ := ret[0].([]db.NodeForeignPollerRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// NodeForeignPoller indicates an expected call of NodeForeignPoller.
+func (mr *MockQuerierMockRecorder) NodeForeignPoller(ctx, observerPublicKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NodeForeignPoller", reflect.TypeOf((*MockQuerier)(nil).NodeForeignPoller), ctx, observerPublicKey)
+}
+
 // NodeHasReadings mocks base method.
 func (m *MockQuerier) NodeHasReadings(ctx context.Context, targetPublicKey []byte) (bool, error) {
 	m.ctrl.T.Helper()
@@ -4639,6 +4816,21 @@ func (m *MockQuerier) ObservationIDBelow(ctx context.Context, arg db.Observation
 func (mr *MockQuerierMockRecorder) ObservationIDBelow(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ObservationIDBelow", reflect.TypeOf((*MockQuerier)(nil).ObservationIDBelow), ctx, arg)
+}
+
+// ObserverClaimRows mocks base method.
+func (m *MockQuerier) ObserverClaimRows(ctx context.Context, observerPublicKey []byte) ([]db.ObserverClaimRowsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ObserverClaimRows", ctx, observerPublicKey)
+	ret0, _ := ret[0].([]db.ObserverClaimRowsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ObserverClaimRows indicates an expected call of ObserverClaimRows.
+func (mr *MockQuerierMockRecorder) ObserverClaimRows(ctx, observerPublicKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ObserverClaimRows", reflect.TypeOf((*MockQuerier)(nil).ObserverClaimRows), ctx, observerPublicKey)
 }
 
 // ObserverIDsByKeys mocks base method.
@@ -4819,6 +5011,21 @@ func (m *MockQuerier) PollingAdminTargets(ctx context.Context, arg db.PollingAdm
 func (mr *MockQuerierMockRecorder) PollingAdminTargets(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PollingAdminTargets", reflect.TypeOf((*MockQuerier)(nil).PollingAdminTargets), ctx, arg)
+}
+
+// PollingClaimClaimedAt mocks base method.
+func (m *MockQuerier) PollingClaimClaimedAt(ctx context.Context, observerPublicKey []byte) (pgtype.Timestamptz, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PollingClaimClaimedAt", ctx, observerPublicKey)
+	ret0, _ := ret[0].(pgtype.Timestamptz)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PollingClaimClaimedAt indicates an expected call of PollingClaimClaimedAt.
+func (mr *MockQuerierMockRecorder) PollingClaimClaimedAt(ctx, observerPublicKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PollingClaimClaimedAt", reflect.TypeOf((*MockQuerier)(nil).PollingClaimClaimedAt), ctx, observerPublicKey)
 }
 
 // PollingClaimReceivedAt mocks base method.
@@ -6198,6 +6405,21 @@ func (m *MockQuerier) UpsertChannelIATA(ctx context.Context, arg db.UpsertChanne
 func (mr *MockQuerierMockRecorder) UpsertChannelIATA(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertChannelIATA", reflect.TypeOf((*MockQuerier)(nil).UpsertChannelIATA), ctx, arg)
+}
+
+// UpsertForeignClaim mocks base method.
+func (m *MockQuerier) UpsertForeignClaim(ctx context.Context, arg db.UpsertForeignClaimParams) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpsertForeignClaim", ctx, arg)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpsertForeignClaim indicates an expected call of UpsertForeignClaim.
+func (mr *MockQuerierMockRecorder) UpsertForeignClaim(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertForeignClaim", reflect.TypeOf((*MockQuerier)(nil).UpsertForeignClaim), ctx, arg)
 }
 
 // UpsertIATA mocks base method.

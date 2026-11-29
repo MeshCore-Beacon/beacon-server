@@ -21,7 +21,7 @@ import (
 type RequestsService interface {
 	Limit() int
 	List(ctx context.Context, userID uuid.UUID) ([]polling.RequestRow, error)
-	Create(ctx context.Context, userID, nodeID uuid.UUID, password []byte) (polling.RequestRow, error)
+	CreateAck(ctx context.Context, userID, nodeID uuid.UUID, password []byte, ackForeign bool) (polling.RequestRow, error)
 	Update(ctx context.Context, userID, id uuid.UUID, u polling.RequestUpdate) (polling.RequestRow, error)
 	Delete(ctx context.Context, userID, id uuid.UUID) error
 }
@@ -54,6 +54,8 @@ func requestError(w http.ResponseWriter, err error) {
 		respondCode(w, http.StatusConflict, "already_requested", "You already requested this repeater.")
 	case errors.Is(err, polling.ErrNoPasswordBlocked):
 		respondCode(w, http.StatusConflict, "no_password_blocked", "This repeater gives admin access to a blank login. Enter a guest password.")
+	case errors.Is(err, polling.ErrForeignPoller):
+		respondCode(w, http.StatusConflict, "foreign_poller", "An observer this site does not manage already checks this repeater. A request adds a second poll. Send acknowledgeForeign to go ahead.")
 	case errors.Is(err, polling.ErrNotARepeater):
 		respondCode(w, http.StatusUnprocessableEntity, "not_a_repeater", "Only repeaters and room servers can be requested.")
 	case errors.Is(err, polling.ErrObserverNode):
@@ -103,7 +105,7 @@ func listRequests(svc RequestsService) http.HandlerFunc {
 // @Param body body api.CreateTelemetryRequest true "Body at most 4 KiB"
 // @Success 201 {object} api.TelemetryRequest
 // @Failure 400,401,403,404,413,415,429,503 {object} map[string]APIError
-// @Failure 409 {object} map[string]APIError "request_limit, already_requested or no_password_blocked"
+// @Failure 409 {object} map[string]APIError "request_limit, already_requested, no_password_blocked or foreign_poller"
 // @Failure 422 {object} map[string]APIError "invalid_input, not_a_repeater, observer_node or password_invalid"
 // @Router /me/telemetry-requests [post]
 func createRequest(svc RequestsService) http.HandlerFunc {
@@ -118,7 +120,7 @@ func createRequest(svc RequestsService) http.HandlerFunc {
 			return
 		}
 		u, _, _ := mw.UserFrom(r.Context())
-		row, err := svc.Create(r.Context(), u.ID, nodeID, passwordBytes(in.Password))
+		row, err := svc.CreateAck(r.Context(), u.ID, nodeID, passwordBytes(in.Password), in.AcknowledgeForeign)
 		if err != nil {
 			requestError(w, err)
 			return
@@ -146,7 +148,7 @@ func passwordBytes(p *string) []byte {
 // @Param body body api.UpdateTelemetryRequest true "Body at most 4 KiB"
 // @Success 200 {object} api.TelemetryRequest
 // @Failure 400,401,403,404,413,415,429,503 {object} map[string]APIError
-// @Failure 409 {object} map[string]APIError "no_password_blocked"
+// @Failure 409 {object} map[string]APIError "no_password_blocked or foreign_poller"
 // @Failure 422 {object} map[string]APIError "invalid_input, observer_node or password_invalid"
 // @Router /me/telemetry-requests/{id} [patch]
 func updateRequest(svc RequestsService) http.HandlerFunc {
@@ -171,6 +173,7 @@ func updateRequest(svc RequestsService) http.HandlerFunc {
 		u, _, _ := mw.UserFrom(r.Context())
 		row, err := svc.Update(r.Context(), u.ID, id, polling.RequestUpdate{
 			SetPassword: in.Password.Set, Password: passwordBytes(in.Password.Value), Enable: in.Enabled != nil,
+			AckForeign: in.AcknowledgeForeign,
 		})
 		if err != nil {
 			requestError(w, err)

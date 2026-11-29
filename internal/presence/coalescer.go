@@ -13,6 +13,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,8 +37,9 @@ type Store interface {
 	TouchObserverBrokers(ctx context.Context, ids []uuid.UUID, brokers []string, seen, packets []time.Time) error
 
 	// TouchPackets applies coalesced last_heard_at bumps for the given packet
-	// hashes in one statement.
-	TouchPackets(ctx context.Context, hashes [][]byte, heard []time.Time) error
+	// hashes in one statement, and adds each hash's comma-joined brokers ("" for
+	// none) to the packet's set.
+	TouchPackets(ctx context.Context, hashes [][]byte, heard []time.Time, brokers []string) error
 
 	DeleteOldObservers(ctx context.Context, cutoff time.Time) ([]uuid.UUID, error)
 }
@@ -77,6 +80,10 @@ type Coalescer struct {
 	knownIATAs     map[string]struct{}
 	packetsSeen    map[string]time.Time // hash -> last observation
 	dirtyPackets   map[string]time.Time
+	// packetBrokers holds, for each suppressed hash, the brokers already written or queued; newPacketBrokers
+	// the ones the next flush adds. A packet arrives through a handful of brokers, so these are short slices.
+	packetBrokers    map[string][]string
+	newPacketBrokers map[string][]string
 }
 
 // New creates a Coalescer flushing every flushInterval. packetTTL controls
@@ -95,6 +102,9 @@ func New(store Store, flushInterval, packetTTL time.Duration) *Coalescer {
 		knownIATAs:     make(map[string]struct{}),
 		packetsSeen:    make(map[string]time.Time),
 		dirtyPackets:   make(map[string]time.Time),
+
+		packetBrokers:    make(map[string][]string),
+		newPacketBrokers: make(map[string][]string),
 	}
 }
 
@@ -183,17 +193,25 @@ func (c *Coalescer) UpsertPacket(ctx context.Context, p ingest.UpsertPacketParam
 		now := c.now()
 		c.packetsSeen[key] = now
 		c.dirtyPackets[key] = now
+		if p.Broker != "" && !slices.Contains(c.packetBrokers[key], p.Broker) {
+			c.packetBrokers[key] = append(c.packetBrokers[key], p.Broker)
+			c.newPacketBrokers[key] = append(c.newPacketBrokers[key], p.Broker)
+		}
 		c.mu.Unlock()
 		return false, nil
 	}
 	c.mu.Unlock()
 
+	// The write-through stores this delivery's broker itself.
 	isNew, err := c.Store.UpsertPacket(ctx, p)
 	if err != nil {
 		return isNew, err
 	}
 	c.mu.Lock()
 	c.packetsSeen[key] = c.now()
+	if p.Broker != "" && !slices.Contains(c.packetBrokers[key], p.Broker) {
+		c.packetBrokers[key] = append(c.packetBrokers[key], p.Broker)
+	}
 	c.mu.Unlock()
 	return isNew, nil
 }
@@ -282,19 +300,23 @@ func (c *Coalescer) Run(ctx context.Context) {
 
 // Flush writes all dirty presence state to the store in batched statements,
 // one per table. Failed batches are dropped rather than retried: presence
-// data self-heals on the next observation.
+// data self-heals on the next observation. A packet's brokers do not, so a
+// failed packet batch puts them back for the next flush.
 func (c *Coalescer) Flush(ctx context.Context) {
 	c.mu.Lock()
 	observers := c.dirtyObservers
 	brokers := c.dirtyBrokers
 	packets := c.dirtyPackets
+	packetBrokers := c.newPacketBrokers
 	c.dirtyObservers = make(map[uuid.UUID]observerBump)
 	c.dirtyBrokers = make(map[brokerKey]brokerBump)
 	c.dirtyPackets = make(map[string]time.Time)
+	c.newPacketBrokers = make(map[string][]string)
 	cutoff := c.now().Add(-c.packetTTL)
 	for key, seen := range c.packetsSeen {
 		if seen.Before(cutoff) {
 			delete(c.packetsSeen, key)
+			delete(c.packetBrokers, key)
 		}
 	}
 	c.mu.Unlock()
@@ -322,12 +344,39 @@ func (c *Coalescer) Flush(ctx context.Context) {
 	if len(packets) > 0 {
 		hashes := make([][]byte, 0, len(packets))
 		heard := make([]time.Time, 0, len(packets))
+		brokerLists := make([]string, 0, len(packets))
 		for key, ts := range packets {
 			hashes = append(hashes, []byte(key))
 			heard = append(heard, ts)
+			brokerLists = append(brokerLists, strings.Join(packetBrokers[key], ","))
 		}
-		if err := c.Store.TouchPackets(ctx, hashes, heard); err != nil {
+		if err := c.Store.TouchPackets(ctx, hashes, heard, brokerLists); err != nil {
 			slog.Error(fmt.Sprintf("presence: flush packets failed (%d rows dropped)", len(hashes)), "component", "presence", "error", err)
+			c.requeuePacketBrokers(packets, packetBrokers)
+		}
+	}
+}
+
+// maxRequeuedPacketBrokers bounds what a run of failed flushes can hold back.
+const maxRequeuedPacketBrokers = 50000
+
+// requeuePacketBrokers puts the brokers of a failed packet batch back, with their packets' times so the next flush
+// carries them. Past the bound they are dropped, like the rest of a failed batch.
+func (c *Coalescer) requeuePacketBrokers(packets map[string]time.Time, brokers map[string][]string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key, names := range brokers {
+		if len(c.newPacketBrokers) >= maxRequeuedPacketBrokers {
+			slog.Error("presence: too many packet brokers waiting, dropping the rest", "component", "presence")
+			return
+		}
+		for _, n := range names {
+			if !slices.Contains(c.newPacketBrokers[key], n) {
+				c.newPacketBrokers[key] = append(c.newPacketBrokers[key], n)
+			}
+		}
+		if packets[key].After(c.dirtyPackets[key]) {
+			c.dirtyPackets[key] = packets[key]
 		}
 	}
 }

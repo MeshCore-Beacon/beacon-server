@@ -119,6 +119,12 @@ func (s *RequestService) elect(ctx context.Context, target []byte) {
 
 // Create adds the user's request for a repeater or room server. A nil password means the blank or hello login.
 func (s *RequestService) Create(ctx context.Context, userID, nodeID uuid.UUID, password []byte) (RequestRow, error) {
+	return s.CreateAck(ctx, userID, nodeID, password, false)
+}
+
+// CreateAck is Create for a caller that can say the user accepted a second poll: when an observer this server does
+// not manage already checks the repeater, the request is ErrForeignPoller unless ackForeign is set.
+func (s *RequestService) CreateAck(ctx context.Context, userID, nodeID uuid.UUID, password []byte, ackForeign bool) (RequestRow, error) {
 	if password != nil && !ValidGuestPassword(password) {
 		return RequestRow{}, ErrPasswordInvalid
 	}
@@ -150,6 +156,9 @@ func (s *RequestService) Create(ctx context.Context, userID, nodeID uuid.UUID, p
 		if st.UserRequests >= s.limit {
 			return ErrRequestLimit
 		}
+		if st.ForeignPolled && !ackForeign {
+			return ErrForeignPoller
+		}
 		return st.Create(r, now)
 	})
 	if err != nil {
@@ -164,6 +173,9 @@ type RequestUpdate struct {
 	SetPassword bool
 	Password    []byte
 	Enable      bool
+	// AckForeign is the user's acceptance that enabling adds a second poll to a repeater an outside observer
+	// already checks; without it such an Enable is ErrForeignPoller.
+	AckForeign bool
 }
 
 // Update changes the user's own request.
@@ -202,6 +214,9 @@ func (s *RequestService) Update(ctx context.Context, userID, id uuid.UUID, u Req
 			}
 		}
 		if u.Enable {
+			if r.Status == StatusDisabled && st.ForeignPolled && !u.AckForeign {
+				return ErrForeignPoller
+			}
 			return st.Enable(id, now)
 		}
 		return nil

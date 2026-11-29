@@ -589,6 +589,8 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	cfg.Accounts.Mail = cfg.Mail
+	cfg.Accounts.PublicURL = EnvPublicHosts().WebURL()
+	cfg.Polling.PublicHost = EnvPublicHosts().API
 	if value, set := os.LookupEnv("BEACON_API_KEY"); set {
 		cfg.Auth.APIKey = value
 	}

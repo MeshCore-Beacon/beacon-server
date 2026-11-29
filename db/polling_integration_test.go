@@ -126,6 +126,47 @@ func TestPollingClaimOlderIsIgnoredPostgres(t *testing.T) {
 	}
 }
 
+// A claim's own limits are stored, drive the poller view, and clear again when a later claim leaves them out.
+func TestPollingClaimLimitsPostgres(t *testing.T) {
+	ctx, pool, s := pollStore(t)
+	o := pollKey(1)
+	id := pollObserver(t, ctx, s, o)
+	node := uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO nodes (id, public_key, node_type, name) VALUES ($1, $2, 2, 'p')`, node, o); err != nil {
+		t.Fatal(err)
+	}
+	T := time.Now().Add(-3 * polling.ClaimMinInterval).UTC().Truncate(time.Second)
+	targets := []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+	c := pollClaim(o, T, targets...)
+	c.AcceptsRequests, c.RequestSlots, c.MaxSlots, c.PollInterval = true, 2, new(12), new(60)
+	if ok, err := s.ReplacePollingClaim(ctx, c, id, T); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	got, err := s.GetNodePoller(ctx, node)
+	if err != nil || got.Claim == nil {
+		t.Fatal(got, err)
+	}
+	if want := (api.NodePollerSlots{Max: 12, Used: 10, Own: 10, Free: 2}); got.Claim.Slots != want {
+		t.Errorf("slots = %+v, want %+v", got.Claim.Slots, want)
+	}
+	if got.Claim.PollIntervalMinutes == nil || *got.Claim.PollIntervalMinutes != 60 {
+		t.Errorf("poll interval = %v", got.Claim.PollIntervalMinutes)
+	}
+	// Firmware that reports neither: the default limit, which the ten named targets already pass.
+	later := T.Add(2 * polling.ClaimMinInterval)
+	c = pollClaim(o, later, targets...)
+	c.AcceptsRequests, c.RequestSlots = true, 2
+	if ok, err := s.ReplacePollingClaim(ctx, c, id, later); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if got, err = s.GetNodePoller(ctx, node); err != nil || got.Claim == nil {
+		t.Fatal(got, err)
+	}
+	if want := (api.NodePollerSlots{Max: 8, Used: 10, Own: 10}); got.Claim.Slots != want || got.Claim.PollIntervalMinutes != nil {
+		t.Errorf("without limits: %+v", got.Claim)
+	}
+}
+
 func TestPollingClaimTruncatesTextPostgres(t *testing.T) {
 	ctx, pool, s := pollStore(t)
 	o := pollKey(1)
@@ -951,8 +992,8 @@ func TestPollingEvidenceOutranksHealthyStrangerPostgres(t *testing.T) {
 	real, stranger, x := pollKey(1), pollKey(2), pollKey(0xA)
 	now := time.Now().UTC().Truncate(time.Second)
 	pollHearAdvert(t, ctx, pool, x, pollObserver(t, ctx, s, real), now.Add(-time.Hour), 3)
-	svc.HandleClaim(ctx, hex.EncodeToString(real), pollClaimJSON(real, x, now, 3))
-	svc.HandleClaim(ctx, hex.EncodeToString(stranger), pollClaimJSON(stranger, x, now, 0))
+	svc.HandleClaim(ctx, hex.EncodeToString(real), "", pollClaimJSON(real, x, now, 3))
+	svc.HandleClaim(ctx, hex.EncodeToString(stranger), "", pollClaimJSON(stranger, x, now, 0))
 	if e := pollEntry(t, ctx, svc, real, x); e.Role != "polling" || !e.Mine {
 		t.Fatalf("evidenced observer with misses: %+v", e)
 	}
@@ -980,8 +1021,8 @@ func TestPollingApprovedAuthorityPostgres(t *testing.T) {
 	if err := s.SetPollingObserver(ctx, good, false, true, ""); err != nil {
 		t.Fatal(err)
 	}
-	svc.HandleClaim(ctx, hex.EncodeToString(good), pollClaimJSON(good, x, now, 0))
-	svc.HandleClaim(ctx, hex.EncodeToString(best), pollClaimJSON(best, x, now, 0))
+	svc.HandleClaim(ctx, hex.EncodeToString(good), "", pollClaimJSON(good, x, now, 0))
+	svc.HandleClaim(ctx, hex.EncodeToString(best), "", pollClaimJSON(best, x, now, 0))
 	if e := pollEntry(t, ctx, svc, good, x); e.Role != "polling" || !e.Mine {
 		t.Fatalf("approved: %+v", e)
 	}
@@ -1594,6 +1635,11 @@ func TestNodePollerPostgres(t *testing.T) {
 	reading(0xA, obs, obsID, now.Add(-30*time.Hour), now.Add(-30*time.Hour), 4, true) // outside the 24 h count
 	oldE := now.Add(-26 * time.Hour)
 	reading(0xE, obs, obsID, oldE, oldE, 5, false)
+	// The newest reading is the one whose reply signal and signature the view reports.
+	if _, err := pool.Exec(ctx, `UPDATE repeater_readings SET poll_rssi = CASE tag WHEN 2 THEN -87 ELSE -50 END, signed = (tag = 2)
+		WHERE target_public_key = $1 AND observer_public_key = $2 AND tag IN (1, 2)`, pollKey(0xA), obs); err != nil {
+		t.Fatal(err)
+	}
 
 	got, err := s.GetNodePoller(ctx, pollerNode)
 	if err != nil {
@@ -1635,17 +1681,19 @@ func TestNodePollerPostgres(t *testing.T) {
 	if a.NodeID == nil || *a.NodeID != ids[a.PublicKey] || a.PublicKey != hex.EncodeToString(pollKey(0xA)) || a.Requested || a.Misses != 0 ||
 		a.LastAttempt == nil || *a.LastAttempt != attempt.UnixMilli() || a.LastOk == nil || *a.LastOk != ok.UnixMilli() ||
 		a.ClaimedSnr == nil || *a.ClaimedSnr != 9.5 || a.EvidenceSnr == nil || *a.EvidenceSnr != 8.25 || a.EvidenceCount != 14 ||
-		a.LatestReadingAt == nil || *a.LatestReadingAt != newestA.UnixMilli() {
+		a.LatestReadingAt == nil || *a.LatestReadingAt != newestA.UnixMilli() ||
+		a.LatestReadingRssi == nil || *a.LatestReadingRssi != -87 || !a.LatestReadingSigned {
 		t.Errorf("poller row = %+v", a)
 	}
 	if !b.Requested || b.Misses != 2 || b.LastAttempt == nil || b.LastOk != nil || b.ClaimedSnr != nil || b.EvidenceSnr != nil ||
-		b.EvidenceCount != 0 || b.LatestReadingAt != nil {
+		b.EvidenceCount != 0 || b.LatestReadingAt != nil || b.LatestReadingRssi != nil || b.LatestReadingSigned {
 		t.Errorf("standby row = %+v", b)
 	}
 	if d.NodeID == nil || d.Name != nil || !d.Requested || d.Rank != nil {
 		t.Errorf("empty-name row = %+v", d)
 	}
-	if e.NodeID != nil || e.Name != nil || e.Rank != nil || e.EvidenceCount != 0 || e.LatestReadingAt == nil || *e.LatestReadingAt != oldE.UnixMilli() {
+	if e.NodeID != nil || e.Name != nil || e.Rank != nil || e.EvidenceCount != 0 || e.LatestReadingAt == nil || *e.LatestReadingAt != oldE.UnixMilli() ||
+		e.LatestReadingRssi != nil || e.LatestReadingSigned {
 		t.Errorf("row without a node = %+v", e)
 	}
 

@@ -16,6 +16,7 @@ import (
 // Unset fields return zero values. Use it for both validation tests
 // (leave all fields nil) and happy path tests (set only what you need).
 type stubReader struct {
+	brokerNames                  []string
 	listObserverDirectory        func(context.Context, api.ObserverDirectoryQuery) (*api.ObserverDirectory, error)
 	getStatsSeries               func(context.Context, time.Time, time.Time, []string) (*api.StatsSeries, error)
 	getRouteEvidence             func(context.Context, string, string, api.RouteEvidenceQuery) (*api.RouteEvidence, error)
@@ -205,6 +206,10 @@ func (s stubReader) GetNodePolling(ctx context.Context, nodeID uuid.UUID) (*api.
 		return s.getNodePolling(ctx, nodeID)
 	}
 	return &api.NodePolling{}, nil
+}
+
+func (s stubReader) ListObserverBrokerNames(context.Context) ([]string, error) {
+	return s.brokerNames, nil
 }
 
 func (s stubReader) GetNodePoller(ctx context.Context, nodeID uuid.UUID) (*api.NodePoller, error) {

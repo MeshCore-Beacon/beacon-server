@@ -61,6 +61,9 @@ type TelemetryRequestList struct {
 type CreateTelemetryRequest struct {
 	NodeID   string  `json:"nodeId" example:"3f2b8c1e-6a52-4d0e-9b57-0d3d2b6a1c11"`
 	Password *string `json:"password"`
+	// AcknowledgeForeign says the user accepted that an observer this server does not manage already checks the
+	// repeater, so the request adds a second poll. Needed only after a 409 foreign_poller.
+	AcknowledgeForeign bool `json:"acknowledgeForeign,omitempty"`
 }
 
 // OptionalString tells an absent JSON field from a null or a value.
@@ -88,6 +91,8 @@ func (o *OptionalString) UnmarshalJSON(b []byte) error {
 type UpdateTelemetryRequest struct {
 	Password OptionalString `json:"password" swaggertype:"string"`
 	Enabled  *bool          `json:"enabled"`
+	// AcknowledgeForeign is as on create, for enabled true.
+	AcknowledgeForeign bool `json:"acknowledgeForeign,omitempty"`
 }
 
 // NewTelemetryRequest converts a stored request for a response.

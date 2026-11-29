@@ -540,6 +540,7 @@ func getNodeTelemetry(reader api.Reader) http.HandlerFunc {
 			Interval:          intervalParam,
 			Polled:            polled,
 			UntrustedReadings: untrusted,
+			Foreign:           api.ForeignShare(readings, since),
 			Points:            api.BucketNodeReadings(readings, since, size),
 		})
 	}
@@ -577,6 +578,9 @@ func getNodePolling(reader api.Reader) http.HandlerFunc {
 		if out == nil {
 			respondError(w, http.StatusNotFound, "node not found")
 			return
+		}
+		if out.Foreign == nil {
+			out.Foreign = []api.NodePollingForeign{}
 		}
 		if out.Standbys == nil {
 			out.Standbys = []api.NodePollingObserver{}

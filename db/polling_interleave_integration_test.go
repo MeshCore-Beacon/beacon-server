@@ -180,7 +180,7 @@ func runInterleaving(t *testing.T, seed uint64, steps int) interleaveSeen {
 			nodes = append(nodes, reqNode(b, true, state))
 		}
 		d.gone = false
-		w.svc.HandleClaim(w.ctx, hex.EncodeToString(d.dev.pub), reqClaimJSON(d.dev.pub, w.now, d.free(), nodes...))
+		w.svc.HandleClaim(w.ctx, hex.EncodeToString(d.dev.pub), "", reqClaimJSON(d.dev.pub, w.now, d.free(), nodes...))
 	}
 	pickRequest := func() (users.User, polling.RequestRow, bool) {
 		u := people[rng.IntN(len(people))]
