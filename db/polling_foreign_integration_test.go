@@ -107,8 +107,9 @@ func TestPollingForeignClaimsPostgres(t *testing.T) {
 	if e, ok := w.owners(own, tg); !ok || e.Role != "polling" {
 		t.Fatalf("own observer: %+v %v", e, ok)
 	}
-	if s.IsPollerByPubkey(ctx, foreign.pub) {
-		t.Fatal("a foreign observer counts as a poller here")
+	// It polls, so it is tagged a poller; it only takes no orders here.
+	if !s.IsPollerByPubkey(ctx, foreign.pub) || !s.IsPollerByPubkey(ctx, own.pub) {
+		t.Fatal("an observer with a claim, own or foreign, is a poller")
 	}
 
 	// Readings: the own one is trusted through its place in the line-up; the foreign one on its own advert
@@ -268,8 +269,16 @@ func TestNodePollerForeignPostgres(t *testing.T) {
 	w.reading(foreign, tg, 1)
 	w.reading(local, tg, 2)
 
+	foreignNode, localNode := nodeOf(foreign), nodeOf(local)
+	// The node flags: a foreign claim makes a poller, marked foreign; readings alone do not.
+	if n, err := s.GetNode(ctx, foreignNode); err != nil || !n.IsPoller || !n.IsForeignPoller {
+		t.Fatalf("foreign node flags: %+v %v", n, err)
+	}
+	if n, err := s.GetNode(ctx, localNode); err != nil || n.IsPoller || n.IsForeignPoller {
+		t.Fatalf("readings-only node flags: %+v %v", n, err)
+	}
 	// A foreign observer with a claim: the claim is marked, its targets are all unassigned.
-	p, err := s.GetNodePoller(ctx, nodeOf(foreign))
+	p, err := s.GetNodePoller(ctx, foreignNode)
 	if err != nil || p.Claim == nil || !p.Claim.Foreign || !p.Claim.Live || p.Claim.Signed || p.Claim.PollHost != nil ||
 		p.Readings24h != 1 || p.ForeignReadings24h != 1 || len(p.Targets) != 1 {
 		t.Fatalf("foreign poller: %+v %+v %v", p, p.Claim, err)
@@ -279,7 +288,7 @@ func TestNodePollerForeignPostgres(t *testing.T) {
 		t.Fatalf("target: %+v", p.Targets[0])
 	}
 	// One that only sends readings, as an observer in local mode does: no claim, but its readings are counted.
-	p, err = s.GetNodePoller(ctx, nodeOf(local))
+	p, err = s.GetNodePoller(ctx, localNode)
 	if err != nil || p.Claim != nil || p.Readings24h != 1 || p.ForeignReadings24h != 1 || len(p.Targets) != 0 {
 		t.Fatalf("reading-only: %+v %v", p, err)
 	}

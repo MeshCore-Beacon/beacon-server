@@ -280,6 +280,7 @@ func TestNodeReadersAfterIndexDropsPostgres(t *testing.T) {
 	applyMigrationsTx(t, ctx, tx, "003_meshmapper_repeaters.sql")   // GetNode reads the MeshMapper tables
 	applyMigrationsTx(t, ctx, tx, "077_nodes_prev_clock_drift.sql") // and every column of the node row
 	applyMigrationsTx(t, ctx, tx, "064_polling.sql")                // and the polling claims behind isPoller
+	applyMigrationsTx(t, ctx, tx, "092_polling_foreign.sql")        // own and foreign
 	mustExec(t, ctx, tx, smallTableReaderFixture)
 	store := &Store{q: sqlc.New(tx)}
 

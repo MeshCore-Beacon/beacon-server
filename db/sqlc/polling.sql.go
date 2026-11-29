@@ -547,14 +547,16 @@ func (q *Queries) InsertRepeaterReading(ctx context.Context, arg InsertRepeaterR
 }
 
 const isPollerKey = `-- name: IsPollerKey :one
-SELECT EXISTS (SELECT 1 FROM polling_claims WHERE observer_public_key = $1)
+SELECT (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = $1)
+    OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = $1))::boolean
 `
 
+// A foreign claim counts: the observer polls, it only takes no orders from this server.
 func (q *Queries) IsPollerKey(ctx context.Context, observerPublicKey []byte) (bool, error) {
 	row := q.db.QueryRow(ctx, isPollerKey, observerPublicKey)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const latestNodeReadings = `-- name: LatestNodeReadings :many

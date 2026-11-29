@@ -131,7 +131,9 @@ SELECT count(*)::int AS readings, count(*) FILTER (WHERE foreign_source)::int AS
 FROM repeater_readings WHERE observer_public_key = $1 AND received_at > $2;
 
 -- name: IsPollerKey :one
-SELECT EXISTS (SELECT 1 FROM polling_claims WHERE observer_public_key = $1);
+-- A foreign claim counts: the observer polls, it only takes no orders from this server.
+SELECT (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = $1)
+    OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = $1))::boolean;
 
 -- name: DeletePollingCandidates :exec
 DELETE FROM polling_candidates WHERE observer_public_key = $1;

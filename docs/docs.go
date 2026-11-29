@@ -9074,12 +9074,16 @@ const docTemplate = `{
                 "id": {
                     "type": "string"
                 },
+                "isForeignPoller": {
+                    "description": "true if that claim is foreign: the observer polls but follows another server, or none",
+                    "type": "boolean"
+                },
                 "isObserver": {
                     "description": "true if this node is also a known observer",
                     "type": "boolean"
                 },
                 "isPoller": {
-                    "description": "true if this node is an observer with a current polling claim",
+                    "description": "true if this node is an observer with a polling claim, this server's own or a foreign one",
                     "type": "boolean"
                 },
                 "knownNeighborCount": {
@@ -9626,12 +9630,16 @@ const docTemplate = `{
                 "id": {
                     "type": "string"
                 },
+                "isForeignPoller": {
+                    "description": "true if that claim is foreign: the observer polls but follows another server, or none",
+                    "type": "boolean"
+                },
                 "isObserver": {
                     "description": "true if this node is also a known observer",
                     "type": "boolean"
                 },
                 "isPoller": {
-                    "description": "true if this node is an observer with a current polling claim",
+                    "description": "true if this node is an observer with a polling claim, this server's own or a foreign one",
                     "type": "boolean"
                 },
                 "knownNeighborCount": {
