@@ -72,6 +72,27 @@ func TestGetNodePoller_NotAPoller(t *testing.T) {
 	}
 }
 
+func TestGetNodePoller_LocalShape(t *testing.T) {
+	node := uuid.New()
+	at := int64(1795799000000)
+	name := "Ridge"
+	rssi := -91
+	key := strings.Repeat("0a", 32)
+	sr := stubReader{getNodePoller: func(context.Context, uuid.UUID) (*api.NodePoller, error) {
+		return &api.NodePoller{Readings24h: 4, ForeignReadings24h: 4, Targets: []api.NodePollerTarget{
+			{NodeID: &node, PublicKey: key, Name: &name, Role: "unassigned", LatestReadingAt: &at, LatestReadingRssi: &rssi},
+		}}, nil
+	}}
+	w := nodePollerGet(t, sr, uuid.NewString())
+	want := `{"claim":null,"readings24h":4,"foreignReadings24h":4,"targets":[` +
+		`{"nodeId":"` + node.String() + `","publicKey":"` + key + `","name":"Ridge","requested":false,"role":"unassigned","rank":null,` +
+		`"state":"","misses":0,"lastAttempt":null,"lastOk":null,"claimedSnr":null,"evidenceSnr":null,` +
+		`"evidenceCount":0,"latestReadingAt":1795799000000,"latestReadingRssi":-91,"latestReadingSigned":false}]}`
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != want {
+		t.Fatalf("%d %s\nwant %s", w.Code, w.Body, want)
+	}
+}
+
 func TestGetNodePoller_NilTargetsMarshalAsEmpty(t *testing.T) {
 	sr := stubReader{getNodePoller: func(context.Context, uuid.UUID) (*api.NodePoller, error) {
 		return &api.NodePoller{Claim: &api.NodePollerClaim{}}, nil

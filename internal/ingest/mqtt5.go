@@ -137,6 +137,9 @@ func (w *Worker) runV5(ctx context.Context, queue *messageQueue, reportDrops fun
 			},
 		},
 	}
+	if u.Scheme == "ws" || u.Scheme == "wss" {
+		cfg.AttemptConnection = dialMQTTWebsocket
+	}
 	cm, err := autopaho.NewConnection(ctx, cfg)
 	if err != nil {
 		w.log.Error("MQTT 5 client could not start", "error", err)

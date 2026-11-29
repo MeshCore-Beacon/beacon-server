@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MeshCore-Beacon/beacon-server/internal/api"
 	"github.com/MeshCore-Beacon/beacon-server/internal/config"
 	"github.com/MeshCore-Beacon/beacon-server/internal/polling"
 	"github.com/google/uuid"
@@ -270,17 +271,16 @@ func TestNodePollerForeignPostgres(t *testing.T) {
 	w.reading(local, tg, 2)
 
 	foreignNode, localNode := nodeOf(foreign), nodeOf(local)
-	if observer, poller := s.AdvertRoles(ctx, foreign.pub); !observer || !poller {
-		t.Errorf("advert for a registered foreign claimant: observer=%t poller=%t", observer, poller)
+	for _, key := range [][]byte{foreign.pub, local.pub} {
+		if observer, poller := s.AdvertRoles(ctx, key); !observer || !poller {
+			t.Errorf("advert must recognize a foreign claim or recent readings: observer=%t poller=%t", observer, poller)
+		}
 	}
-	if observer, poller := s.AdvertRoles(ctx, local.pub); !observer || poller {
-		t.Errorf("advert for a readings-only observer: observer=%t poller=%t", observer, poller)
-	}
-	// The node flags: a foreign claim makes a poller, marked foreign; readings alone do not.
-	if n, err := s.GetNode(ctx, foreignNode); err != nil || !n.IsPoller || !n.IsForeignPoller {
+	// The node flags: a foreign claim makes a poller, marked foreign; readings alone make a local one.
+	if n, err := s.GetNode(ctx, foreignNode); err != nil || !n.IsPoller || !n.IsForeignPoller || n.IsLocalPoller {
 		t.Fatalf("foreign node flags: %+v %v", n, err)
 	}
-	if n, err := s.GetNode(ctx, localNode); err != nil || n.IsPoller || n.IsForeignPoller {
+	if n, err := s.GetNode(ctx, localNode); err != nil || !n.IsPoller || n.IsForeignPoller || !n.IsLocalPoller {
 		t.Fatalf("readings-only node flags: %+v %v", n, err)
 	}
 	// A foreign observer with a claim: the claim is marked, its targets are all unassigned.
@@ -293,10 +293,120 @@ func TestNodePollerForeignPostgres(t *testing.T) {
 		!bytes.Equal(pollKey(tg), mustHex(t, tgt.PublicKey)) || tgt.LatestReadingAt == nil {
 		t.Fatalf("target: %+v", p.Targets[0])
 	}
-	// One that only sends readings, as an observer in local mode does: no claim, but its readings are counted.
+	// One that only sends readings, as an observer in local mode does: no claim, its readings are counted and
+	// the repeater they were for is listed.
 	p, err = s.GetNodePoller(ctx, localNode)
-	if err != nil || p.Claim != nil || p.Readings24h != 1 || p.ForeignReadings24h != 1 || len(p.Targets) != 0 {
+	if err != nil || p.Claim != nil || p.Readings24h != 1 || p.ForeignReadings24h != 1 || len(p.Targets) != 1 {
 		t.Fatalf("reading-only: %+v %v", p, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE repeater_readings SET received_at = now() - interval '25 hours' WHERE observer_public_key=$1`, local.pub); err != nil {
+		t.Fatal(err)
+	}
+	if observer, poller := s.AdvertRoles(ctx, local.pub); !observer || poller {
+		t.Errorf("expired readings must not mark an observer as a poller: observer=%t poller=%t", observer, poller)
+	}
+}
+
+func TestNodePollerLocalPostgres(t *testing.T) {
+	w := newForeignWorld(t)
+	ctx, s, pool := w.ctx, w.s, w.pool
+	local, stale, quiet := newReqDevice(2), newReqDevice(3), newReqDevice(4)
+	const tgA, tgB = byte(0xA1), byte(0xA2)
+	targetA := w.node(tgA)
+	nodeOf := func(d reqDevice, name string) uuid.UUID {
+		t.Helper()
+		pollObserver(t, ctx, s, d.pub)
+		var id uuid.UUID
+		if err := pool.QueryRow(ctx, `INSERT INTO nodes (public_key, node_type, name) VALUES ($1, 2, $2) RETURNING id`, d.pub, name).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	localNode, staleNode, quietNode := nodeOf(local, "Local"), nodeOf(stale, "Stale"), nodeOf(quiet, "Quiet")
+	// tgA is a known node read twice, tgB an unknown key read last, so it lists first.
+	w.reading(local, tgA, 1)
+	w.reading(stale, tgA, 2)
+	w.now = w.now.Add(10 * time.Minute)
+	w.reading(local, tgA, 3)
+	w.now = w.now.Add(10 * time.Minute)
+	w.reading(local, tgB, 4)
+	if _, err := pool.Exec(ctx, `UPDATE repeater_readings SET received_at = now() - interval '25 hours' WHERE observer_public_key = $1`, stale.pub); err != nil {
+		t.Fatal(err)
+	}
+	flags := func(id uuid.UUID) [3]bool {
+		t.Helper()
+		n, err := s.GetNode(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return [3]bool{n.IsPoller, n.IsForeignPoller, n.IsLocalPoller}
+	}
+	// Foreign readings and no claim: a poller, local. A reading over a day old, or none, is neither.
+	if got := flags(localNode); got != [3]bool{true, false, true} {
+		t.Fatalf("local flags: %v", got)
+	}
+	if got := flags(staleNode); got != [3]bool{} {
+		t.Fatalf("stale flags: %v", got)
+	}
+	if got := flags(quietNode); got != [3]bool{} {
+		t.Fatalf("quiet flags: %v", got)
+	}
+	if !s.IsPollerByPubkey(ctx, local.pub) || s.IsPollerByPubkey(ctx, stale.pub) {
+		t.Fatal("IsPollerByPubkey: local must count, stale must not")
+	}
+	// Both lists carry the flag and the poller filter counts it.
+	yes, no := true, false
+	listed := func(sorted bool, poller *bool) map[string]api.NodeSummary {
+		t.Helper()
+		var page api.NodePage
+		var err error
+		if sorted {
+			page, err = s.ListNodesSorted(ctx, 0, nil, nil, nil, poller, nil, "", "", "", api.NodeSort{By: "name"}, nil, 50, false)
+		} else {
+			page, err = s.ListNodes(ctx, 0, nil, nil, nil, poller, nil, "", "", "", 0, nil, 50, false)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]api.NodeSummary{}
+		for _, it := range page.Items {
+			out[*it.Name] = it
+		}
+		return out
+	}
+	for _, sorted := range []bool{false, true} {
+		got := listed(sorted, &yes)
+		if n, ok := got["Local"]; len(got) != 1 || !ok || !n.IsPoller || !n.IsLocalPoller || n.IsForeignPoller {
+			t.Fatalf("sorted=%v poller=true: %+v", sorted, got)
+		}
+		got = listed(sorted, &no)
+		if _, ok := got["Local"]; ok || len(got) != 3 || got["Stale"].IsPoller || got["Stale"].IsLocalPoller {
+			t.Fatalf("sorted=%v poller=false: %+v", sorted, got)
+		}
+	}
+	// The poller view: no claim, one target per repeater read, newest reading first.
+	p, err := s.GetNodePoller(ctx, localNode)
+	if err != nil || p.Claim != nil || p.Readings24h != 3 || p.ForeignReadings24h != 3 || len(p.Targets) != 2 {
+		t.Fatalf("local poller: %+v %v", p, err)
+	}
+	if tgt := p.Targets[0]; !bytes.Equal(pollKey(tgB), mustHex(t, tgt.PublicKey)) || tgt.NodeID != nil || tgt.Name != nil || tgt.Role != "unassigned" {
+		t.Fatalf("first target: %+v", tgt)
+	}
+	if tgt := p.Targets[1]; !bytes.Equal(pollKey(tgA), mustHex(t, tgt.PublicKey)) || tgt.NodeID == nil || *tgt.NodeID != targetA ||
+		tgt.Name == nil || *tgt.Name != "Hill" || tgt.Role != "unassigned" || tgt.Rank != nil || tgt.State != "" ||
+		tgt.LatestReadingAt == nil || *tgt.LatestReadingAt != w.now.Add(-10*time.Minute).UnixMilli() || tgt.LatestReadingSigned {
+		t.Fatalf("second target: %+v", tgt)
+	}
+	if p, err = s.GetNodePoller(ctx, staleNode); err != nil || p.Claim != nil || len(p.Targets) != 0 {
+		t.Fatalf("stale poller: %+v %v", p, err)
+	}
+	// Once it sends a foreign claim it is foreign, no longer local, and the view follows the claim.
+	w.claimVia(local, foreignOtherBroker, 2, reqNode(pollKey(tgA), false, "ok"))
+	if got := flags(localNode); got != [3]bool{true, true, false} {
+		t.Fatalf("flags after a foreign claim: %v", got)
+	}
+	if p, err = s.GetNodePoller(ctx, localNode); err != nil || p.Claim == nil || !p.Claim.Foreign || len(p.Targets) != 1 || p.Targets[0].State != "ok" {
+		t.Fatalf("poller after a foreign claim: %+v %v", p, err)
 	}
 }
 

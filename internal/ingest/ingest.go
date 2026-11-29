@@ -163,7 +163,7 @@ type DB interface {
 	// GetObserverRadio returns the current radio settings for the given observer.
 	GetObserverRadio(ctx context.Context, observerID uuid.UUID) (RadioSettings, error)
 
-	// AdvertRoles reports observer registration and polling claim presence for the advertised key.
+	// AdvertRoles reports observer and poller status for the advertised key in one snapshot.
 	AdvertRoles(ctx context.Context, pubkey []byte) (isObserver, isPoller bool)
 
 	// GetObserverScopes returns the list of scope names associated with the given observer.

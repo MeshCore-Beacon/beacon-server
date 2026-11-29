@@ -4758,6 +4758,21 @@ func (mr *MockQuerierMockRecorder) NodeLatestTrustedReadingAt(ctx, targetPublicK
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NodeLatestTrustedReadingAt", reflect.TypeOf((*MockQuerier)(nil).NodeLatestTrustedReadingAt), ctx, targetPublicKey)
 }
 
+// NodeLocalPollerTargets mocks base method.
+func (m *MockQuerier) NodeLocalPollerTargets(ctx context.Context, arg db.NodeLocalPollerTargetsParams) ([]db.NodeLocalPollerTargetsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "NodeLocalPollerTargets", ctx, arg)
+	ret0, _ := ret[0].([]db.NodeLocalPollerTargetsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// NodeLocalPollerTargets indicates an expected call of NodeLocalPollerTargets.
+func (mr *MockQuerierMockRecorder) NodeLocalPollerTargets(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NodeLocalPollerTargets", reflect.TypeOf((*MockQuerier)(nil).NodeLocalPollerTargets), ctx, arg)
+}
+
 // NodePoller mocks base method.
 func (m *MockQuerier) NodePoller(ctx context.Context, arg db.NodePollerParams) ([]db.NodePollerRow, error) {
 	m.ctrl.T.Helper()
