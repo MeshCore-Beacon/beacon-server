@@ -52,7 +52,8 @@ func checkClaimSignature(w claimWire, observer []byte) (host string, signed bool
 	seen := make(map[string]bool, len(w.Nodes))
 	for _, n := range w.Nodes {
 		id := strings.ToLower(n.NodeID)
-		if n.Misses.v == nil || seen[id] {
+		// A state is a plain word. One with a separator in it could make two targets sign as one.
+		if n.Misses.v == nil || seen[id] || !signedStateWord(n.State) {
 			return "", false, ErrClaimSignature
 		}
 		seen[id] = true
@@ -73,6 +74,20 @@ func checkClaimSignature(w claimWire, observer []byte) (host string, signed bool
 		return "", false, ErrClaimSignature
 	}
 	return host, true, nil
+}
+
+// signedStateWord accepts 1 to 32 lowercase letters or underscores, which covers every state the firmware sends
+// and keeps the message's separators out of it.
+func signedStateWord(s string) bool {
+	if len(s) < 1 || len(s) > 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; (c < 'a' || c > 'z') && c != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 // claimPollHost takes the host out of a claim's poll_url, which is a lowercase host with an optional port. It is
