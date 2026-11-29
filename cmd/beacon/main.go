@@ -543,6 +543,18 @@ func main() {
 	var guestPolling handlers.GuestPolling // stays an untyped nil unless polling is on
 	if resolvedPolling.Enabled {
 		if mode.Ingest {
+			if resolvedPolling.ForeignCheck {
+				// Claims stored with the check off, or under another host or broker list, were never placed. They
+				// go now, before any election or owners answer; each observer's next claim puts it back.
+				n, err := ingestStore.DropUnplacedPollingClaims(ctx, resolvedPolling.ClaimPolicy())
+				if err != nil {
+					slog.Error("repeater polling: could not drop unplaced claims", "component", "startup", "error", err)
+					os.Exit(1)
+				}
+				if n > 0 {
+					slog.Info("repeater polling: dropped claims not placed under the current foreign-claim settings", "component", "startup", "claims", n)
+				}
+			}
 			pollingSvc = polling.NewService(ingestStore, resolvedPolling, time.Now, slog.Default())
 			broker1.SetPolling(pollingSvc)
 			broker2.SetPolling(pollingSvc)

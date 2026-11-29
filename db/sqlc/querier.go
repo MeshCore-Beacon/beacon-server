@@ -76,9 +76,6 @@ type Querier interface {
 	// Exact check of every packet with an observation in (after_id, through_id]: site rows the observations imply
 	// and the table lacks, rows whose hearing time or packet columns differ, and rows no observation backs.
 	CheckPacketSitesSlice(ctx context.Context, arg CheckPacketSitesSliceParams) (CheckPacketSitesSliceRow, error)
-	// The claim the observer has stored, own or foreign (it has at most one of each, and normally one in all): when it
-	// was made and received and whether it was signed.
-	ClaimNewestTimes(ctx context.Context, observerPublicKey []byte) ([]ClaimNewestTimesRow, error)
 	// Run under LockPollingTarget.
 	ClearNoPasswordBlocked(ctx context.Context, targetPublicKey []byte) (int64, error)
 	// Keeps fetch timing so re-enabling still respects backoff; the ETag goes with the rows.
@@ -185,6 +182,9 @@ type Querier interface {
 	DeleteTelemetryRequest(ctx context.Context, id uuid.UUID) error
 	// Run in the Atlas write's transaction: a radio taken off the Atlas takes its rules with it.
 	DeleteUnpinnedAlertRules(ctx context.Context, userID uuid.UUID) error
+	// The claims that were not taken as this server's own under the settings now in force. Their assignments are
+	// cleared by the next election pass.
+	DeleteUnplacedPollingClaims(ctx context.Context, claimPolicy string) (int64, error)
 	DeleteUser(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteUserAtlasPins(ctx context.Context, userID uuid.UUID) error
 	DeleteUserDevice(ctx context.Context, arg DeleteUserDeviceParams) error
@@ -541,6 +541,8 @@ type Querier interface {
 	// $13..$18 are the ingest process's live counts (obscount): for an hour from $13 on, the whole
 	// minutes before $14 come from the counts and only [$14, slice end) is read raw.
 	ListObserverDirectory(ctx context.Context, arg ListObserverDirectoryParams) (string, error)
+	// Every target the observer's own claim names or it holds an assignment for: what leaving the elections touches.
+	ListObserverPollingTargets(ctx context.Context, observerPublicKey []byte) ([][]byte, error)
 	// The observer's requested assignments to other targets that are still requested, with the age of each target's
 	// oldest request, oldest first. A withdrawn target's assignment waits for its own election and holds no seat.
 	ListObserverRequestedSeats(ctx context.Context, arg ListObserverRequestedSeatsParams) ([]ListObserverRequestedSeatsRow, error)
@@ -739,6 +741,9 @@ type Querier interface {
 	// The id that bounds the newest n observations at or below through_id from below: (id, through_id] holds exactly n
 	// of them. 0 when fewer than n + 1 remain.
 	ObservationIDBelow(ctx context.Context, arg ObservationIDBelowParams) (int64, error)
+	// The claims the observer has stored: at most one of its own and one foreign, normally one in all. Read under
+	// LockPollingSeats to decide whether a new claim may replace them.
+	ObserverClaimRows(ctx context.Context, observerPublicKey []byte) ([]ObserverClaimRowsRow, error)
 	ObserverIDsByKeys(ctx context.Context, dollar_1 [][]byte) ([]ObserverIDsByKeysRow, error)
 	ObserverKeysByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]ObserverKeysByIDsRow, error)
 	// Targets with a waiting or active request that are observers which sent status since status_after.

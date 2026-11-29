@@ -77,6 +77,12 @@ func TestTamperedSignedClaimIsRefused(t *testing.T) {
 		"sig not hex":         func(m map[string]any) { m["sig"] = strings.Repeat("zz", 64) },
 		"slots missing":       func(m map[string]any) { delete(m, "max_slots") },
 		"poll_url not a host": func(m map[string]any) { m["poll_url"] = "https://live.meshcore.ca" },
+		"sig null":            func(m map[string]any) { m["sig"] = nil },
+		"both null":           func(m map[string]any) { m["sig"], m["poll_url"] = nil, nil },
+		"sig null, no url":    func(m map[string]any) { m["sig"] = nil; delete(m, "poll_url") },
+		"url null, no sig":    func(m map[string]any) { m["poll_url"] = nil; delete(m, "sig") },
+		"sig a number":        func(m map[string]any) { m["sig"] = 7 },
+		"sig empty":           func(m map[string]any) { m["sig"] = "" },
 	} {
 		if _, err := ParseClaim(mutated(t, edit)); !errors.Is(err, ErrClaimSignature) {
 			t.Errorf("%s: %v", name, err)

@@ -5,6 +5,7 @@ package db
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -56,12 +57,22 @@ VALUES ($1,4,0,1,'\x00','\x00',now(),now())`, old); err != nil {
 	if err != nil || p.Brokers == nil || len(p.Brokers) != 0 {
 		t.Fatalf("old packet: %v %v", p.Brokers, err)
 	}
-	// The set stops growing at 32 names.
+	// The set only ever grows: a flush that adds a name sorting first keeps every name already there.
 	for i := range 40 {
-		up(string(rune('a'+i%26)) + string(rune('a'+i/26)))
+		up("n" + string(rune('a'+i%26)) + string(rune('a'+i/26)))
 	}
-	if got := brokers(); len(got) != 32 {
-		t.Fatalf("cap: %d names", len(got))
+	before := brokers()
+	if err := s.TouchPackets(ctx, [][]byte{hash}, []time.Time{now}, []string{"aaa"}); err != nil {
+		t.Fatal(err)
+	}
+	after := brokers()
+	if len(before) != 43 || len(after) != 44 || after[0] != "aaa" {
+		t.Fatalf("before %d, after %d (%v)", len(before), len(after), after[:2])
+	}
+	for _, name := range before {
+		if !slices.Contains(after, name) {
+			t.Fatalf("the flush dropped %q", name)
+		}
 	}
 }
 

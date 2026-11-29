@@ -56,17 +56,15 @@ type Store interface {
 	PollingOwnerRows(ctx context.Context, observer []byte, receivedAfter time.Time) ([]OwnerRow, error)
 	PollingObserverFlags(ctx context.Context, observer []byte) (blocked, approved bool, err error)
 	PollingState(ctx context.Context) (paused bool, pausedUntil *time.Time, excluded [][]byte, err error)
-	// NewestClaim is the observer's newest stored claim, own or foreign: when it was made (nil when it has none)
-	// and whether a signed one was received after signedAfter.
-	NewestClaim(ctx context.Context, observer []byte, signedAfter time.Time) (claimedAt *time.Time, signedLive bool, err error)
 	// ReplaceForeignClaim stores the claim as one from an observer this server does not manage, in place of any
-	// claim of its own, which then no longer takes part in elections. It changes nothing and reports
-	// applied=false when the claim is not newer than the stored one or arrives within ClaimMinInterval of it.
-	ReplaceForeignClaim(ctx context.Context, c Claim, observerID uuid.UUID, receivedAt time.Time) (bool, error)
+	// claim of its own: the observer leaves every election, and affected lists the targets it held, for the
+	// caller to elect again. It changes nothing and reports applied=false when AdmitClaim refuses the claim.
+	ReplaceForeignClaim(ctx context.Context, c Claim, observerID uuid.UUID, receivedAt time.Time) (applied bool, affected [][]byte, err error)
 	// InsertForeignReading stores a reading from an observer with no claim of its own for the target. It is
-	// trusted when Beacon saw the observer hear the target's zero-hop adverts since evidenceSince. The same
-	// spacing and budget apply as in InsertRepeaterReading.
-	InsertForeignReading(ctx context.Context, r Reading, observerID uuid.UUID, receivedAt, evidenceSince time.Time) (bool, error)
+	// trusted when Beacon saw the observer hear the target's zero-hop adverts since evidenceSince and, with
+	// approvedOnly, the operator approved the observer. An observer this server assigned the target keeps its
+	// reading as its own. The same spacing and budget apply as in InsertRepeaterReading.
+	InsertForeignReading(ctx context.Context, r Reading, observerID uuid.UUID, receivedAt, evidenceSince time.Time, approvedOnly bool) (bool, error)
 }
 
 // Service takes in claims and readings, runs the election and answers the firmware's questions.
@@ -216,18 +214,11 @@ func (s *Service) HandleClaim(ctx context.Context, topicPubkeyHex, sourceHost st
 			s.refuse(obs, "signed claim is too old")
 			return
 		}
-		if !c.Signed {
-			// An observer that signs does not stop: an unsigned claim from it has had its poll_url and signature
-			// taken off on the way here.
-			_, signedLive, err := s.store.NewestClaim(ctx, c.Observer, now.Add(-ClaimTTL))
-			if err != nil {
-				s.log.Warn("polling newest claim", "observer", obs, "err", err)
-				return
-			}
-			if signedLive {
-				s.refuse(obs, "unsigned claim from an observer that signs")
-				return
-			}
+		// The store refuses an unsigned claim while the observer has a live signed one, and one that is not newer
+		// than what it holds of either kind: both are decided where the claim is stored.
+		c.SignedSince = now.Add(-ClaimTTL)
+		if standing == standingOwn {
+			c.Policy = s.cfg.ClaimPolicy()
 		}
 	}
 	last, err := s.store.PollingClaimReceivedAt(ctx, c.Observer)
@@ -258,13 +249,17 @@ func (s *Service) HandleClaim(ctx context.Context, topicPubkeyHex, sourceHost st
 	if standing == standingForeign {
 		// Nothing a foreign claim reports is acted on: it only takes the observer out of this server's elections
 		// and records what it says it polls.
-		applied, err := s.store.ReplaceForeignClaim(ctx, c, id, now)
+		applied, affected, err := s.store.ReplaceForeignClaim(ctx, c, id, now)
 		if err != nil {
 			s.log.Warn("polling foreign claim store", "observer", obs, "err", err)
 			return
 		}
 		if !applied {
 			return
+		}
+		// affected is read under the observer's lock; targets was read before it and can miss one.
+		for _, t := range affected {
+			targets[string(t)] = t
 		}
 		for _, t := range targets {
 			if err := s.ElectTarget(ctx, t); err != nil {
@@ -340,7 +335,7 @@ func (s *Service) HandleReading(ctx context.Context, topicPubkeyHex string, raw 
 			// With foreign_claims on check a reading needs no claim: an observer that follows another server, or
 			// none, is not claiming here.
 			if s.cfg.ForeignCheck {
-				if _, err := s.store.InsertForeignReading(ctx, r, id, now, now.Add(-s.evidenceWindow())); err != nil {
+				if _, err := s.store.InsertForeignReading(ctx, r, id, now, now.Add(-s.evidenceWindow()), s.cfg.Authority == config.PollingAuthorityApproved); err != nil {
 					s.log.Warn("polling foreign reading store", "observer", obs, "err", err)
 				}
 			}

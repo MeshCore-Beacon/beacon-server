@@ -12,42 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const claimNewestTimes = `-- name: ClaimNewestTimes :many
-SELECT pc.claimed_at, pc.received_at, pc.signed
-FROM polling_claims pc WHERE pc.observer_public_key = $1
-UNION ALL
-SELECT fc.claimed_at, fc.received_at, fc.signed
-FROM polling_foreign_claims fc WHERE fc.observer_public_key = $1
-`
-
-type ClaimNewestTimesRow struct {
-	ClaimedAt  pgtype.Timestamptz `json:"claimed_at"`
-	ReceivedAt pgtype.Timestamptz `json:"received_at"`
-	Signed     bool               `json:"signed"`
-}
-
-// The claim the observer has stored, own or foreign (it has at most one of each, and normally one in all): when it
-// was made and received and whether it was signed.
-func (q *Queries) ClaimNewestTimes(ctx context.Context, observerPublicKey []byte) ([]ClaimNewestTimesRow, error) {
-	rows, err := q.db.Query(ctx, claimNewestTimes, observerPublicKey)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ClaimNewestTimesRow{}
-	for rows.Next() {
-		var i ClaimNewestTimesRow
-		if err := rows.Scan(&i.ClaimedAt, &i.ReceivedAt, &i.Signed); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const compactTargetAssignments = `-- name: CompactTargetAssignments :exec
 UPDATE polling_assignments a SET rank = r.new_rank
 FROM (
@@ -277,6 +241,20 @@ func (q *Queries) DeletePollingClaim(ctx context.Context, observerPublicKey []by
 	return result.RowsAffected(), nil
 }
 
+const deleteUnplacedPollingClaims = `-- name: DeleteUnplacedPollingClaims :execrows
+DELETE FROM polling_claims WHERE claim_policy <> $1
+`
+
+// The claims that were not taken as this server's own under the settings now in force. Their assignments are
+// cleared by the next election pass.
+func (q *Queries) DeleteUnplacedPollingClaims(ctx context.Context, claimPolicy string) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUnplacedPollingClaims, claimPolicy)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getPollingState = `-- name: GetPollingState :one
 SELECT paused, paused_until, excluded_nodes FROM polling_state WHERE id
 `
@@ -440,16 +418,28 @@ SELECT
     $16, $17, $18, $19, $20,
     $21, $22, $23, $24, $25,
     $26, $27,
-    $28, $29, $30, $31::boolean,
+    $28, $29, $30,
+    -- A reading with no claim behind it is foreign unless this server gave the observer the target: a requested
+    -- target is assigned before the device's claim names it.
+    ($31::boolean AND NOT EXISTS (
+        SELECT 1 FROM polling_assignments t
+        WHERE t.target_public_key = $1 AND t.observer_public_key = $2)),
     -- Same rule as latest_ts in PollingOwnerRows, frozen at insert time. A foreign observer holds no assignment, so
     -- its reading is trusted on the same evidence an election would have counted: zero-hop adverts of the target it
     -- heard since evidence_since, missing signal left out.
-    CASE WHEN $31::boolean THEN EXISTS (
+    -- With polling.authority approved only an approved observer's readings count, foreign or not.
+    CASE WHEN $31::boolean AND NOT EXISTS (
+        SELECT 1 FROM polling_assignments t
+        WHERE t.target_public_key = $1 AND t.observer_public_key = $2
+    ) THEN (NOT $32::boolean OR EXISTS (
+        SELECT 1 FROM polling_observers po
+        WHERE po.observer_public_key = $2 AND po.approved
+    )) AND EXISTS (
         SELECT 1 FROM packets p
         JOIN packet_observations o ON o.packet_hash = p.packet_hash
         WHERE p.origin_pubkey = $1 AND p.payload_type = 4
           AND o.observer_id = $3::uuid AND o.hop_count = 0 AND o.snr IS NOT NULL
-          AND p.first_heard_at >= $32::timestamptz AND NOT (o.snr = 0 AND o.rssi = 0)
+          AND p.first_heard_at >= $33::timestamptz AND NOT (o.snr = 0 AND o.rssi = 0)
     ) ELSE EXISTS (
         SELECT 1 FROM polling_assignments t
         WHERE t.target_public_key = $1 AND t.observer_public_key = $2
@@ -458,11 +448,11 @@ SELECT
 WHERE NOT EXISTS (
     SELECT 1 FROM repeater_readings x
     WHERE x.target_public_key = $1 AND x.observer_public_key = $2
-      AND x.method = $6 AND x.received_at > $33
+      AND x.method = $6 AND x.received_at > $34
 ) AND (
     SELECT count(*) FROM repeater_readings b
-    WHERE b.observer_public_key = $2 AND b.received_at > $34
-) < $35::bigint
+    WHERE b.observer_public_key = $2 AND b.received_at > $35
+) < $36::bigint
 ON CONFLICT (target_public_key, observer_public_key, tag, method) DO NOTHING
 `
 
@@ -498,6 +488,7 @@ type InsertRepeaterReadingParams struct {
 	PacketHash        []byte             `json:"packet_hash"`
 	Client            string             `json:"client"`
 	ForeignSource     bool               `json:"foreign_source"`
+	ApprovedOnly      bool               `json:"approved_only"`
 	EvidenceSince     pgtype.Timestamptz `json:"evidence_since"`
 	RecentAfter       pgtype.Timestamptz `json:"recent_after"`
 	BudgetAfter       pgtype.Timestamptz `json:"budget_after"`
@@ -539,6 +530,7 @@ func (q *Queries) InsertRepeaterReading(ctx context.Context, arg InsertRepeaterR
 		arg.PacketHash,
 		arg.Client,
 		arg.ForeignSource,
+		arg.ApprovedOnly,
 		arg.EvidenceSince,
 		arg.RecentAfter,
 		arg.BudgetAfter,
@@ -712,7 +704,10 @@ WITH keys AS (
 SELECT o.id AS observer_id,
        COALESCE(NULLIF(o.display_name, ''), left(encode(o.public_key, 'hex'), 8))::text AS name,
        COALESCE(fc.poll_host, '')::text AS poll_host, COALESCE(fc.signed, false)::boolean AS signed,
-       fc.received_at AS claim_received_at,
+       -- claimed is about this target: the observer's live claim can name others only.
+       (fc.observer_public_key IS NOT NULL AND EXISTS (
+           SELECT 1 FROM polling_foreign_targets ft
+           WHERE ft.observer_public_key = k.observer_public_key AND ft.target_public_key = $1))::boolean AS claimed,
        (SELECT r.sampled_at FROM repeater_readings r
         WHERE r.target_public_key = $1 AND r.observer_public_key = k.observer_public_key
         ORDER BY r.sampled_at DESC LIMIT 1)::timestamptz AS latest_reading_at
@@ -733,7 +728,7 @@ type ListForeignReportersRow struct {
 	Name            string             `json:"name"`
 	PollHost        string             `json:"poll_host"`
 	Signed          bool               `json:"signed"`
-	ClaimReceivedAt pgtype.Timestamptz `json:"claim_received_at"`
+	Claimed         bool               `json:"claimed"`
 	LatestReadingAt pgtype.Timestamptz `json:"latest_reading_at"`
 }
 
@@ -753,7 +748,7 @@ func (q *Queries) ListForeignReporters(ctx context.Context, arg ListForeignRepor
 			&i.Name,
 			&i.PollHost,
 			&i.Signed,
-			&i.ClaimReceivedAt,
+			&i.Claimed,
 			&i.LatestReadingAt,
 		); err != nil {
 			return nil, err
@@ -839,6 +834,34 @@ func (q *Queries) ListNodeReadings(ctx context.Context, arg ListNodeReadingsPara
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listObserverPollingTargets = `-- name: ListObserverPollingTargets :many
+SELECT c.target_public_key FROM polling_candidates c WHERE c.observer_public_key = $1
+UNION
+SELECT a.target_public_key FROM polling_assignments a WHERE a.observer_public_key = $1
+ORDER BY 1
+`
+
+// Every target the observer's own claim names or it holds an assignment for: what leaving the elections touches.
+func (q *Queries) ListObserverPollingTargets(ctx context.Context, observerPublicKey []byte) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, listObserverPollingTargets, observerPublicKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var target_public_key []byte
+		if err := rows.Scan(&target_public_key); err != nil {
+			return nil, err
+		}
+		items = append(items, target_public_key)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1328,16 +1351,19 @@ const nodePoller = `-- name: NodePoller :many
 WITH cl AS MATERIALIZED (
     SELECT p.observer_public_key, p.received_at, p.accepts_requests, p.request_slots::int AS request_slots,
            p.max_slots, p.poll_interval, p.poll_host, p.signed,
-           (SELECT count(*) FROM repeater_readings r
-            WHERE r.observer_public_key = p.observer_public_key AND r.received_at > $1)::int AS readings,
-           (SELECT count(*) FROM repeater_readings r
-            WHERE r.observer_public_key = p.observer_public_key AND r.received_at > $1 AND r.foreign_source)::int AS foreign_readings,
+           rc.readings, rc.foreign_readings,
            (SELECT count(*) FROM polling_assignments x
             JOIN polling_targets pt ON pt.target_public_key = x.target_public_key AND pt.active_request_id IS NOT NULL
             WHERE x.observer_public_key = p.observer_public_key AND x.requested
               AND NOT EXISTS (SELECT 1 FROM polling_candidates h
                               WHERE h.observer_public_key = x.observer_public_key AND h.target_public_key = x.target_public_key))::int AS pending_seats
     FROM polling_claims p
+    -- One pass over the observer's recent readings for both counts.
+    CROSS JOIN LATERAL (
+        SELECT count(*)::int AS readings, (count(*) FILTER (WHERE r.foreign_source))::int AS foreign_readings
+        FROM repeater_readings r
+        WHERE r.observer_public_key = p.observer_public_key AND r.received_at > $1
+    ) rc
     WHERE p.observer_public_key = $2
 )
 SELECT cl.received_at, cl.accepts_requests, cl.request_slots, cl.max_slots, cl.poll_interval, cl.poll_host, cl.signed,
@@ -1482,6 +1508,48 @@ func (q *Queries) NodePublicKey(ctx context.Context, id uuid.UUID) ([]byte, erro
 	var public_key []byte
 	err := row.Scan(&public_key)
 	return public_key, err
+}
+
+const observerClaimRows = `-- name: ObserverClaimRows :many
+SELECT false AS is_foreign, pc.claimed_at, pc.received_at, pc.signed
+FROM polling_claims pc WHERE pc.observer_public_key = $1
+UNION ALL
+SELECT true, fc.claimed_at, fc.received_at, fc.signed
+FROM polling_foreign_claims fc WHERE fc.observer_public_key = $1
+`
+
+type ObserverClaimRowsRow struct {
+	IsForeign  bool               `json:"is_foreign"`
+	ClaimedAt  pgtype.Timestamptz `json:"claimed_at"`
+	ReceivedAt pgtype.Timestamptz `json:"received_at"`
+	Signed     bool               `json:"signed"`
+}
+
+// The claims the observer has stored: at most one of its own and one foreign, normally one in all. Read under
+// LockPollingSeats to decide whether a new claim may replace them.
+func (q *Queries) ObserverClaimRows(ctx context.Context, observerPublicKey []byte) ([]ObserverClaimRowsRow, error) {
+	rows, err := q.db.Query(ctx, observerClaimRows, observerPublicKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ObserverClaimRowsRow{}
+	for rows.Next() {
+		var i ObserverClaimRowsRow
+		if err := rows.Scan(
+			&i.IsForeign,
+			&i.ClaimedAt,
+			&i.ReceivedAt,
+			&i.Signed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const oldestTargetRequest = `-- name: OldestTargetRequest :one
@@ -1692,6 +1760,7 @@ SELECT m.target_public_key::bytea AS target_public_key, COALESCE(a.rank, -1)::in
         CROSS JOIN LATERAL (
             SELECT r.sampled_at FROM repeater_readings r
             WHERE r.target_public_key = t.target_public_key AND r.observer_public_key = t.observer_public_key
+              AND NOT r.foreign_source
             ORDER BY r.sampled_at DESC LIMIT 1) l
         WHERE t.target_public_key = m.target_public_key AND t.evidence_count > 0)::timestamptz AS latest_ts,
        COALESCE(a.requested, false)::boolean AS requested,
@@ -1874,18 +1943,18 @@ func (q *Queries) UpsertForeignClaim(ctx context.Context, arg UpsertForeignClaim
 }
 
 const upsertPollingClaim = `-- name: UpsertPollingClaim :execrows
-INSERT INTO polling_claims (observer_public_key, observer_id, origin, client, policy_version, community, accepts_requests, request_slots, max_slots, poll_interval, poll_host, signed, claimed_at, received_at)
+INSERT INTO polling_claims (observer_public_key, observer_id, origin, client, policy_version, community, accepts_requests, request_slots, max_slots, poll_interval, poll_host, signed, claim_policy, claimed_at, received_at)
 VALUES ($1, $2, $3, $4, $5,
         $6, $7, $8, $9, $10,
-        $11, $12, $13, $14)
+        $11, $12, $13, $14, $15)
 ON CONFLICT (observer_public_key) DO UPDATE SET
     observer_id = EXCLUDED.observer_id, origin = EXCLUDED.origin, client = EXCLUDED.client,
     policy_version = EXCLUDED.policy_version, community = EXCLUDED.community,
     accepts_requests = EXCLUDED.accepts_requests, request_slots = EXCLUDED.request_slots,
     max_slots = EXCLUDED.max_slots, poll_interval = EXCLUDED.poll_interval,
-    poll_host = EXCLUDED.poll_host, signed = EXCLUDED.signed,
+    poll_host = EXCLUDED.poll_host, signed = EXCLUDED.signed, claim_policy = EXCLUDED.claim_policy,
     claimed_at = EXCLUDED.claimed_at, received_at = EXCLUDED.received_at
-WHERE EXCLUDED.claimed_at > polling_claims.claimed_at AND polling_claims.received_at <= $15
+WHERE EXCLUDED.claimed_at > polling_claims.claimed_at AND polling_claims.received_at <= $16
 `
 
 type UpsertPollingClaimParams struct {
@@ -1901,6 +1970,7 @@ type UpsertPollingClaimParams struct {
 	PollInterval       *int32             `json:"poll_interval"`
 	PollHost           string             `json:"poll_host"`
 	Signed             bool               `json:"signed"`
+	ClaimPolicy        string             `json:"claim_policy"`
 	ClaimedAt          pgtype.Timestamptz `json:"claimed_at"`
 	ReceivedAt         pgtype.Timestamptz `json:"received_at"`
 	PreviousReceivedBy pgtype.Timestamptz `json:"previous_received_by"`
@@ -1922,6 +1992,7 @@ func (q *Queries) UpsertPollingClaim(ctx context.Context, arg UpsertPollingClaim
 		arg.PollInterval,
 		arg.PollHost,
 		arg.Signed,
+		arg.ClaimPolicy,
 		arg.ClaimedAt,
 		arg.ReceivedAt,
 		arg.PreviousReceivedBy,

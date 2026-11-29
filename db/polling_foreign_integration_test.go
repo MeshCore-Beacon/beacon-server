@@ -293,3 +293,153 @@ func mustHex(t *testing.T, s string) []byte {
 	}
 	return b
 }
+
+// claimed says whether the foreign observer's claim names this target, not merely that it has a claim.
+func TestPollingForeignClaimedIsPerTargetPostgres(t *testing.T) {
+	w := newForeignWorld(t)
+	ctx, s := w.ctx, w.s
+	d := newReqDevice(2)
+	pollObserver(t, ctx, s, d.pub)
+	a, b := w.node(0xA1), w.node(0xA2)
+	w.reading(d, 0xA1, 1)
+	w.now = w.now.Add(time.Minute)
+	w.claimVia(d, foreignOtherBroker, 2, reqNode(pollKey(0xA2), false, "ok"))
+	for node, want := range map[uuid.UUID]bool{a: false, b: true} {
+		v, err := s.GetNodePolling(ctx, node)
+		if err != nil || len(v.Foreign) != 1 || v.Foreign[0].Claimed != want {
+			t.Fatalf("claimed want %v: %+v %v", want, v.Foreign, err)
+		}
+	}
+}
+
+// With polling.authority approved a claimless reading is trusted only from an approved observer.
+func TestPollingForeignReadingNeedsApprovalPostgres(t *testing.T) {
+	w := newForeignWorld(t)
+	ctx, s, pool := w.ctx, w.s, w.pool
+	cfg := config.ResolvedPolling{Enabled: true, RequestObservers: config.RequestObserversAll, Authority: config.PollingAuthorityApproved,
+		ForeignCheck: true, PublicHost: "beacon.example.com", MQTTHosts: []string{foreignOwnBroker}}
+	w.svc = polling.NewService(s, cfg, func() time.Time { return w.now }, slog.New(slog.DiscardHandler))
+	plain, approved := newReqDevice(2), newReqDevice(3)
+	const tg = byte(0xA1)
+	for _, d := range []reqDevice{plain, approved} {
+		pollHearAdvert(t, ctx, pool, pollKey(tg), pollObserver(t, ctx, s, d.pub), w.now.Add(-time.Hour), 8)
+	}
+	if err := s.SetPollingObserver(ctx, approved.pub, false, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	w.reading(plain, tg, 1)
+	w.reading(approved, tg, 2)
+	if got := w.stored(plain, tg); len(got) != 1 || got[0] != (storedReading{true, false}) {
+		t.Fatalf("unapproved: %+v", got)
+	}
+	if got := w.stored(approved, tg); len(got) != 1 || got[0] != (storedReading{true, true}) {
+		t.Fatalf("approved: %+v", got)
+	}
+}
+
+// A requested repeater is assigned before the device's claim names it. A reading it sends in between is its own,
+// and when it then turns foreign it loses that assignment at once, named in its claim or not.
+func TestPollingForeignRequestedAssignmentPostgres(t *testing.T) {
+	w := newForeignWorld(t)
+	ctx, s, pool := w.ctx, w.s, w.pool
+	alice := newUser(t, ctx, s, "alice")
+	d, other := newReqDevice(1), newReqDevice(2)
+	const tg = byte(0xA1)
+	node := w.node(tg)
+	pollHearAdvert(t, ctx, pool, pollKey(tg), pollObserver(t, ctx, s, d.pub), w.now.Add(-time.Hour), 9)
+	pollHearAdvert(t, ctx, pool, pollKey(tg), pollObserver(t, ctx, s, other.pub), w.now.Add(-time.Hour), 2)
+	w.claimVia(d, foreignOwnBroker, 2)
+	r, err := w.reqs.Create(ctx, alice.ID, node, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := func(x reqDevice) string { return hex.EncodeToString(x.pub)[:8] }
+	if got := w.assigned(tg); len(got) != 1 || got[0] != short(d) {
+		t.Fatalf("assigned: %v", got)
+	}
+	w.reading(d, tg, 1)
+	if got := w.stored(d, tg); len(got) != 1 || got[0] != (storedReading{false, true}) {
+		t.Fatalf("an assigned observer's reading before its claim names the target: %+v", got)
+	}
+	if e, ok := w.owners(d, tg); !ok || e.LatestTS == nil {
+		t.Fatalf("its own reading does not count as the newest: %+v %v", e, ok)
+	}
+
+	// It turns foreign with a claim that does not name the requested target. Nobody else takes requests yet.
+	w.now = w.now.Add(time.Minute)
+	w.claimVia(d, foreignOtherBroker, 2)
+	if got := w.assigned(tg); len(got) != 0 {
+		t.Fatalf("a foreign observer kept a requested assignment: %v", got)
+	}
+	if got := w.status(alice.ID, r.ID); got.Status != polling.StatusWaiting || got.PollerID != nil {
+		t.Fatalf("request after its only observer turned foreign: %+v", got)
+	}
+	// Another observer that takes requests gets it.
+	w.claimVia(other, foreignOwnBroker, 2)
+	if err := w.svc.ElectAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.assigned(tg); len(got) != 1 || got[0] != short(other) {
+		t.Fatalf("reassigned: %v", got)
+	}
+	if got := w.status(alice.ID, r.ID); got.Status != polling.StatusActive {
+		t.Fatalf("request after reassignment: %+v", got)
+	}
+}
+
+// A foreign observer's earlier readings do not become the newest reading when it joins this server.
+func TestPollingForeignReadingNeverLatestPostgres(t *testing.T) {
+	w := newForeignWorld(t)
+	ctx, s, pool := w.ctx, w.s, w.pool
+	d := newReqDevice(1)
+	const tg = byte(0xA1)
+	w.node(tg)
+	pollHearAdvert(t, ctx, pool, pollKey(tg), pollObserver(t, ctx, s, d.pub), w.now.Add(-time.Hour), 9)
+	w.claimVia(d, foreignOtherBroker, 2, reqNode(pollKey(tg), false, "ok"))
+	w.reading(d, tg, 1)
+	w.now = w.now.Add(time.Minute)
+	w.claimVia(d, foreignOwnBroker, 2, reqNode(pollKey(tg), false, "ok"))
+	e, ok := w.owners(d, tg)
+	if !ok || e.Role != "polling" || e.LatestTS != nil {
+		t.Fatalf("after joining: %+v %v", e, ok)
+	}
+}
+
+// A server that starts checking drops the claims that were not placed under its settings, and only those.
+func TestPollingDropUnplacedClaimsPostgres(t *testing.T) {
+	w := newForeignWorld(t)
+	ctx, s, pool := w.ctx, w.s, w.pool
+	before, placed := newReqDevice(1), newReqDevice(2)
+	const tg = byte(0xA1)
+	w.node(tg)
+	// One claim stored with the check off, one taken as this server's own with it on.
+	off := polling.NewService(s, config.ResolvedPolling{Enabled: true}, func() time.Time { return w.now }, slog.New(slog.DiscardHandler))
+	pollObserver(t, ctx, s, before.pub)
+	off.HandleClaim(ctx, hex.EncodeToString(before.pub), "", reqClaimJSON(before.pub, w.now, 2, reqNode(pollKey(tg), false, "ok")))
+	pollObserver(t, ctx, s, placed.pub)
+	w.claimVia(placed, foreignOwnBroker, 2, reqNode(pollKey(tg), false, "ok"))
+	policy := config.ResolvedPolling{ForeignCheck: true, PublicHost: "beacon.example.com", MQTTHosts: []string{foreignOwnBroker}}.ClaimPolicy()
+
+	n, err := s.DropUnplacedPollingClaims(ctx, policy)
+	if err != nil || n != 1 {
+		t.Fatalf("dropped %d %v", n, err)
+	}
+	var left []byte
+	if err := pool.QueryRow(ctx, `SELECT observer_public_key FROM polling_claims`).Scan(&left); err != nil || !bytes.Equal(left, placed.pub) {
+		t.Fatalf("left: %x %v", left, err)
+	}
+	if _, ok := w.owners(before, tg); ok {
+		t.Fatal("a dropped claim still gets an owners entry")
+	}
+	// The election pass clears what the dropped claim held.
+	if err := w.svc.ElectAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.assigned(tg); len(got) != 1 || got[0] != hex.EncodeToString(placed.pub)[:8] {
+		t.Fatalf("assignments: %v", got)
+	}
+	// Other settings place nothing: everything goes.
+	if n, err := s.DropUnplacedPollingClaims(ctx, "other"); err != nil || n != 1 {
+		t.Fatalf("under other settings: %d %v", n, err)
+	}
+}

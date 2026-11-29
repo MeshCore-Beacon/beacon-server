@@ -7851,7 +7851,7 @@ const touchPackets = `-- name: TouchPackets :exec
 UPDATE packets p SET
   last_heard_at = GREATEST(p.last_heard_at, v.heard),
   brokers = CASE WHEN v.brokers = '' OR string_to_array(v.brokers, ',') <@ p.brokers THEN p.brokers
-                 ELSE (SELECT (array_agg(DISTINCT b ORDER BY b))[1:32] FROM unnest(p.brokers || string_to_array(v.brokers, ',')) b) END
+                 ELSE (SELECT array_agg(DISTINCT b ORDER BY b) FROM unnest(p.brokers || string_to_array(v.brokers, ',')) b) END
 FROM (
   SELECT unnest($1::bytea[]) AS packet_hash,
          unnest($2::timestamptz[]) AS heard,
@@ -8490,8 +8490,8 @@ INSERT INTO packets (
 )
 ON CONFLICT (packet_hash) DO UPDATE SET
   last_heard_at = NOW(),
-  -- At most 32 names a packet; a rebroadcaster forwards from a few dozen brokers.
-  brokers = CASE WHEN $15::text = '' OR $15::text = ANY(packets.brokers) OR cardinality(packets.brokers) >= 32
+  -- The set only grows. Ingest accepts a bounded number of broker names, which bounds it.
+  brokers = CASE WHEN $15::text = '' OR $15::text = ANY(packets.brokers)
                  THEN packets.brokers ELSE array_append(packets.brokers, $15::text) END
 RETURNING packet_hash, payload_type, payload_version, route_type, transport_codes_present, region_code, sub_region_code, origin_pubkey, raw_payload, raw_header, parsed_payload, decrypted, channel_hash, first_heard_at, last_heard_at, trace_tag, scope_id, (xmax = 0)
 AS inserted

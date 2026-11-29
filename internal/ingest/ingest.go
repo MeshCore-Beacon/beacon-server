@@ -244,7 +244,7 @@ type Worker struct {
 	keys             ChannelKeyStore
 	scopes           ScopeStore
 	client           atomic.Pointer[mqtt.Client] // read by /brokers while Start sets it
-	v5up             atomic.Bool                 // the MQTT 5 connection is up and subscribed
+	v5               v5State                     // whether the MQTT 5 connection is up and subscribed
 	sources          sourceNames
 	capabilities     capabilityCache
 	onNodeUpsert     func(ctx context.Context, nodeID uuid.UUID)
@@ -357,7 +357,7 @@ func (w *Worker) BrokerName() string {
 
 func (w *Worker) IsConnected() bool {
 	if w.cfg.Rebroadcast {
-		return w.v5up.Load()
+		return w.v5.isUp()
 	}
 	c := w.client.Load()
 	if c == nil {

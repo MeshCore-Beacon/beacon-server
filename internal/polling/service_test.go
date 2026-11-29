@@ -24,12 +24,14 @@ type fakeClaim struct {
 	ts, recv time.Time
 	nodes    map[string]ClaimNode
 	signed   bool
+	policy   string
 }
 
 type fakeReading struct {
 	target, observer string
 	sampled          time.Time
 	foreign          bool
+	approvedOnly     bool
 }
 
 type fakeStore struct {
@@ -77,52 +79,48 @@ func (f *fakeStore) ObserverID(_ context.Context, pk []byte) (uuid.UUID, error) 
 	return id, nil
 }
 
+// stored is what AdmitClaim is shown: the observer's own and foreign claims.
+func (f *fakeStore) stored(k string) []StoredClaim {
+	var out []StoredClaim
+	if c := f.claims[k]; c != nil {
+		out = append(out, StoredClaim{ClaimedAt: c.ts, ReceivedAt: c.recv, Signed: c.signed})
+	}
+	if c := f.foreign[k]; c != nil {
+		out = append(out, StoredClaim{Foreign: true, ClaimedAt: c.ts, ReceivedAt: c.recv, Signed: c.signed})
+	}
+	return out
+}
+
 func (f *fakeStore) ReplacePollingClaim(_ context.Context, c Claim, _ uuid.UUID, at time.Time) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.claimCalls++
-	old := f.claims[hx(c.Observer)]
-	if old != nil && !c.Timestamp.After(old.ts) {
+	k := hx(c.Observer)
+	if !AdmitClaim(c, true, at, f.stored(k)) {
 		return false, nil
 	}
-	fc := &fakeClaim{ts: c.Timestamp, recv: at, nodes: map[string]ClaimNode{}, signed: c.Signed}
+	fc := &fakeClaim{ts: c.Timestamp, recv: at, nodes: map[string]ClaimNode{}, signed: c.Signed, policy: c.Policy}
 	for _, n := range c.Nodes {
 		fc.nodes[hx(n.Target)] = n
 	}
-	f.claims[hx(c.Observer)] = fc
-	delete(f.foreign, hx(c.Observer))
+	f.claims[k] = fc
+	delete(f.foreign, k)
 	return true, nil
 }
 
-func (f *fakeStore) NewestClaim(_ context.Context, obs []byte, signedAfter time.Time) (*time.Time, bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var newest *time.Time
-	signedLive := false
-	for _, c := range []*fakeClaim{f.claims[hx(obs)], f.foreign[hx(obs)]} {
-		if c == nil {
-			continue
-		}
-		if newest == nil || c.ts.After(*newest) {
-			t := c.ts
-			newest = &t
-		}
-		if c.signed && c.recv.After(signedAfter) {
-			signedLive = true
-		}
-	}
-	return newest, signedLive, nil
-}
-
-func (f *fakeStore) ReplaceForeignClaim(_ context.Context, c Claim, _ uuid.UUID, at time.Time) (bool, error) {
+func (f *fakeStore) ReplaceForeignClaim(_ context.Context, c Claim, _ uuid.UUID, at time.Time) (bool, [][]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	k := hx(c.Observer)
-	if own := f.claims[k]; own != nil && !c.Timestamp.After(own.ts) {
-		return false, nil
+	if !AdmitClaim(c, false, at, f.stored(k)) {
+		return false, nil, nil
 	}
-	if old := f.foreign[k]; old != nil && !c.Timestamp.After(old.ts) {
-		return false, nil
+	var affected [][]byte
+	if own := f.claims[k]; own != nil {
+		for t := range own.nodes {
+			b, _ := hex.DecodeString(t)
+			affected = append(affected, b)
+		}
 	}
 	fc := &fakeClaim{ts: c.Timestamp, recv: at, nodes: map[string]ClaimNode{}, signed: c.Signed}
 	for _, n := range c.Nodes {
@@ -130,17 +128,17 @@ func (f *fakeStore) ReplaceForeignClaim(_ context.Context, c Claim, _ uuid.UUID,
 	}
 	f.foreign[k] = fc
 	delete(f.claims, k)
-	return true, nil
+	return true, affected, nil
 }
 
-func (f *fakeStore) InsertForeignReading(_ context.Context, r Reading, _ uuid.UUID, _, _ time.Time) (bool, error) {
+func (f *fakeStore) InsertForeignReading(_ context.Context, r Reading, _ uuid.UUID, _, _ time.Time, approvedOnly bool) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	key := fmt.Sprintf("%x|%x|%d|%s", r.Target, r.Observer, r.SampledAt.Unix(), r.Method)
 	if _, dup := f.readings[key]; dup {
 		return false, nil
 	}
-	f.readings[key] = fakeReading{target: hx(r.Target), observer: hx(r.Observer), sampled: r.SampledAt, foreign: true}
+	f.readings[key] = fakeReading{target: hx(r.Target), observer: hx(r.Observer), sampled: r.SampledAt, foreign: true, approvedOnly: approvedOnly}
 	return true, nil
 }
 

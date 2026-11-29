@@ -42,7 +42,12 @@ type Claim struct {
 	// Signed is true when the claim carried a signature by the observer's key and it checked out. A claim whose
 	// signature does not check out is never parsed into a Claim.
 	Signed bool
-	Nodes  []ClaimNode
+	// The service sets these when it checks foreign claims. Policy names the settings a claim was taken as this
+	// server's own under. SignedSince, when set, refuses an unsigned claim while the observer has a signed one
+	// received after it.
+	Policy      string
+	SignedSince time.Time
+	Nodes       []ClaimNode
 }
 
 type ClaimNode struct {
@@ -81,20 +86,21 @@ type Stats struct {
 }
 
 type claimWire struct {
-	V               *int            `json:"v"`
-	Origin          string          `json:"origin"`
-	OriginID        string          `json:"origin_id"`
-	Timestamp       string          `json:"timestamp"`
-	Plugin          string          `json:"plugin"`
-	PolicyVersion   string          `json:"policy_version"`
-	Community       bool            `json:"community"`
-	AcceptsRequests bool            `json:"accepts_requests"`
-	RequestSlots    wireInt         `json:"request_slots"`
-	MaxSlots        wireInt         `json:"max_slots"`
-	PollInterval    wireInt         `json:"poll_interval"`
-	PollURL         *string         `json:"poll_url"`
-	Sig             *string         `json:"sig"`
-	Nodes           []claimNodeWire `json:"nodes"`
+	V               *int    `json:"v"`
+	Origin          string  `json:"origin"`
+	OriginID        string  `json:"origin_id"`
+	Timestamp       string  `json:"timestamp"`
+	Plugin          string  `json:"plugin"`
+	PolicyVersion   string  `json:"policy_version"`
+	Community       bool    `json:"community"`
+	AcceptsRequests bool    `json:"accepts_requests"`
+	RequestSlots    wireInt `json:"request_slots"`
+	MaxSlots        wireInt `json:"max_slots"`
+	PollInterval    wireInt `json:"poll_interval"`
+	// Raw, so a key that is present and null is not taken for an absent one.
+	PollURL json.RawMessage `json:"poll_url"`
+	Sig     json.RawMessage `json:"sig"`
+	Nodes   []claimNodeWire `json:"nodes"`
 }
 
 type claimNodeWire struct {

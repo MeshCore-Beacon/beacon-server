@@ -576,6 +576,7 @@ type PollingClaim struct {
 	PollInterval      *int32             `json:"poll_interval"`
 	PollHost          string             `json:"poll_host"`
 	Signed            bool               `json:"signed"`
+	ClaimPolicy       string             `json:"claim_policy"`
 }
 
 type PollingForeignClaim struct {

@@ -5,6 +5,9 @@
 -- and whether its signature was checked.
 ALTER TABLE polling_claims ADD COLUMN IF NOT EXISTS poll_host text NOT NULL DEFAULT '';
 ALTER TABLE polling_claims ADD COLUMN IF NOT EXISTS signed boolean NOT NULL DEFAULT false;
+-- Which check-mode settings the claim was taken as this server's own under, '' when none were in force. A server
+-- that starts checking drops the claims that were not placed under its current settings.
+ALTER TABLE polling_claims ADD COLUMN IF NOT EXISTS claim_policy text NOT NULL DEFAULT '';
 
 -- Claims from observers this server does not manage (polling.foreign_claims: check). They are kept apart from
 -- polling_claims so no election, owners answer or request ever sees them.

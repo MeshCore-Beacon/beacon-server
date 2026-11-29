@@ -470,21 +470,6 @@ func (mr *MockQuerierMockRecorder) CheckPacketSitesSlice(ctx, arg any) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CheckPacketSitesSlice", reflect.TypeOf((*MockQuerier)(nil).CheckPacketSitesSlice), ctx, arg)
 }
 
-// ClaimNewestTimes mocks base method.
-func (m *MockQuerier) ClaimNewestTimes(ctx context.Context, observerPublicKey []byte) ([]db.ClaimNewestTimesRow, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ClaimNewestTimes", ctx, observerPublicKey)
-	ret0, _ := ret[0].([]db.ClaimNewestTimesRow)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// ClaimNewestTimes indicates an expected call of ClaimNewestTimes.
-func (mr *MockQuerierMockRecorder) ClaimNewestTimes(ctx, observerPublicKey any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimNewestTimes", reflect.TypeOf((*MockQuerier)(nil).ClaimNewestTimes), ctx, observerPublicKey)
-}
-
 // ClearNoPasswordBlocked mocks base method.
 func (m *MockQuerier) ClearNoPasswordBlocked(ctx context.Context, targetPublicKey []byte) (int64, error) {
 	m.ctrl.T.Helper()
@@ -1335,6 +1320,21 @@ func (m *MockQuerier) DeleteUnpinnedAlertRules(ctx context.Context, userID uuid.
 func (mr *MockQuerierMockRecorder) DeleteUnpinnedAlertRules(ctx, userID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteUnpinnedAlertRules", reflect.TypeOf((*MockQuerier)(nil).DeleteUnpinnedAlertRules), ctx, userID)
+}
+
+// DeleteUnplacedPollingClaims mocks base method.
+func (m *MockQuerier) DeleteUnplacedPollingClaims(ctx context.Context, claimPolicy string) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteUnplacedPollingClaims", ctx, claimPolicy)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteUnplacedPollingClaims indicates an expected call of DeleteUnplacedPollingClaims.
+func (mr *MockQuerierMockRecorder) DeleteUnplacedPollingClaims(ctx, claimPolicy any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteUnplacedPollingClaims", reflect.TypeOf((*MockQuerier)(nil).DeleteUnplacedPollingClaims), ctx, claimPolicy)
 }
 
 // DeleteUser mocks base method.
@@ -3642,6 +3642,21 @@ func (mr *MockQuerierMockRecorder) ListObserverDirectory(ctx, arg any) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListObserverDirectory", reflect.TypeOf((*MockQuerier)(nil).ListObserverDirectory), ctx, arg)
 }
 
+// ListObserverPollingTargets mocks base method.
+func (m *MockQuerier) ListObserverPollingTargets(ctx context.Context, observerPublicKey []byte) ([][]byte, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListObserverPollingTargets", ctx, observerPublicKey)
+	ret0, _ := ret[0].([][]byte)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListObserverPollingTargets indicates an expected call of ListObserverPollingTargets.
+func (mr *MockQuerierMockRecorder) ListObserverPollingTargets(ctx, observerPublicKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListObserverPollingTargets", reflect.TypeOf((*MockQuerier)(nil).ListObserverPollingTargets), ctx, observerPublicKey)
+}
+
 // ListObserverRequestedSeats mocks base method.
 func (m *MockQuerier) ListObserverRequestedSeats(ctx context.Context, arg db.ListObserverRequestedSeatsParams) ([]db.ListObserverRequestedSeatsRow, error) {
 	m.ctrl.T.Helper()
@@ -4801,6 +4816,21 @@ func (m *MockQuerier) ObservationIDBelow(ctx context.Context, arg db.Observation
 func (mr *MockQuerierMockRecorder) ObservationIDBelow(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ObservationIDBelow", reflect.TypeOf((*MockQuerier)(nil).ObservationIDBelow), ctx, arg)
+}
+
+// ObserverClaimRows mocks base method.
+func (m *MockQuerier) ObserverClaimRows(ctx context.Context, observerPublicKey []byte) ([]db.ObserverClaimRowsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ObserverClaimRows", ctx, observerPublicKey)
+	ret0, _ := ret[0].([]db.ObserverClaimRowsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ObserverClaimRows indicates an expected call of ObserverClaimRows.
+func (mr *MockQuerierMockRecorder) ObserverClaimRows(ctx, observerPublicKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ObserverClaimRows", reflect.TypeOf((*MockQuerier)(nil).ObserverClaimRows), ctx, observerPublicKey)
 }
 
 // ObserverIDsByKeys mocks base method.

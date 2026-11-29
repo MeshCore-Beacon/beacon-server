@@ -1,16 +1,16 @@
 -- name: UpsertPollingClaim :execrows
 -- Applies only a claim newer than the stored one and received at least the claim interval after it, checked in
 -- this statement so concurrent claims cannot both pass. Zero rows means it was ignored.
-INSERT INTO polling_claims (observer_public_key, observer_id, origin, client, policy_version, community, accepts_requests, request_slots, max_slots, poll_interval, poll_host, signed, claimed_at, received_at)
+INSERT INTO polling_claims (observer_public_key, observer_id, origin, client, policy_version, community, accepts_requests, request_slots, max_slots, poll_interval, poll_host, signed, claim_policy, claimed_at, received_at)
 VALUES (sqlc.arg(observer_public_key), sqlc.arg(observer_id), sqlc.arg(origin), sqlc.arg(client), sqlc.arg(policy_version),
         sqlc.arg(community), sqlc.arg(accepts_requests), sqlc.arg(request_slots), sqlc.narg(max_slots), sqlc.narg(poll_interval),
-        sqlc.arg(poll_host), sqlc.arg(signed), sqlc.arg(claimed_at), sqlc.arg(received_at))
+        sqlc.arg(poll_host), sqlc.arg(signed), sqlc.arg(claim_policy), sqlc.arg(claimed_at), sqlc.arg(received_at))
 ON CONFLICT (observer_public_key) DO UPDATE SET
     observer_id = EXCLUDED.observer_id, origin = EXCLUDED.origin, client = EXCLUDED.client,
     policy_version = EXCLUDED.policy_version, community = EXCLUDED.community,
     accepts_requests = EXCLUDED.accepts_requests, request_slots = EXCLUDED.request_slots,
     max_slots = EXCLUDED.max_slots, poll_interval = EXCLUDED.poll_interval,
-    poll_host = EXCLUDED.poll_host, signed = EXCLUDED.signed,
+    poll_host = EXCLUDED.poll_host, signed = EXCLUDED.signed, claim_policy = EXCLUDED.claim_policy,
     claimed_at = EXCLUDED.claimed_at, received_at = EXCLUDED.received_at
 WHERE EXCLUDED.claimed_at > polling_claims.claimed_at AND polling_claims.received_at <= sqlc.arg(previous_received_by);
 
@@ -48,14 +48,26 @@ ON CONFLICT (observer_public_key, target_public_key) DO NOTHING;
 -- name: DeleteExpiredForeignClaims :exec
 DELETE FROM polling_foreign_claims WHERE received_at < $1;
 
--- name: ClaimNewestTimes :many
--- The claim the observer has stored, own or foreign (it has at most one of each, and normally one in all): when it
--- was made and received and whether it was signed.
-SELECT pc.claimed_at, pc.received_at, pc.signed
+-- name: ObserverClaimRows :many
+-- The claims the observer has stored: at most one of its own and one foreign, normally one in all. Read under
+-- LockPollingSeats to decide whether a new claim may replace them.
+SELECT false AS is_foreign, pc.claimed_at, pc.received_at, pc.signed
 FROM polling_claims pc WHERE pc.observer_public_key = sqlc.arg(observer_public_key)
 UNION ALL
-SELECT fc.claimed_at, fc.received_at, fc.signed
+SELECT true, fc.claimed_at, fc.received_at, fc.signed
 FROM polling_foreign_claims fc WHERE fc.observer_public_key = sqlc.arg(observer_public_key);
+
+-- name: ListObserverPollingTargets :many
+-- Every target the observer's own claim names or it holds an assignment for: what leaving the elections touches.
+SELECT c.target_public_key FROM polling_candidates c WHERE c.observer_public_key = sqlc.arg(observer_public_key)
+UNION
+SELECT a.target_public_key FROM polling_assignments a WHERE a.observer_public_key = sqlc.arg(observer_public_key)
+ORDER BY 1;
+
+-- name: DeleteUnplacedPollingClaims :execrows
+-- The claims that were not taken as this server's own under the settings now in force. Their assignments are
+-- cleared by the next election pass.
+DELETE FROM polling_claims WHERE claim_policy <> sqlc.arg(claim_policy);
 
 -- name: HasForeignReporter :one
 -- True when an observer this server does not manage is checking the target: a live foreign claim names it, or a
@@ -83,7 +95,10 @@ WITH keys AS (
 SELECT o.id AS observer_id,
        COALESCE(NULLIF(o.display_name, ''), left(encode(o.public_key, 'hex'), 8))::text AS name,
        COALESCE(fc.poll_host, '')::text AS poll_host, COALESCE(fc.signed, false)::boolean AS signed,
-       fc.received_at AS claim_received_at,
+       -- claimed is about this target: the observer's live claim can name others only.
+       (fc.observer_public_key IS NOT NULL AND EXISTS (
+           SELECT 1 FROM polling_foreign_targets ft
+           WHERE ft.observer_public_key = k.observer_public_key AND ft.target_public_key = sqlc.arg(target_public_key)))::boolean AS claimed,
        (SELECT r.sampled_at FROM repeater_readings r
         WHERE r.target_public_key = sqlc.arg(target_public_key) AND r.observer_public_key = k.observer_public_key
         ORDER BY r.sampled_at DESC LIMIT 1)::timestamptz AS latest_reading_at
@@ -139,11 +154,23 @@ SELECT
     sqlc.narg(sent_flood), sqlc.narg(sent_direct), sqlc.narg(tx_air_secs), sqlc.narg(rx_air_secs), sqlc.narg(recv_errors),
     sqlc.narg(noise_floor), sqlc.narg(last_rssi), sqlc.narg(tx_queue), sqlc.narg(flood_dups), sqlc.narg(direct_dups),
     sqlc.narg(err_events), sqlc.narg(last_snr),
-    sqlc.narg(lpp), sqlc.narg(packet_hash), sqlc.arg(client), sqlc.arg(foreign_source)::boolean,
+    sqlc.narg(lpp), sqlc.narg(packet_hash), sqlc.arg(client),
+    -- A reading with no claim behind it is foreign unless this server gave the observer the target: a requested
+    -- target is assigned before the device's claim names it.
+    (sqlc.arg(foreign_source)::boolean AND NOT EXISTS (
+        SELECT 1 FROM polling_assignments t
+        WHERE t.target_public_key = sqlc.arg(target_public_key) AND t.observer_public_key = sqlc.arg(observer_public_key))),
     -- Same rule as latest_ts in PollingOwnerRows, frozen at insert time. A foreign observer holds no assignment, so
     -- its reading is trusted on the same evidence an election would have counted: zero-hop adverts of the target it
     -- heard since evidence_since, missing signal left out.
-    CASE WHEN sqlc.arg(foreign_source)::boolean THEN EXISTS (
+    -- With polling.authority approved only an approved observer's readings count, foreign or not.
+    CASE WHEN sqlc.arg(foreign_source)::boolean AND NOT EXISTS (
+        SELECT 1 FROM polling_assignments t
+        WHERE t.target_public_key = sqlc.arg(target_public_key) AND t.observer_public_key = sqlc.arg(observer_public_key)
+    ) THEN (NOT sqlc.arg(approved_only)::boolean OR EXISTS (
+        SELECT 1 FROM polling_observers po
+        WHERE po.observer_public_key = sqlc.arg(observer_public_key) AND po.approved
+    )) AND EXISTS (
         SELECT 1 FROM packets p
         JOIN packet_observations o ON o.packet_hash = p.packet_hash
         WHERE p.origin_pubkey = sqlc.arg(target_public_key) AND p.payload_type = 4
@@ -333,6 +360,7 @@ SELECT m.target_public_key::bytea AS target_public_key, COALESCE(a.rank, -1)::in
         CROSS JOIN LATERAL (
             SELECT r.sampled_at FROM repeater_readings r
             WHERE r.target_public_key = t.target_public_key AND r.observer_public_key = t.observer_public_key
+              AND NOT r.foreign_source
             ORDER BY r.sampled_at DESC LIMIT 1) l
         WHERE t.target_public_key = m.target_public_key AND t.evidence_count > 0)::timestamptz AS latest_ts,
        COALESCE(a.requested, false)::boolean AS requested,
@@ -536,16 +564,19 @@ ORDER BY a.rank, o.id;
 WITH cl AS MATERIALIZED (
     SELECT p.observer_public_key, p.received_at, p.accepts_requests, p.request_slots::int AS request_slots,
            p.max_slots, p.poll_interval, p.poll_host, p.signed,
-           (SELECT count(*) FROM repeater_readings r
-            WHERE r.observer_public_key = p.observer_public_key AND r.received_at > sqlc.arg(readings_after))::int AS readings,
-           (SELECT count(*) FROM repeater_readings r
-            WHERE r.observer_public_key = p.observer_public_key AND r.received_at > sqlc.arg(readings_after) AND r.foreign_source)::int AS foreign_readings,
+           rc.readings, rc.foreign_readings,
            (SELECT count(*) FROM polling_assignments x
             JOIN polling_targets pt ON pt.target_public_key = x.target_public_key AND pt.active_request_id IS NOT NULL
             WHERE x.observer_public_key = p.observer_public_key AND x.requested
               AND NOT EXISTS (SELECT 1 FROM polling_candidates h
                               WHERE h.observer_public_key = x.observer_public_key AND h.target_public_key = x.target_public_key))::int AS pending_seats
     FROM polling_claims p
+    -- One pass over the observer's recent readings for both counts.
+    CROSS JOIN LATERAL (
+        SELECT count(*)::int AS readings, (count(*) FILTER (WHERE r.foreign_source))::int AS foreign_readings
+        FROM repeater_readings r
+        WHERE r.observer_public_key = p.observer_public_key AND r.received_at > sqlc.arg(readings_after)
+    ) rc
     WHERE p.observer_public_key = sqlc.arg(observer_public_key)
 )
 SELECT cl.received_at, cl.accepts_requests, cl.request_slots, cl.max_slots, cl.poll_interval, cl.poll_host, cl.signed,

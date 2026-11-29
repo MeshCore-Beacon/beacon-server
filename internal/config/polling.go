@@ -4,9 +4,11 @@
 package config
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -86,6 +88,19 @@ const (
 	PollingAuthorityEvidence = "evidence"
 	PollingAuthorityApproved = "approved"
 )
+
+// ClaimPolicy names the settings a claim is taken as this server's own under when foreign claims are checked, and
+// is "" when they are not. It changes with the server's host or its broker list, so claims placed under other
+// settings can be told apart.
+func (r ResolvedPolling) ClaimPolicy() string {
+	if !r.ForeignCheck {
+		return ""
+	}
+	hosts := append([]string{}, r.MQTTHosts...)
+	sort.Strings(hosts)
+	sum := sha256.Sum256([]byte(r.PublicHost + "|" + strings.Join(hosts, ",")))
+	return hex.EncodeToString(sum[:])[:12]
+}
 
 // Whether a claim can come from an observer this server does not manage. off treats every claim as this server's
 // own. check takes a claim as its own only when its signed poll_url names this server, or, for firmware that sends

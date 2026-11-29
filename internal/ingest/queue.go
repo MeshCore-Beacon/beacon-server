@@ -38,7 +38,7 @@ func newMessageQueue(workers, capacity, maxBytes int, handle func(context.Contex
 				handleSafely(ctx, m, handle)
 				metrics.IngestQueueDepth.Dec()
 				q.mu.Lock()
-				q.bytes -= len(m.Topic()) + len(m.Payload())
+				q.bytes -= messageSize(m)
 				q.mu.Unlock()
 			}
 		})
@@ -76,7 +76,7 @@ func (q *messageQueue) enqueue(m message) bool {
 		}
 		hash = (hash ^ uint32(c)) * 16777619
 	}
-	size := len(m.Topic()) + len(m.Payload())
+	size := messageSize(m)
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.closed {
@@ -99,6 +99,16 @@ func (q *messageQueue) enqueue(m message) bool {
 		metrics.IngestDropped.Inc()
 		return false
 	}
+}
+
+// messageSize is what a queued message is charged against the byte budget: everything of it the queue holds.
+func messageSize(m message) int {
+	n := len(m.Topic()) + len(m.Payload())
+	if s, ok := m.(sourced); ok {
+		src := s.Source()
+		n += len(src.Broker) + len(src.Host)
+	}
+	return n
 }
 
 func (q *messageQueue) takeDropped() uint64 {

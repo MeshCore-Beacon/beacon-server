@@ -129,12 +129,15 @@ func (s *Store) ReplacePollingClaimReporting(ctx context.Context, c polling.Clai
 		if err := lockTargets(ctx, q, keys); err != nil {
 			return err
 		}
+		if ok, err := admitClaim(ctx, q, c, receivedAt, true); err != nil || !ok {
+			return err
+		}
 		n, err := q.UpsertPollingClaim(ctx, sqlc.UpsertPollingClaimParams{
 			ObserverPublicKey: c.Observer, ObserverID: observerID,
 			Origin: clipText(c.Origin, 128), Client: clipText(c.Client, 128), PolicyVersion: clipText(c.PolicyVersion, 32),
 			Community: c.Community, AcceptsRequests: c.AcceptsRequests, RequestSlots: int16(c.RequestSlots),
 			MaxSlots: claimMaxSlots(c), PollInterval: claimPollInterval(c),
-			PollHost: clipText(c.PollHost, 255), Signed: c.Signed,
+			PollHost: clipText(c.PollHost, 255), Signed: c.Signed, ClaimPolicy: c.Policy,
 			ClaimedAt: ts(c.Timestamp), ReceivedAt: ts(receivedAt),
 			PreviousReceivedBy: ts(receivedAt.Add(-polling.ClaimMinInterval)),
 		})
@@ -171,52 +174,49 @@ func (s *Store) ReplacePollingClaimReporting(ctx context.Context, c polling.Clai
 	return applied, err
 }
 
-// NewestClaim is the observer's newest stored claim, own or foreign: when it was made (nil when it has none) and
-// whether a signed one was received after signedAfter.
-func (s *Store) NewestClaim(ctx context.Context, observer []byte, signedAfter time.Time) (*time.Time, bool, error) {
-	rows, err := s.q.ClaimNewestTimes(ctx, observer)
+// admitClaim reads what the observer has stored, own and foreign, and asks polling.AdmitClaim whether c may
+// replace it. Call it under the observer's seat lock.
+func admitClaim(ctx context.Context, q *sqlc.Queries, c polling.Claim, receivedAt time.Time, own bool) (bool, error) {
+	rows, err := q.ObserverClaimRows(ctx, c.Observer)
 	if err != nil {
-		return nil, false, err
+		return false, err
 	}
-	var newest *time.Time
-	signedLive := false
-	for _, r := range rows {
-		if newest == nil || r.ClaimedAt.Time.After(*newest) {
-			t := r.ClaimedAt.Time
-			newest = &t
-		}
-		if r.Signed && r.ReceivedAt.Time.After(signedAfter) {
-			signedLive = true
-		}
+	stored := make([]polling.StoredClaim, len(rows))
+	for i, r := range rows {
+		stored[i] = polling.StoredClaim{Foreign: r.IsForeign, ClaimedAt: r.ClaimedAt.Time, ReceivedAt: r.ReceivedAt.Time, Signed: r.Signed}
 	}
-	return newest, signedLive, nil
+	return polling.AdmitClaim(c, own, receivedAt, stored), nil
 }
 
-// ReplaceForeignClaim stores the claim as one from an observer this server does not manage and removes any claim
-// of its own, so the observer leaves every election; the caller re-elects the targets that claim held. It takes
-// the observer's seat lock, as a claim of its own does, and then the locks of the targets it names, so a request
-// being made for one of them sees the claim or waits for it. A claim that is not newer than the observer's own
-// claim is ignored: the same claim can arrive by two routes, and the copy that counts as its own wins.
-func (s *Store) ReplaceForeignClaim(ctx context.Context, c polling.Claim, observerID uuid.UUID, receivedAt time.Time) (bool, error) {
+// ReplaceForeignClaim stores the claim as one from an observer this server does not manage and takes the
+// observer out of every election: its own claim goes, and so does each assignment it held, with the ranks closed
+// up and the requests of those targets set to follow what is left. affected lists those targets for the caller to
+// elect again. It holds the observer's seat lock, as a claim of its own and a requested election do, and the locks
+// of every target it touches or names, so neither an election nor a request being made for one of them sees it
+// half done.
+func (s *Store) ReplaceForeignClaim(ctx context.Context, c polling.Claim, observerID uuid.UUID, receivedAt time.Time) (bool, [][]byte, error) {
 	applied := false
+	var affected [][]byte
 	err := s.pollTx(ctx, func(q *sqlc.Queries) error {
-		applied = false
+		applied, affected = false, nil
 		if err := q.LockPollingSeats(ctx, c.Observer); err != nil {
 			return err
 		}
-		keys := make([][]byte, len(c.Nodes))
-		for i, n := range c.Nodes {
-			keys[i] = n.Target
+		// With the seat lock held no requested election can hand this observer another target, and an ordinary
+		// one only assigns targets its claim already names, so this list is complete.
+		held, err := q.ListObserverPollingTargets(ctx, c.Observer)
+		if err != nil {
+			return err
+		}
+		keys := append([][]byte{}, held...)
+		for _, n := range c.Nodes {
+			keys = append(keys, n.Target)
 		}
 		if err := lockTargets(ctx, q, keys); err != nil {
 			return err
 		}
-		own, err := q.PollingClaimClaimedAt(ctx, c.Observer)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if ok, err := admitClaim(ctx, q, c, receivedAt, false); err != nil || !ok {
 			return err
-		}
-		if err == nil && !c.Timestamp.After(own.Time) {
-			return nil
 		}
 		n, err := q.UpsertForeignClaim(ctx, sqlc.UpsertForeignClaimParams{
 			ObserverPublicKey: c.Observer, ObserverID: observerID, Client: clipText(c.Client, 128),
@@ -238,22 +238,57 @@ func (s *Store) ReplaceForeignClaim(ctx context.Context, c polling.Claim, observ
 				return err
 			}
 		}
-		_, err = q.DeletePollingClaim(ctx, c.Observer)
-		return err
+		if _, err := q.DeletePollingClaim(ctx, c.Observer); err != nil {
+			return err
+		}
+		for _, t := range held {
+			gone, err := q.DeleteObserverTargetAssignment(ctx, sqlc.DeleteObserverTargetAssignmentParams{TargetPublicKey: t, ObserverPublicKey: c.Observer})
+			if err != nil {
+				return err
+			}
+			if gone > 0 {
+				if err := q.CompactTargetAssignments(ctx, t); err != nil {
+					return err
+				}
+				// A target with requests follows its assignments: active while one is left, waiting when none is.
+				if _, err := q.GetPollingTarget(ctx, t); err == nil {
+					if err := mutateRequestTarget(ctx, q, t, uuid.Nil, func(*polling.TargetState) error { return nil }); err != nil {
+						return err
+					}
+				} else if !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+			}
+			affected = append(affected, t)
+		}
+		return nil
 	})
-	return applied, err
+	return applied, affected, err
+}
+
+// DropUnplacedPollingClaims removes the claims that were not taken as this server's own under policy, the name
+// of the check-mode settings now in force. A server that starts checking foreign claims calls it once: until an
+// observer claims again there is nothing to say whose it is. The next election pass clears their assignments.
+func (s *Store) DropUnplacedPollingClaims(ctx context.Context, policy string) (int64, error) {
+	return s.q.DeleteUnplacedPollingClaims(ctx, policy)
 }
 
 // InsertForeignReading stores a reading from an observer with no claim of its own for the target, marked foreign.
 // It is trusted when Beacon saw the observer hear the target's zero-hop adverts since evidenceSince.
-func (s *Store) InsertForeignReading(ctx context.Context, r polling.Reading, observerID uuid.UUID, receivedAt, evidenceSince time.Time) (bool, error) {
+func (s *Store) InsertForeignReading(ctx context.Context, r polling.Reading, observerID uuid.UUID, receivedAt, evidenceSince time.Time, approvedOnly bool) (bool, error) {
 	inserted := false
 	err := s.pollTx(ctx, func(q *sqlc.Queries) error {
 		var err error
-		inserted, err = storeReading(ctx, q, r, observerID, receivedAt, &evidenceSince)
+		inserted, err = storeReading(ctx, q, r, observerID, receivedAt, &foreignReading{evidenceSince: evidenceSince, approvedOnly: approvedOnly})
 		return err
 	})
 	return inserted, err
+}
+
+// foreignReading is how a reading with no claim behind it is judged.
+type foreignReading struct {
+	evidenceSince time.Time
+	approvedOnly  bool
 }
 
 // lockTargets takes the target locks in key order.
@@ -300,8 +335,8 @@ func insertRepeaterReading(ctx context.Context, q *sqlc.Queries, r polling.Readi
 	return storeReading(ctx, q, r, observerID, receivedAt, nil)
 }
 
-// storeReading stores a reading of this server's own observer, or with foreignEvidenceSince set, a foreign one.
-func storeReading(ctx context.Context, q *sqlc.Queries, r polling.Reading, observerID uuid.UUID, receivedAt time.Time, foreignEvidenceSince *time.Time) (bool, error) {
+// storeReading stores a reading of this server's own observer, or with foreign set, one with no claim behind it.
+func storeReading(ctx context.Context, q *sqlc.Queries, r polling.Reading, observerID uuid.UUID, receivedAt time.Time, foreign *foreignReading) (bool, error) {
 	if err := q.LockPollingObserver(ctx, r.Observer); err != nil {
 		return false, err
 	}
@@ -312,7 +347,7 @@ func storeReading(ctx context.Context, q *sqlc.Queries, r polling.Reading, obser
 	st := r.Stats
 	i32 := func(v int) int32 { return int32(v) }
 	f32 := func(v float64) float32 { return float32(v) }
-	n, err := q.InsertRepeaterReading(ctx, sqlc.InsertRepeaterReadingParams{
+	params := sqlc.InsertRepeaterReadingParams{
 		TargetPublicKey: r.Target, ObserverPublicKey: r.Observer, ObserverID: pgtype.UUID{Bytes: observerID, Valid: true},
 		SampledAt: ts(r.SampledAt), ReceivedAt: ts(receivedAt),
 		Method: r.Method, Tag: tag,
@@ -326,8 +361,11 @@ func storeReading(ctx context.Context, q *sqlc.Queries, r polling.Reading, obser
 		Lpp:     r.LPP, PacketHash: r.PacketHash, Client: clipText(r.Client, 128),
 		RecentAfter: ts(receivedAt.Add(-polling.ReadingMinInterval)),
 		BudgetAfter: ts(receivedAt.Add(-time.Hour)), Budget: polling.ReadingsPerObserverPerHour,
-		ForeignSource: foreignEvidenceSince != nil, EvidenceSince: optTime(foreignEvidenceSince),
-	})
+	}
+	if foreign != nil {
+		params.ForeignSource, params.EvidenceSince, params.ApprovedOnly = true, ts(foreign.evidenceSince), foreign.approvedOnly
+	}
+	n, err := q.InsertRepeaterReading(ctx, params)
 	return n > 0, err
 }
 
@@ -890,7 +928,7 @@ func (s *Store) GetNodePolling(ctx context.Context, nodeID uuid.UUID) (*api.Node
 	}
 	for _, f := range foreign {
 		o := api.NodePollingForeign{ObserverID: f.ObserverID, Name: f.Name, Signed: f.Signed,
-			Claimed: f.ClaimReceivedAt.Valid, LatestReadingAt: epochMs(f.LatestReadingAt)}
+			Claimed: f.Claimed, LatestReadingAt: epochMs(f.LatestReadingAt)}
 		if f.PollHost != "" {
 			h := f.PollHost
 			o.PollHost = &h

@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/eclipse/paho.golang/autopaho"
@@ -24,6 +25,46 @@ type v5Message struct {
 func (m v5Message) Topic() string   { return m.topic }
 func (m v5Message) Payload() []byte { return m.payload }
 func (m v5Message) Source() Source  { return m.source }
+
+// v5State is whether the MQTT 5 connection is up and subscribed. Each connection gets a number, so a subscribe
+// that finishes after its connection ended cannot mark the next one, or none, as up.
+type v5State struct {
+	mu   sync.Mutex
+	conn uint64
+	up   bool
+}
+
+// begin starts a new connection and returns its number.
+func (s *v5State) begin() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.conn++
+	s.up = false
+	return s.conn
+}
+
+// subscribed marks the connection up if it is still the current one.
+func (s *v5State) subscribed(conn uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.conn == conn {
+		s.up = true
+	}
+}
+
+// end closes whatever connection is current.
+func (s *v5State) end() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.conn++
+	s.up = false
+}
+
+func (s *v5State) isUp() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.up
+}
 
 // runV5 connects to a rebroadcaster with MQTT 5, the only version that carries its source properties, and blocks
 // until ctx ends. A server that refuses MQTT 5 is logged and retried: falling back would silently lose the source
@@ -46,6 +87,7 @@ func (w *Worker) runV5(ctx context.Context, queue *messageQueue, reportDrops fun
 		ConnectPassword:               []byte(w.cfg.Password),
 		OnConnectionUp: func(cm *autopaho.ConnectionManager, _ *paho.Connack) {
 			w.log.Info("connected", "protocol", "mqtt5")
+			conn := w.v5.begin()
 			// The handler must not block, and a subscribe waits for its answer.
 			go func() {
 				sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -54,16 +96,16 @@ func (w *Worker) runV5(ctx context.Context, queue *messageQueue, reportDrops fun
 					w.log.Error("subscribe error", "error", err)
 					return
 				}
-				w.v5up.Store(true)
+				w.v5.subscribed(conn)
 			}()
 		},
 		OnConnectionDown: func() bool {
-			w.v5up.Store(false)
+			w.v5.end()
 			w.log.Warn("connection lost, will reconnect")
 			return true
 		},
 		OnConnectError: func(err error) {
-			w.v5up.Store(false)
+			w.v5.end()
 			var refused *autopaho.ConnackError
 			if errors.As(err, &refused) {
 				w.log.Error("broker refused the MQTT 5 connection; MQTT_BROKER_n_REBROADCAST needs a broker that speaks MQTT 5", "reason_code", refused.ReasonCode, "error", err)
@@ -107,7 +149,7 @@ func (w *Worker) runV5(ctx context.Context, queue *messageQueue, reportDrops fun
 		case <-ticker.C:
 			reportDrops()
 		case <-ctx.Done():
-			w.v5up.Store(false)
+			w.v5.end()
 			dctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			_ = cm.Disconnect(dctx)
 			cancel()

@@ -6,6 +6,7 @@ package polling
 import (
 	"crypto/ed25519"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -28,16 +29,19 @@ const claimSigPrefix = "corescope-claim/v1"
 // targets as node_id:state:misses:requested (1 or 0), lowercase ids, sorted and comma-joined. The observer firmware
 // always signs a claim that names its server, so a poll_url without a signature is refused too.
 func checkClaimSignature(w claimWire, observer []byte) (host string, signed bool, err error) {
-	if w.PollURL == nil && w.Sig == nil {
+	if len(w.PollURL) == 0 && len(w.Sig) == 0 {
 		return "", false, nil
 	}
-	if w.PollURL == nil || w.Sig == nil {
+	// Either key present means the claim is meant to be signed: both must be strings, null included in "not".
+	var pollURL, sigHex string
+	if json.Unmarshal(w.PollURL, &pollURL) != nil || json.Unmarshal(w.Sig, &sigHex) != nil ||
+		string(w.PollURL) == "null" || string(w.Sig) == "null" || len(w.PollURL) == 0 || len(w.Sig) == 0 {
 		return "", false, ErrClaimSignature
 	}
-	if host = claimPollHost(*w.PollURL); host == "" {
+	if host = claimPollHost(pollURL); host == "" {
 		return "", false, fmt.Errorf("claim: poll_url is not a host: %w", ErrClaimSignature)
 	}
-	sig, derr := hex.DecodeString(*w.Sig)
+	sig, derr := hex.DecodeString(sigHex)
 	if derr != nil || len(sig) != ed25519.SignatureSize {
 		return "", false, ErrClaimSignature
 	}
@@ -60,7 +64,7 @@ func checkClaimSignature(w claimWire, observer []byte) (host string, signed bool
 	}
 	sort.Strings(targets)
 	msg := strings.Join([]string{
-		claimSigPrefix, strings.ToLower(w.OriginID), *w.PollURL, w.Timestamp,
+		claimSigPrefix, strings.ToLower(w.OriginID), pollURL, w.Timestamp,
 		strconv.FormatBool(w.Community), strconv.FormatBool(w.AcceptsRequests),
 		strconv.FormatInt(*w.RequestSlots.v, 10), strconv.FormatInt(*w.MaxSlots.v, 10),
 		strings.Join(targets, ","),

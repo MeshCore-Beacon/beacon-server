@@ -149,6 +149,20 @@ func TestPollingForeignClaims(t *testing.T) {
 	}
 }
 
+func TestPollingClaimPolicy(t *testing.T) {
+	off := ResolvedPolling{PublicHost: "a.example", MQTTHosts: []string{"m.example"}}
+	if off.ClaimPolicy() != "" {
+		t.Fatal("no policy with the check off")
+	}
+	a := ResolvedPolling{ForeignCheck: true, PublicHost: "a.example", MQTTHosts: []string{"m1.example", "m2.example"}}
+	same := ResolvedPolling{ForeignCheck: true, PublicHost: "a.example", MQTTHosts: []string{"m2.example", "m1.example"}}
+	host := ResolvedPolling{ForeignCheck: true, PublicHost: "b.example", MQTTHosts: a.MQTTHosts}
+	brokers := ResolvedPolling{ForeignCheck: true, PublicHost: "a.example", MQTTHosts: []string{"m1.example"}}
+	if a.ClaimPolicy() == "" || a.ClaimPolicy() != same.ClaimPolicy() || a.ClaimPolicy() == host.ClaimPolicy() || a.ClaimPolicy() == brokers.ClaimPolicy() {
+		t.Fatalf("%q %q %q %q", a.ClaimPolicy(), same.ClaimPolicy(), host.ClaimPolicy(), brokers.ClaimPolicy())
+	}
+}
+
 func TestPollingAcceptsMinClientVersion(t *testing.T) {
 	for _, v := range []string{"", "1.18.0", "10.0.12"} {
 		if _, err := (PollingConfig{MinClientVersion: v}).Resolve(); err != nil {
