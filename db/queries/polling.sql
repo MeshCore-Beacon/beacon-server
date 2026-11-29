@@ -125,15 +125,36 @@ LEFT JOIN LATERAL (
 WHERE fc.observer_public_key = $1
 ORDER BY lower(NULLIF(n.name, '')) NULLS LAST, ft.target_public_key;
 
+-- name: NodeLocalPollerTargets :many
+-- The repeaters an observer with no claim sent foreign readings for since readings_after, each with its newest
+-- reading from that observer, newest first.
+SELECT t.target_public_key, n.id AS node_id, COALESCE(n.name, '')::text AS name,
+       lr.sampled_at::timestamptz AS latest_reading_at, lr.poll_rssi AS latest_reading_rssi,
+       COALESCE(lr.signed, false)::boolean AS latest_reading_signed
+FROM (
+    SELECT DISTINCT r.target_public_key FROM repeater_readings r
+    WHERE r.observer_public_key = sqlc.arg(observer_public_key) AND r.foreign_source AND r.received_at > sqlc.arg(readings_after)
+) t
+LEFT JOIN nodes n ON n.public_key = t.target_public_key
+LEFT JOIN LATERAL (
+    SELECT r.sampled_at, r.poll_rssi, r.signed FROM repeater_readings r
+    WHERE r.target_public_key = t.target_public_key AND r.observer_public_key = sqlc.arg(observer_public_key)
+    ORDER BY r.sampled_at DESC LIMIT 1
+) lr ON true
+ORDER BY lr.sampled_at DESC NULLS LAST, t.target_public_key
+LIMIT sqlc.arg(row_limit);
+
 -- name: CountObserverReadings :one
 -- Readings the observer delivered since a time, and how many of them were stored as foreign.
 SELECT count(*)::int AS readings, count(*) FILTER (WHERE foreign_source)::int AS foreign_readings
 FROM repeater_readings WHERE observer_public_key = $1 AND received_at > $2;
 
 -- name: IsPollerKey :one
--- A foreign claim counts: the observer polls, it only takes no orders from this server.
+-- A foreign claim counts: the observer polls, it only takes no orders from this server. So do a day's foreign
+-- readings from an observer that sends no claim.
 SELECT (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = $1)
-    OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = $1))::boolean;
+    OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = $1)
+    OR EXISTS (SELECT 1 FROM repeater_readings lr WHERE lr.observer_public_key = $1 AND lr.foreign_source AND lr.received_at > now() - interval '24 hours'))::boolean;
 
 -- name: DeletePollingCandidates :exec
 DELETE FROM polling_candidates WHERE observer_public_key = $1;

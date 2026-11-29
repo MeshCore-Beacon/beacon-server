@@ -165,7 +165,7 @@ type DB interface {
 
 	// IsObserverByPubkey returns true if the given public key belongs to a known observer.
 	IsObserverByPubkey(ctx context.Context, pubkey []byte) bool
-	// IsPollerByPubkey returns true if the given public key has a polling claim.
+	// IsPollerByPubkey returns true if the given public key polls: it has a polling claim or sent readings without one.
 	IsPollerByPubkey(ctx context.Context, pubkey []byte) bool
 
 	// GetObserverScopes returns the list of scope names associated with the given observer.

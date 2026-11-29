@@ -1,0 +1,11 @@
+[
+ "Limit",
+ "  Sort",
+ "    Nested Loop (Left)",
+ "      Nested Loop (Left)",
+ "        Unique",
+ "          Index Only Scan on repeater_readings r using idx_repeater_readings_foreign_target scan=Forward",
+ "        Index Scan on nodes n using nodes_public_key_key scan=Forward",
+ "      Limit",
+ "        Index Scan on repeater_readings r_1 using idx_repeater_readings_target_observer scan=Forward"
+]

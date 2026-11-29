@@ -981,12 +981,16 @@ definitions:
         description: 'true if that claim is foreign: the observer polls but follows
           another server, or none'
         type: boolean
+      isLocalPoller:
+        description: true if the observer sent readings in the last day and no claim,
+          as the firmware's local mode does
+        type: boolean
       isObserver:
         description: true if this node is also a known observer
         type: boolean
       isPoller:
-        description: true if this node is an observer with a polling claim, this server's
-          own or a foreign one
+        description: 'true if this node is an observer that polls: one with a claim,
+          this server''s own or foreign, or a local poller'
         type: boolean
       knownNeighborCount:
         type: integer
@@ -1396,12 +1400,16 @@ definitions:
         description: 'true if that claim is foreign: the observer polls but follows
           another server, or none'
         type: boolean
+      isLocalPoller:
+        description: true if the observer sent readings in the last day and no claim,
+          as the firmware's local mode does
+        type: boolean
       isObserver:
         description: true if this node is also a known observer
         type: boolean
       isPoller:
-        description: true if this node is an observer with a polling claim, this server's
-          own or a foreign one
+        description: 'true if this node is an observer that polls: one with a claim,
+          this server''s own or foreign, or a local poller'
         type: boolean
       knownNeighborCount:
         type: integer
@@ -3226,7 +3234,7 @@ info:
     name: AGPL-3-or-later
   termsOfService: https://github.com/MeshCore-Beacon/beacon-server
   title: MeshCore Beacon API
-  version: 2.3.2
+  version: 2.3.3
 paths:
   /admin/accounts:
     get:
@@ -6352,7 +6360,8 @@ paths:
         in: query
         name: supportsMultibyteTraces
         type: boolean
-      - description: Filter by poller role (true/false); omit for no filter
+      - description: Filter by poller role, local pollers included (true/false); omit
+          for no filter
         in: query
         name: poller
         type: boolean
@@ -6573,7 +6582,10 @@ paths:
         claim with slot usage, the readings it delivered in the last 24 hours, and
         one row per repeater the claim names, assigned ones first by rank. An expired
         claim is still returned with live false while it is stored. claim is null
-        and targets is empty when the node has no claim or polling is off.'
+        when the node has no claim or polling is off; targets is then empty, unless
+        the observer sent readings without a claim in the last 24 hours (a local poller),
+        in which case it lists up to 32 repeaters those readings were for, newest
+        reading first, all unassigned.'
       parameters:
       - description: Node UUID
         in: path

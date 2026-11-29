@@ -109,8 +109,9 @@ type NodeSummary struct {
 	NodeTypeName       string      `json:"nodeTypeName"`
 	Name               *string     `json:"name,omitempty"`
 	IsObserver         bool        `json:"isObserver"`             // true if this node is also a known observer
-	IsPoller           bool        `json:"isPoller"`               // true if this node is an observer with a polling claim, this server's own or a foreign one
+	IsPoller           bool        `json:"isPoller"`               // true if this node is an observer that polls: one with a claim, this server's own or foreign, or a local poller
 	IsForeignPoller    bool        `json:"isForeignPoller"`        // true if that claim is foreign: the observer polls but follows another server, or none
+	IsLocalPoller      bool        `json:"isLocalPoller"`          // true if the observer sent readings in the last day and no claim, as the firmware's local mode does
 	ObserverID         *uuid.UUID  `json:"observerId,omitempty"`   // UUID of the associated observer row, if any
 	Latitude           *float64    `json:"lat,omitempty"`          // decimal degrees, from advert AppData
 	Longitude          *float64    `json:"lng,omitempty"`          // decimal degrees, from advert AppData
