@@ -22,8 +22,9 @@ import (
 	"github.com/eclipse/paho.golang/paho"
 )
 
-// startMosquitto runs a throwaway local broker, or skips the test when mosquitto is not installed.
-func startMosquitto(t *testing.T) string {
+// startMosquitto runs a throwaway local broker and returns its TCP and websocket addresses, or skips the test
+// when mosquitto is not installed.
+func startMosquitto(t *testing.T) (string, string) {
 	t.Helper()
 	bin, err := exec.LookPath("mosquitto")
 	if err != nil {
@@ -37,14 +38,18 @@ func startMosquitto(t *testing.T) string {
 	if err != nil {
 		t.Skip("mosquitto is not installed")
 	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	freeAddr := func() string {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		return l.Addr().String()
 	}
-	addr := l.Addr().String()
-	l.Close()
+	port := func(a string) string { return a[strings.LastIndex(a, ":")+1:] }
+	addr, wsAddr := freeAddr(), freeAddr()
 	conf := filepath.Join(t.TempDir(), "mosquitto.conf")
-	if err := os.WriteFile(conf, fmt.Appendf(nil, "listener %s 127.0.0.1\nallow_anonymous true\n", addr[strings.LastIndex(addr, ":")+1:]), 0600); err != nil {
+	if err := os.WriteFile(conf, fmt.Appendf(nil, "allow_anonymous true\nlistener %s 127.0.0.1\nlistener %s 127.0.0.1\nprotocol websockets\n", port(addr), port(wsAddr)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(bin, "-c", conf)
@@ -55,12 +60,12 @@ func startMosquitto(t *testing.T) string {
 	for range 50 {
 		if c, err := net.Dial("tcp", addr); err == nil {
 			c.Close()
-			return addr
+			return addr, wsAddr
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatal("mosquitto did not start")
-	return ""
+	return "", ""
 }
 
 type sourceRecorder struct {
@@ -79,9 +84,14 @@ func (r *sourceRecorder) HandleReading(context.Context, string, []byte) {}
 
 // A rebroadcast connection speaks MQTT 5 and hands each message's source properties to the handlers.
 func TestRebroadcastConnectionReadsSourceProperties(t *testing.T) {
-	addr := startMosquitto(t)
+	addr, wsAddr := startMosquitto(t)
+	t.Run("tcp", func(t *testing.T) { testRebroadcastConnection(t, "mqtt://"+addr, addr) })
+	t.Run("websocket", func(t *testing.T) { testRebroadcastConnection(t, "ws://"+wsAddr, addr) })
+}
+
+func testRebroadcastConnection(t *testing.T, workerURL, addr string) {
 	rec := &sourceRecorder{ch: make(chan struct{}, 8)}
-	w := &Worker{cfg: Config{BrokerName: "mqtt1", URL: "mqtt://" + addr, Rebroadcast: true},
+	w := &Worker{cfg: Config{BrokerName: "mqtt1", URL: workerURL, Rebroadcast: true},
 		log: slog.New(slog.NewTextHandler(io.Discard, nil)), polling: rec}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
