@@ -475,6 +475,9 @@ cache:
 #  username: ""                # SMTP login; empty sends without signing in
 #  from: ""                    # the sender people see, e.g. "Beacon <no-reply@example.org>"
 #  starttls: true              # require an encrypted connection; the send fails if the server lacks STARTTLS
+#  tls_skip_verify: false      # true accepts a certificate that cannot be verified (self-signed, private CA),
+#                              # for a mail server you host yourself. The link stays encrypted but the server
+#                              # is not checked, so use it only on a network you trust.
 
 # User accounts: sign-in for the web app and the mobile app. Off by default; with it off
 # no account route is served. Mode local sends mail through the mail block above.

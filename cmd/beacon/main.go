@@ -504,7 +504,11 @@ func main() {
 		var sender mail.Sender = mail.Discard{} // portal users have no address, so nothing is mailed
 		if !resolvedAccounts.Portal {
 			sender = mail.NewSMTP(resolvedAccounts.SMTPHost, resolvedAccounts.SMTPPort, resolvedAccounts.SMTPUsername,
-				resolvedAccounts.SMTPPassword, mail.WithDisplayName(resolvedAccounts.SMTPFrom, resolvedAccounts.InstanceName), resolvedAccounts.SMTPStartTLS)
+				resolvedAccounts.SMTPPassword, mail.WithDisplayName(resolvedAccounts.SMTPFrom, resolvedAccounts.InstanceName), resolvedAccounts.SMTPStartTLS,
+				resolvedAccounts.SMTPTLSSkipVerify)
+			if resolvedAccounts.SMTPTLSSkipVerify && resolvedAccounts.SMTPStartTLS {
+				slog.Warn("mail.tls_skip_verify is on: the mail server's certificate is not checked", "component", "startup")
+			}
 		}
 		accountMailer = sender
 		usersService = users.NewService(maintStore, sender, resolvedAccounts, time.Now, slog.Default())

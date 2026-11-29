@@ -43,6 +43,8 @@ type MailConfig struct {
 	Username string `yaml:"username"`
 	From     string `yaml:"from"`
 	StartTLS *bool  `yaml:"starttls"` // default true
+	// TLSSkipVerify accepts a certificate the system does not trust (self-signed, private CA). Default false.
+	TLSSkipVerify bool `yaml:"tls_skip_verify"`
 }
 
 // ResolvedAccounts is AccountsConfig with defaults applied and values parsed.
@@ -61,6 +63,8 @@ type ResolvedAccounts struct {
 	SMTPPassword     string
 	SMTPFrom         string
 	SMTPStartTLS     bool
+	// SMTPTLSSkipVerify sends through a server whose certificate cannot be verified.
+	SMTPTLSSkipVerify bool
 	// InstanceName is what mail calls this instance; main sets it from VITE_APP_NAME. Empty reads as "Beacon".
 	InstanceName string
 	// CookieSecure is false only for a plain-http localhost public URL, for local development.
@@ -101,6 +105,7 @@ func (a AccountsConfig) resolve(smtpPassword, portalSecret string, needSecret bo
 		SMTPFrom:     strings.TrimSpace(a.Mail.From),
 		SMTPStartTLS: true,
 	}
+	r.SMTPTLSSkipVerify = a.Mail.TLSSkipVerify
 	switch a.Registration {
 	case "", "open":
 		r.RegistrationOpen = !portal

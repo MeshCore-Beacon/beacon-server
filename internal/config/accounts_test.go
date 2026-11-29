@@ -31,7 +31,7 @@ func TestAccountsLocalDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !r.Enabled || !r.RegistrationOpen || !r.CookieSecure || r.SMTPPort != 587 || !r.SMTPStartTLS || r.SMTPPassword != "pw" {
+	if !r.Enabled || !r.RegistrationOpen || !r.CookieSecure || r.SMTPPort != 587 || !r.SMTPStartTLS || r.SMTPTLSSkipVerify || r.SMTPPassword != "pw" {
 		t.Fatalf("bad defaults: %+v", r)
 	}
 	if r.PublicURL.Host != "beacon.example.org" {
@@ -45,11 +45,12 @@ func TestAccountsExplicitValues(t *testing.T) {
 	c.Registration = "closed"
 	c.Mail.Port = 2525
 	c.Mail.StartTLS = &no
+	c.Mail.TLSSkipVerify = true
 	r, err := c.Resolve("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.RegistrationOpen || r.SMTPPort != 2525 || r.SMTPStartTLS {
+	if r.RegistrationOpen || r.SMTPPort != 2525 || r.SMTPStartTLS || !r.SMTPTLSSkipVerify {
 		t.Fatalf("%+v", r)
 	}
 }
