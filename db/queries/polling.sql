@@ -112,12 +112,16 @@ ORDER BY name, o.id;
 -- none, no rows when it has no foreign claim.
 SELECT fc.received_at, fc.poll_host, fc.signed, ft.target_public_key, ft.state, ft.misses,
        n.id AS node_id, COALESCE(n.name, '')::text AS name,
-       (SELECT r.sampled_at FROM repeater_readings r
-        WHERE r.target_public_key = ft.target_public_key AND r.observer_public_key = fc.observer_public_key
-        ORDER BY r.sampled_at DESC LIMIT 1)::timestamptz AS latest_reading_at
+       lr.sampled_at::timestamptz AS latest_reading_at, lr.poll_rssi AS latest_reading_rssi,
+       COALESCE(lr.signed, false)::boolean AS latest_reading_signed
 FROM polling_foreign_claims fc
 LEFT JOIN polling_foreign_targets ft ON ft.observer_public_key = fc.observer_public_key
 LEFT JOIN nodes n ON n.public_key = ft.target_public_key
+LEFT JOIN LATERAL (
+    SELECT r.sampled_at, r.poll_rssi, r.signed FROM repeater_readings r
+    WHERE r.target_public_key = ft.target_public_key AND r.observer_public_key = fc.observer_public_key
+    ORDER BY r.sampled_at DESC LIMIT 1
+) lr ON true
 WHERE fc.observer_public_key = $1
 ORDER BY lower(NULLIF(n.name, '')) NULLS LAST, ft.target_public_key;
 
@@ -560,7 +564,7 @@ ORDER BY a.rank, o.id;
 -- been handed, for a request still in use, that its claim does not name yet.
 -- Targets come assigned ones first by rank. rank is NULL when the observer holds no assignment for the target.
 -- Evidence is the assignment's, frozen at the election. latest_reading_at is the newest reading this observer
--- delivered for the target, trusted or not. name is '' when the target has no node row or name.
+-- delivered for the target, trusted or not, with its reply rssi and whether it was signed. name is '' when the target has no node row or name.
 WITH cl AS MATERIALIZED (
     SELECT p.observer_public_key, p.received_at, p.accepts_requests, p.request_slots::int AS request_slots,
            p.max_slots, p.poll_interval, p.poll_host, p.signed,
@@ -584,13 +588,17 @@ SELECT cl.received_at, cl.accepts_requests, cl.request_slots, cl.max_slots, cl.p
        c.target_public_key, c.requested, c.state, c.misses, c.last_attempt, c.last_ok, c.claimed_snr,
        a.rank, a.evidence_snr, COALESCE(a.evidence_count, 0)::int AS evidence_count,
        n.id AS node_id, COALESCE(n.name, '')::text AS name,
-       (SELECT r.sampled_at FROM repeater_readings r
-        WHERE r.target_public_key = c.target_public_key AND r.observer_public_key = c.observer_public_key
-        ORDER BY r.sampled_at DESC LIMIT 1)::timestamptz AS latest_reading_at
+       lr.sampled_at::timestamptz AS latest_reading_at, lr.poll_rssi AS latest_reading_rssi,
+       COALESCE(lr.signed, false)::boolean AS latest_reading_signed
 FROM cl
 LEFT JOIN polling_candidates c ON c.observer_public_key = cl.observer_public_key
 LEFT JOIN polling_assignments a ON a.target_public_key = c.target_public_key AND a.observer_public_key = c.observer_public_key
 LEFT JOIN nodes n ON n.public_key = c.target_public_key
+LEFT JOIN LATERAL (
+    SELECT r.sampled_at, r.poll_rssi, r.signed FROM repeater_readings r
+    WHERE r.target_public_key = c.target_public_key AND r.observer_public_key = c.observer_public_key
+    ORDER BY r.sampled_at DESC LIMIT 1
+) lr ON true
 ORDER BY a.rank NULLS LAST, lower(NULLIF(n.name, '')) NULLS LAST, c.target_public_key;
 
 -- name: NodeLatestTrustedReadingAt :one

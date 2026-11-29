@@ -1635,6 +1635,11 @@ func TestNodePollerPostgres(t *testing.T) {
 	reading(0xA, obs, obsID, now.Add(-30*time.Hour), now.Add(-30*time.Hour), 4, true) // outside the 24 h count
 	oldE := now.Add(-26 * time.Hour)
 	reading(0xE, obs, obsID, oldE, oldE, 5, false)
+	// The newest reading is the one whose reply signal and signature the view reports.
+	if _, err := pool.Exec(ctx, `UPDATE repeater_readings SET poll_rssi = CASE tag WHEN 2 THEN -87 ELSE -50 END, signed = (tag = 2)
+		WHERE target_public_key = $1 AND observer_public_key = $2 AND tag IN (1, 2)`, pollKey(0xA), obs); err != nil {
+		t.Fatal(err)
+	}
 
 	got, err := s.GetNodePoller(ctx, pollerNode)
 	if err != nil {
@@ -1676,17 +1681,19 @@ func TestNodePollerPostgres(t *testing.T) {
 	if a.NodeID == nil || *a.NodeID != ids[a.PublicKey] || a.PublicKey != hex.EncodeToString(pollKey(0xA)) || a.Requested || a.Misses != 0 ||
 		a.LastAttempt == nil || *a.LastAttempt != attempt.UnixMilli() || a.LastOk == nil || *a.LastOk != ok.UnixMilli() ||
 		a.ClaimedSnr == nil || *a.ClaimedSnr != 9.5 || a.EvidenceSnr == nil || *a.EvidenceSnr != 8.25 || a.EvidenceCount != 14 ||
-		a.LatestReadingAt == nil || *a.LatestReadingAt != newestA.UnixMilli() {
+		a.LatestReadingAt == nil || *a.LatestReadingAt != newestA.UnixMilli() ||
+		a.LatestReadingRssi == nil || *a.LatestReadingRssi != -87 || !a.LatestReadingSigned {
 		t.Errorf("poller row = %+v", a)
 	}
 	if !b.Requested || b.Misses != 2 || b.LastAttempt == nil || b.LastOk != nil || b.ClaimedSnr != nil || b.EvidenceSnr != nil ||
-		b.EvidenceCount != 0 || b.LatestReadingAt != nil {
+		b.EvidenceCount != 0 || b.LatestReadingAt != nil || b.LatestReadingRssi != nil || b.LatestReadingSigned {
 		t.Errorf("standby row = %+v", b)
 	}
 	if d.NodeID == nil || d.Name != nil || !d.Requested || d.Rank != nil {
 		t.Errorf("empty-name row = %+v", d)
 	}
-	if e.NodeID != nil || e.Name != nil || e.Rank != nil || e.EvidenceCount != 0 || e.LatestReadingAt == nil || *e.LatestReadingAt != oldE.UnixMilli() {
+	if e.NodeID != nil || e.Name != nil || e.Rank != nil || e.EvidenceCount != 0 || e.LatestReadingAt == nil || *e.LatestReadingAt != oldE.UnixMilli() ||
+		e.LatestReadingRssi != nil || e.LatestReadingSigned {
 		t.Errorf("row without a node = %+v", e)
 	}
 

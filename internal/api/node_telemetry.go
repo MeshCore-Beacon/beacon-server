@@ -377,6 +377,11 @@ type NodePollerTarget struct {
 	EvidenceSnr     *float32   `json:"evidenceSnr"` // as of the last election
 	EvidenceCount   int        `json:"evidenceCount"`
 	LatestReadingAt *int64     `json:"latestReadingAt"` // newest reading this poller delivered, epoch ms
+	// LatestReadingRssi is how strongly the poller heard the repeater's reply for that reading, in dBm. Null when
+	// there is no reading or its firmware does not report it.
+	LatestReadingRssi *int `json:"latestReadingRssi"`
+	// LatestReadingSigned is true when that reading carried the poller's signature and it checked out.
+	LatestReadingSigned bool `json:"latestReadingSigned"`
 }
 
 // NodePoller is what a node polls as an observer. Claim is null when the node has no polling claim.

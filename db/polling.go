@@ -984,7 +984,8 @@ func (s *Store) GetNodePoller(ctx context.Context, nodeID uuid.UUID) (*api.NodeP
 			PublicKey: hex.EncodeToString(r.TargetPublicKey), Requested: r.Requested != nil && *r.Requested, Role: "unassigned",
 			LastAttempt: epochMs(r.LastAttempt), LastOk: epochMs(r.LastOk),
 			ClaimedSnr: r.ClaimedSnr, EvidenceSnr: r.EvidenceSnr, EvidenceCount: int(r.EvidenceCount),
-			LatestReadingAt: epochMs(r.LatestReadingAt),
+			LatestReadingAt: epochMs(r.LatestReadingAt), LatestReadingRssi: ptrConv(r.LatestReadingRssi, func(v int16) int { return int(v) }),
+			LatestReadingSigned: r.LatestReadingSigned,
 		}
 		if r.State != nil {
 			t.State = *r.State
@@ -1059,7 +1060,8 @@ func (s *Store) foreignPoller(ctx context.Context, key []byte, out *api.NodePoll
 		if r.TargetPublicKey == nil {
 			continue
 		}
-		t := api.NodePollerTarget{PublicKey: hex.EncodeToString(r.TargetPublicKey), Role: "unassigned", LatestReadingAt: epochMs(r.LatestReadingAt)}
+		t := api.NodePollerTarget{PublicKey: hex.EncodeToString(r.TargetPublicKey), Role: "unassigned", LatestReadingAt: epochMs(r.LatestReadingAt),
+			LatestReadingRssi: ptrConv(r.LatestReadingRssi, func(v int16) int { return int(v) }), LatestReadingSigned: r.LatestReadingSigned}
 		if r.State != nil {
 			t.State = *r.State
 		}

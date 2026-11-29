@@ -9492,6 +9492,14 @@
                     "description": "newest reading this poller delivered, epoch ms",
                     "type": "integer"
                 },
+                "latestReadingRssi": {
+                    "description": "LatestReadingRssi is how strongly the poller heard the repeater's reply for that reading, in dBm. Null when\nthere is no reading or its firmware does not report it.",
+                    "type": "integer"
+                },
+                "latestReadingSigned": {
+                    "description": "LatestReadingSigned is true when that reading carried the poller's signature and it checked out.",
+                    "type": "boolean"
+                },
                 "misses": {
                     "type": "integer"
                 },

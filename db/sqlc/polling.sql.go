@@ -1275,26 +1275,32 @@ func (q *Queries) LockPollingTarget(ctx context.Context, targetPublicKey []byte)
 const nodeForeignPoller = `-- name: NodeForeignPoller :many
 SELECT fc.received_at, fc.poll_host, fc.signed, ft.target_public_key, ft.state, ft.misses,
        n.id AS node_id, COALESCE(n.name, '')::text AS name,
-       (SELECT r.sampled_at FROM repeater_readings r
-        WHERE r.target_public_key = ft.target_public_key AND r.observer_public_key = fc.observer_public_key
-        ORDER BY r.sampled_at DESC LIMIT 1)::timestamptz AS latest_reading_at
+       lr.sampled_at::timestamptz AS latest_reading_at, lr.poll_rssi AS latest_reading_rssi,
+       COALESCE(lr.signed, false)::boolean AS latest_reading_signed
 FROM polling_foreign_claims fc
 LEFT JOIN polling_foreign_targets ft ON ft.observer_public_key = fc.observer_public_key
 LEFT JOIN nodes n ON n.public_key = ft.target_public_key
+LEFT JOIN LATERAL (
+    SELECT r.sampled_at, r.poll_rssi, r.signed FROM repeater_readings r
+    WHERE r.target_public_key = ft.target_public_key AND r.observer_public_key = fc.observer_public_key
+    ORDER BY r.sampled_at DESC LIMIT 1
+) lr ON true
 WHERE fc.observer_public_key = $1
 ORDER BY lower(NULLIF(n.name, '')) NULLS LAST, ft.target_public_key
 `
 
 type NodeForeignPollerRow struct {
-	ReceivedAt      pgtype.Timestamptz `json:"received_at"`
-	PollHost        string             `json:"poll_host"`
-	Signed          bool               `json:"signed"`
-	TargetPublicKey []byte             `json:"target_public_key"`
-	State           *string            `json:"state"`
-	Misses          *int16             `json:"misses"`
-	NodeID          pgtype.UUID        `json:"node_id"`
-	Name            string             `json:"name"`
-	LatestReadingAt pgtype.Timestamptz `json:"latest_reading_at"`
+	ReceivedAt          pgtype.Timestamptz `json:"received_at"`
+	PollHost            string             `json:"poll_host"`
+	Signed              bool               `json:"signed"`
+	TargetPublicKey     []byte             `json:"target_public_key"`
+	State               *string            `json:"state"`
+	Misses              *int16             `json:"misses"`
+	NodeID              pgtype.UUID        `json:"node_id"`
+	Name                string             `json:"name"`
+	LatestReadingAt     pgtype.Timestamptz `json:"latest_reading_at"`
+	LatestReadingRssi   *int16             `json:"latest_reading_rssi"`
+	LatestReadingSigned bool               `json:"latest_reading_signed"`
 }
 
 // The observer's foreign claim, live or expired, and the targets it names; one row with a NULL target when it names
@@ -1318,6 +1324,8 @@ func (q *Queries) NodeForeignPoller(ctx context.Context, observerPublicKey []byt
 			&i.NodeID,
 			&i.Name,
 			&i.LatestReadingAt,
+			&i.LatestReadingRssi,
+			&i.LatestReadingSigned,
 		); err != nil {
 			return nil, err
 		}
@@ -1375,13 +1383,17 @@ SELECT cl.received_at, cl.accepts_requests, cl.request_slots, cl.max_slots, cl.p
        c.target_public_key, c.requested, c.state, c.misses, c.last_attempt, c.last_ok, c.claimed_snr,
        a.rank, a.evidence_snr, COALESCE(a.evidence_count, 0)::int AS evidence_count,
        n.id AS node_id, COALESCE(n.name, '')::text AS name,
-       (SELECT r.sampled_at FROM repeater_readings r
-        WHERE r.target_public_key = c.target_public_key AND r.observer_public_key = c.observer_public_key
-        ORDER BY r.sampled_at DESC LIMIT 1)::timestamptz AS latest_reading_at
+       lr.sampled_at::timestamptz AS latest_reading_at, lr.poll_rssi AS latest_reading_rssi,
+       COALESCE(lr.signed, false)::boolean AS latest_reading_signed
 FROM cl
 LEFT JOIN polling_candidates c ON c.observer_public_key = cl.observer_public_key
 LEFT JOIN polling_assignments a ON a.target_public_key = c.target_public_key AND a.observer_public_key = c.observer_public_key
 LEFT JOIN nodes n ON n.public_key = c.target_public_key
+LEFT JOIN LATERAL (
+    SELECT r.sampled_at, r.poll_rssi, r.signed FROM repeater_readings r
+    WHERE r.target_public_key = c.target_public_key AND r.observer_public_key = c.observer_public_key
+    ORDER BY r.sampled_at DESC LIMIT 1
+) lr ON true
 ORDER BY a.rank NULLS LAST, lower(NULLIF(n.name, '')) NULLS LAST, c.target_public_key
 `
 
@@ -1391,29 +1403,31 @@ type NodePollerParams struct {
 }
 
 type NodePollerRow struct {
-	ReceivedAt      pgtype.Timestamptz `json:"received_at"`
-	AcceptsRequests bool               `json:"accepts_requests"`
-	RequestSlots    int32              `json:"request_slots"`
-	MaxSlots        *int16             `json:"max_slots"`
-	PollInterval    *int32             `json:"poll_interval"`
-	PollHost        string             `json:"poll_host"`
-	Signed          bool               `json:"signed"`
-	Readings        int32              `json:"readings"`
-	ForeignReadings int32              `json:"foreign_readings"`
-	PendingSeats    int32              `json:"pending_seats"`
-	TargetPublicKey []byte             `json:"target_public_key"`
-	Requested       *bool              `json:"requested"`
-	State           *string            `json:"state"`
-	Misses          *int16             `json:"misses"`
-	LastAttempt     pgtype.Timestamptz `json:"last_attempt"`
-	LastOk          pgtype.Timestamptz `json:"last_ok"`
-	ClaimedSnr      *float32           `json:"claimed_snr"`
-	Rank            *int16             `json:"rank"`
-	EvidenceSnr     *float32           `json:"evidence_snr"`
-	EvidenceCount   int32              `json:"evidence_count"`
-	NodeID          pgtype.UUID        `json:"node_id"`
-	Name            string             `json:"name"`
-	LatestReadingAt pgtype.Timestamptz `json:"latest_reading_at"`
+	ReceivedAt          pgtype.Timestamptz `json:"received_at"`
+	AcceptsRequests     bool               `json:"accepts_requests"`
+	RequestSlots        int32              `json:"request_slots"`
+	MaxSlots            *int16             `json:"max_slots"`
+	PollInterval        *int32             `json:"poll_interval"`
+	PollHost            string             `json:"poll_host"`
+	Signed              bool               `json:"signed"`
+	Readings            int32              `json:"readings"`
+	ForeignReadings     int32              `json:"foreign_readings"`
+	PendingSeats        int32              `json:"pending_seats"`
+	TargetPublicKey     []byte             `json:"target_public_key"`
+	Requested           *bool              `json:"requested"`
+	State               *string            `json:"state"`
+	Misses              *int16             `json:"misses"`
+	LastAttempt         pgtype.Timestamptz `json:"last_attempt"`
+	LastOk              pgtype.Timestamptz `json:"last_ok"`
+	ClaimedSnr          *float32           `json:"claimed_snr"`
+	Rank                *int16             `json:"rank"`
+	EvidenceSnr         *float32           `json:"evidence_snr"`
+	EvidenceCount       int32              `json:"evidence_count"`
+	NodeID              pgtype.UUID        `json:"node_id"`
+	Name                string             `json:"name"`
+	LatestReadingAt     pgtype.Timestamptz `json:"latest_reading_at"`
+	LatestReadingRssi   *int16             `json:"latest_reading_rssi"`
+	LatestReadingSigned bool               `json:"latest_reading_signed"`
 }
 
 // The observer's stored claim, live or expired, and the targets it names, in one statement so they come from one
@@ -1422,7 +1436,7 @@ type NodePollerRow struct {
 // been handed, for a request still in use, that its claim does not name yet.
 // Targets come assigned ones first by rank. rank is NULL when the observer holds no assignment for the target.
 // Evidence is the assignment's, frozen at the election. latest_reading_at is the newest reading this observer
-// delivered for the target, trusted or not. name is ” when the target has no node row or name.
+// delivered for the target, trusted or not, with its reply rssi and whether it was signed. name is ” when the target has no node row or name.
 func (q *Queries) NodePoller(ctx context.Context, arg NodePollerParams) ([]NodePollerRow, error) {
 	rows, err := q.db.Query(ctx, nodePoller, arg.ReadingsAfter, arg.ObserverPublicKey)
 	if err != nil {
@@ -1456,6 +1470,8 @@ func (q *Queries) NodePoller(ctx context.Context, arg NodePollerParams) ([]NodeP
 			&i.NodeID,
 			&i.Name,
 			&i.LatestReadingAt,
+			&i.LatestReadingRssi,
+			&i.LatestReadingSigned,
 		); err != nil {
 			return nil, err
 		}

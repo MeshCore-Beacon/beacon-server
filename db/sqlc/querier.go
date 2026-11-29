@@ -731,7 +731,7 @@ type Querier interface {
 	// been handed, for a request still in use, that its claim does not name yet.
 	// Targets come assigned ones first by rank. rank is NULL when the observer holds no assignment for the target.
 	// Evidence is the assignment's, frozen at the election. latest_reading_at is the newest reading this observer
-	// delivered for the target, trusted or not. name is '' when the target has no node row or name.
+	// delivered for the target, trusted or not, with its reply rssi and whether it was signed. name is '' when the target has no node row or name.
 	NodePoller(ctx context.Context, arg NodePollerParams) ([]NodePollerRow, error)
 	// Assigned observers of one target by rank. An assignment whose observer has no row is left out.
 	NodePollingAssignments(ctx context.Context, targetPublicKey []byte) ([]NodePollingAssignmentsRow, error)
