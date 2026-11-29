@@ -60,7 +60,7 @@ type AccountsService interface {
 type AuthOptions struct {
 	Enabled      bool
 	CookieSecure bool
-	// PublicOrigin is the origin of accounts.public_url (scheme and host); AllowedOrigins is cors.allowed_origins.
+	// PublicOrigin is the origin of the web app's public address (scheme and host); AllowedOrigins is cors.allowed_origins.
 	PublicOrigin   string
 	AllowedOrigins []string
 	// ReadOnly makes every write route answer 503.

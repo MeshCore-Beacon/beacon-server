@@ -4,9 +4,11 @@
 package config
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -24,10 +26,17 @@ type PollingConfig struct {
 	ExcludedNodes    []string `yaml:"excluded_nodes"` // 64 hex each
 	Paused           bool     `yaml:"paused"`
 	Authority        string   `yaml:"authority"` // evidence (default) or approved
-	// RequestsPerUser is how many telemetry requests one user may hold; unset is 3, 0 turns requests off.
+	// RequestsPerUser is how many telemetry requests one user may hold; unset is 6, 0 turns requests off.
 	RequestsPerUser    *int   `yaml:"requests_per_user"`
 	OfflineDisableDays int    `yaml:"offline_disable_days"` // default 7
 	RequestObservers   string `yaml:"request_observers"`    // all (default) or approved
+	// EvidenceWindow is how far back zero-hop adverts count as evidence that an observer hears a repeater.
+	EvidenceWindow duration `yaml:"evidence_window"` // default 168h
+	// ForeignClaims is off (default) or check: whether to tell this server's observers from ones that report
+	// elsewhere.
+	ForeignClaims string `yaml:"foreign_claims"`
+	// PublicHost is the host observers reach this server at. Load sets it from DOMAIN; it is not read from YAML.
+	PublicHost string `yaml:"-"`
 }
 
 // ResolvedPolling is PollingConfig with defaults applied and values parsed.
@@ -46,6 +55,11 @@ type ResolvedPolling struct {
 	RequestsPerUser    int
 	OfflineDisableDays int
 	RequestObservers   string
+	EvidenceWindow     time.Duration
+	// ForeignCheck is true when polling.foreign_claims is check; PublicHost is then this server's host, lowercase
+	// with no port, the one a claim's poll_url must name.
+	ForeignCheck bool
+	PublicHost   string
 }
 
 // Who may take a requested repeater and be sent its guest password: any observer that opted in and has advert
@@ -54,6 +68,12 @@ type ResolvedPolling struct {
 const (
 	RequestObserversAll      = "all"
 	RequestObserversApproved = "approved"
+)
+
+// Adverts older than packets.retention are gone, so a window past it adds nothing.
+const (
+	DefaultEvidenceWindow = 7 * 24 * time.Hour
+	maxEvidenceWindow     = 30 * 24 * time.Hour
 )
 
 const (
@@ -67,6 +87,27 @@ const (
 const (
 	PollingAuthorityEvidence = "evidence"
 	PollingAuthorityApproved = "approved"
+)
+
+// ClaimPolicy names the settings a claim is taken as this server's own under when foreign claims are checked, and
+// is "" when they are not. It changes with the server's host or its broker list, so claims placed under other
+// settings can be told apart.
+func (r ResolvedPolling) ClaimPolicy() string {
+	if !r.ForeignCheck {
+		return ""
+	}
+	hosts := append([]string{}, r.MQTTHosts...)
+	sort.Strings(hosts)
+	sum := sha256.Sum256([]byte(r.PublicHost + "|" + strings.Join(hosts, ",")))
+	return hex.EncodeToString(sum[:])[:12]
+}
+
+// Whether a claim can come from an observer this server does not manage. off treats every claim as this server's
+// own. check takes a claim as its own only when its signed poll_url names this server, or, for firmware that sends
+// none, when a rebroadcaster says it arrived on one of polling.mqtt_hosts.
+const (
+	ForeignClaimsOff   = "off"
+	ForeignClaimsCheck = "check"
 )
 
 const (
@@ -103,6 +144,10 @@ func (p PollingConfig) Resolve() (ResolvedPolling, error) {
 	if r.RequestObservers == "" {
 		r.RequestObservers = RequestObserversAll
 	}
+	r.EvidenceWindow = p.EvidenceWindow.Duration
+	if r.EvidenceWindow == 0 {
+		r.EvidenceWindow = DefaultEvidenceWindow
+	}
 	if r.DirectWindow == 0 {
 		r.DirectWindow = time.Hour
 	}
@@ -116,6 +161,17 @@ func (p PollingConfig) Resolve() (ResolvedPolling, error) {
 		r.ReadingRetention = 744 * time.Hour
 	}
 
+	switch p.ForeignClaims {
+	case "", ForeignClaimsOff:
+	case ForeignClaimsCheck:
+		r.ForeignCheck = true
+		r.PublicHost = HostOnly(strings.ToLower(strings.TrimSpace(p.PublicHost)))
+		if r.PublicHost == "" {
+			return ResolvedPolling{}, fmt.Errorf("DOMAIN: required when polling.foreign_claims is check; set it in the environment to the host observers reach this server at")
+		}
+	default:
+		return ResolvedPolling{}, fmt.Errorf("polling.foreign_claims must be off or check")
+	}
 	if len(p.MQTTHosts) > maxPollingHosts {
 		return ResolvedPolling{}, fmt.Errorf("polling.mqtt_hosts: at most %d hosts", maxPollingHosts)
 	}
@@ -156,6 +212,9 @@ func (p PollingConfig) Resolve() (ResolvedPolling, error) {
 	}
 	if r.RequestObservers != RequestObserversAll && r.RequestObservers != RequestObserversApproved {
 		return ResolvedPolling{}, fmt.Errorf("polling.request_observers must be all or approved")
+	}
+	if r.EvidenceWindow < 24*time.Hour || r.EvidenceWindow > maxEvidenceWindow {
+		return ResolvedPolling{}, fmt.Errorf("polling.evidence_window must be between 24h and 720h")
 	}
 	if len(p.ExcludedNodes) > maxPollingExcludedNodes {
 		return ResolvedPolling{}, fmt.Errorf("polling.excluded_nodes: at most %d entries", maxPollingExcludedNodes)

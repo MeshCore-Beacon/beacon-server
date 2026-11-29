@@ -198,7 +198,7 @@ func (s *Store) ListNodesSorted(ctx context.Context, nodeType int16, iatas []str
 		items = append(items, s.nodeSummary(sqlc.ListNodesRow{
 			ID: v.ID, PublicKey: v.PublicKey, NodeType: v.NodeType, Name: v.Name, Latitude: v.Latitude,
 			Longitude: v.Longitude, LastSeen: v.LastSeen, RadioFreqMhz: v.RadioFreqMhz, RadioSf: v.RadioSf,
-			RadioBwKhz: v.RadioBwKhz, DefaultScopeName: v.DefaultScopeName, Iatas: v.Iatas, IsObserver: v.IsObserver, IsPoller: v.IsPoller,
+			RadioBwKhz: v.RadioBwKhz, DefaultScopeName: v.DefaultScopeName, Iatas: v.Iatas, IsObserver: v.IsObserver, IsPoller: v.IsPoller, IsForeignPoller: v.IsForeignPoller,
 			ObserverID: v.ObserverID, KnownNeighborCount: v.KnownNeighborCount, NeighborIds: v.NeighborIds,
 		}))
 	}
@@ -223,6 +223,7 @@ func (s *Store) nodeSummary(v sqlc.ListNodesRow) api.NodeSummary {
 		Longitude:          v.Longitude,
 		IsObserver:         v.IsObserver,
 		IsPoller:           v.IsPoller,
+		IsForeignPoller:    v.IsForeignPoller,
 		ObserverID:         nullableUUID(v.ObserverID),
 		DefaultScope:       v.DefaultScopeName,
 		KnownNeighborCount: v.KnownNeighborCount,
@@ -259,6 +260,7 @@ func (s *Store) GetNode(ctx context.Context, nodeID uuid.UUID) (*api.Node, error
 			Longitude:          row.Longitude,
 			IsObserver:         row.IsObserver,
 			IsPoller:           row.IsPoller,
+			IsForeignPoller:    row.IsForeignPoller,
 			ObserverID:         nullableUUID(row.ObserverID),
 			DefaultScope:       row.DefaultScopeName,
 			KnownNeighborCount: row.KnownNeighborCount,

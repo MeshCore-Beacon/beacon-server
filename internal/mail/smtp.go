@@ -27,14 +27,18 @@ type smtpSender struct {
 	username, password string
 	from               string
 	startTLS           bool
+	tlsSkipVerify      bool
 	fromAddr           *mail.Address
 	fromErr            error
 }
 
 // NewSMTP returns a Sender that talks to one SMTP server. With startTLS the send fails unless the
 // server offers STARTTLS; it never falls back to plain text. A username turns on PLAIN auth.
-func NewSMTP(host string, port int, username, password, from string, startTLS bool) Sender {
-	s := &smtpSender{host: host, port: port, username: username, password: password, from: from, startTLS: startTLS}
+// tlsSkipVerify accepts any server certificate (self-signed, private CA, wrong name): the link is
+// still encrypted but the server is not authenticated.
+func NewSMTP(host string, port int, username, password, from string, startTLS, tlsSkipVerify bool) Sender {
+	s := &smtpSender{host: host, port: port, username: username, password: password, from: from, startTLS: startTLS,
+		tlsSkipVerify: tlsSkipVerify}
 	s.fromAddr, s.fromErr = mail.ParseAddress(from)
 	return s
 }
@@ -92,7 +96,9 @@ func (s *smtpSender) Send(ctx context.Context, m Message) error {
 		if ok, _ := c.Extension("STARTTLS"); !ok {
 			return errors.New("mail: server does not offer STARTTLS")
 		}
-		if err := c.StartTLS(&tls.Config{ServerName: s.host, MinVersion: tls.VersionTLS12}); err != nil {
+		//nolint:gosec // skipping verification is the operator's explicit mail.tls_skip_verify choice
+		cfg := &tls.Config{ServerName: s.host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: s.tlsSkipVerify}
+		if err := c.StartTLS(cfg); err != nil {
 			return fmt.Errorf("mail: starttls: %w", err)
 		}
 	}

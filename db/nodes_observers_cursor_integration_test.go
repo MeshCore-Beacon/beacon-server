@@ -57,6 +57,7 @@ func keysetTx(t *testing.T) (context.Context, pgx.Tx, *Store) {
 	applyBaseline(t, ctx, tx)
 	applyMigrationsTx(t, ctx, tx, smallTableMigrations...)
 	applyMigrationsTx(t, ctx, tx, "064_polling.sql") // ListNodes reads polling_claims
+	applyMigrationsTx(t, ctx, tx, "092_polling_foreign.sql")
 	mustExec(t, ctx, tx, keysetFixture)
 	// enable_seqscan = off pushes every plan past jit_above_cost; JIT-compiling thousands of queries times out on
 	// servers built with LLVM.

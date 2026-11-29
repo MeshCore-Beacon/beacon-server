@@ -180,7 +180,7 @@ func runInterleaving(t *testing.T, seed uint64, steps int) interleaveSeen {
 			nodes = append(nodes, reqNode(b, true, state))
 		}
 		d.gone = false
-		w.svc.HandleClaim(w.ctx, hex.EncodeToString(d.dev.pub), reqClaimJSON(d.dev.pub, w.now, d.free(), nodes...))
+		w.svc.HandleClaim(w.ctx, hex.EncodeToString(d.dev.pub), "", reqClaimJSON(d.dev.pub, w.now, d.free(), nodes...))
 	}
 	pickRequest := func() (users.User, polling.RequestRow, bool) {
 		u := people[rng.IntN(len(people))]
@@ -432,7 +432,7 @@ func checkOlderHoldsSeat(t *testing.T, w *reqWorld) (string, int) {
 	LEFT JOIN polling_assignments x ON x.observer_public_key = b.observer_public_key AND x.requested
 	LEFT JOIN age ON age.target_public_key = x.target_public_key
 	GROUP BY b.target_public_key, b.observer_public_key, b.oldest, b.capacity`,
-		w.now.Add(-polling.ClaimTTL), w.now.Add(-polling.EvidenceWindow))
+		w.now.Add(-polling.ClaimTTL), w.now.Add(-config.DefaultEvidenceWindow))
 	if err != nil {
 		t.Fatal(err)
 	}

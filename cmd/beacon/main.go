@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -55,7 +56,7 @@ import (
 var version = "dev"
 
 //	@title			MeshCore Beacon API
-//	@version		2.3.0
+//	@version		2.3.1
 //	@description	MeshCore network observation backend. Ingests LoRa packets from MQTT brokers, stores in PostgreSQL, and streams live events via WebSocket.
 //	@description	REST requests share a configurable per-client rate limit (default 600/minute and a 600-request one-second burst cap). Exceeded limits return HTTP 429 with error.code=rate_limited and a Retry-After header in seconds. CORS preflights and WebSocket upgrades do not consume this API budget.
 //	@description	WebSocket upgrade attempts at /ws have a configurable per-client limit (default 10/minute, including failed handshakes). Rate exhaustion returns HTTP 429 with Retry-After before upgrade. An accepted socket exceeding the concurrent cap closes with code 1013 before hello; established connections remain open.
@@ -420,14 +421,22 @@ func main() {
 		slog.Info("config: ingest filter inactive — accepting all IATAs", "component", "startup")
 	}
 
+	uptimes := ingest.NewUptimeTracker() // one for both brokers: each delivers the same status
+	broker1Name, broker2Name, err := brokerNames(os.Getenv("MQTT_BROKER_1_NAME"), os.Getenv("MQTT_BROKER_2_NAME"))
+	if err != nil {
+		slog.Error("invalid broker name", "component", "startup", "error", err)
+		os.Exit(1)
+	}
 	broker1 := ingest.New(
 		ingest.Config{
-			BrokerName:          "mqtt1",
+			BrokerName:          broker1Name,
 			LocalBorders:        localBorders,
 			URL:                 getEnv("MQTT_BROKER_1_URL"),
+			Rebroadcast:         envTrue("MQTT_BROKER_1_REBROADCAST"),
 			Username:            getEnv("MQTT_BROKER_1_USERNAME"),
 			Password:            getEnv("MQTT_BROKER_1_PASSWORD"),
 			TelemetryResolution: resolved.TelemetryResolution,
+			Uptimes:             uptimes,
 			AllowedIATAs:        allowedIATAs,
 		},
 		coalescer,
@@ -436,14 +445,21 @@ func main() {
 		scopes,
 	)
 
+	if envTrue("MQTT_BROKER_1_REBROADCAST") || envTrue("MQTT_BROKER_2_REBROADCAST") {
+		slog.Info("mqtt: rebroadcaster connection, MQTT 5 with source properties", "component", "startup",
+			"broker1", envTrue("MQTT_BROKER_1_REBROADCAST"), "broker2", envTrue("MQTT_BROKER_2_REBROADCAST"))
+	}
+
 	broker2 := ingest.New(
 		ingest.Config{
-			BrokerName:          "mqtt2",
+			BrokerName:          broker2Name,
 			LocalBorders:        localBorders,
 			URL:                 getEnv("MQTT_BROKER_2_URL"),
+			Rebroadcast:         envTrue("MQTT_BROKER_2_REBROADCAST"),
 			Username:            getEnv("MQTT_BROKER_2_USERNAME"),
 			Password:            getEnv("MQTT_BROKER_2_PASSWORD"),
 			TelemetryResolution: resolved.TelemetryResolution,
+			Uptimes:             uptimes,
 			AllowedIATAs:        allowedIATAs,
 		},
 		coalescer,
@@ -458,6 +474,9 @@ func main() {
 	if err != nil {
 		slog.Error("invalid accounts configuration", "component", "startup", "error", err)
 		os.Exit(1)
+	}
+	if cfg.Accounts.RemovedPublicURL != "" {
+		slog.Warn("accounts.public_url is no longer read and can be removed: the public address comes from DOMAIN (WEB_DOMAIN when the web app is on another host)", "component", "startup")
 	}
 	// The web's wordmark variable also names the instance in mail; the server container gets the same .env.
 	resolvedAccounts.InstanceName = config.InstanceName(os.Getenv("VITE_APP_NAME"))
@@ -485,7 +504,11 @@ func main() {
 		var sender mail.Sender = mail.Discard{} // portal users have no address, so nothing is mailed
 		if !resolvedAccounts.Portal {
 			sender = mail.NewSMTP(resolvedAccounts.SMTPHost, resolvedAccounts.SMTPPort, resolvedAccounts.SMTPUsername,
-				resolvedAccounts.SMTPPassword, mail.WithDisplayName(resolvedAccounts.SMTPFrom, resolvedAccounts.InstanceName), resolvedAccounts.SMTPStartTLS)
+				resolvedAccounts.SMTPPassword, mail.WithDisplayName(resolvedAccounts.SMTPFrom, resolvedAccounts.InstanceName), resolvedAccounts.SMTPStartTLS,
+				resolvedAccounts.SMTPTLSSkipVerify)
+			if resolvedAccounts.SMTPTLSSkipVerify && resolvedAccounts.SMTPStartTLS {
+				slog.Warn("mail.tls_skip_verify is on: the mail server's certificate is not checked", "component", "startup")
+			}
 		}
 		accountMailer = sender
 		usersService = users.NewService(maintStore, sender, resolvedAccounts, time.Now, slog.Default())
@@ -517,12 +540,30 @@ func main() {
 		slog.Error("invalid polling configuration", "component", "startup", "error", err)
 		os.Exit(1)
 	}
+	if resolvedPolling.ForeignCheck {
+		slog.Info("repeater polling: foreign claims are checked", "component", "startup", "public_host", resolvedPolling.PublicHost, "mqtt_hosts", resolvedPolling.MQTTHosts)
+		if !envTrue("MQTT_BROKER_1_REBROADCAST") && !envTrue("MQTT_BROKER_2_REBROADCAST") {
+			slog.Warn("polling.foreign_claims is check and no broker is a rebroadcaster (MQTT_BROKER_n_REBROADCAST): a claim without a signed poll_url cannot be placed and is dropped", "component", "startup")
+		}
+	}
 	maintStore.SetPollingEnabled(resolvedPolling.Enabled) // alerts read it: with polling off, telemetry rules go inactive
 	slog.Info("repeater polling", "component", "startup", "enabled", resolvedPolling.Enabled, "mqtt_hosts", len(resolvedPolling.MQTTHosts), "hosts", resolvedPolling.MQTTHosts)
 	var pollingSvc *polling.Service
 	var guestPolling handlers.GuestPolling // stays an untyped nil unless polling is on
 	if resolvedPolling.Enabled {
 		if mode.Ingest {
+			if resolvedPolling.ForeignCheck {
+				// Claims stored with the check off, or under another host or broker list, were never placed. They
+				// go now, before any election or owners answer; each observer's next claim puts it back.
+				n, err := ingestStore.DropUnplacedPollingClaims(ctx, resolvedPolling.ClaimPolicy())
+				if err != nil {
+					slog.Error("repeater polling: could not drop unplaced claims", "component", "startup", "error", err)
+					os.Exit(1)
+				}
+				if n > 0 {
+					slog.Info("repeater polling: dropped claims not placed under the current foreign-claim settings", "component", "startup", "claims", n)
+				}
+			}
 			pollingSvc = polling.NewService(ingestStore, resolvedPolling, time.Now, slog.Default())
 			broker1.SetPolling(pollingSvc)
 			broker2.SetPolling(pollingSvc)
@@ -709,6 +750,8 @@ func main() {
 		if requestsSvc != nil {
 			tasks = append(tasks, background.RequestTasks(maintStore, resolvedPolling.OfflineDisableDays)...)
 		}
+	} else if mode.Jobs {
+		tasks = append(tasks, background.PollingCleanupTask(background.NewPollingMaint(maintStore), resolvedPolling))
 	}
 	profiles := configureProfiling(ctx, pools.Maint)
 	defer profiles.Stop()
@@ -752,7 +795,8 @@ func main() {
 			"/db":       handlers.DBAdminRouter(maintStore, pgSource),
 			"/users":    handlers.UsersAdminRouter(usersAdmin, resolved.ReadOnly),
 			"/polling": handlers.PollingAdminRouter(pollingAdmin, handlers.PollingAdminConfig{
-				Paused: resolvedPolling.Paused, Authority: resolvedPolling.Authority, ExcludedNodes: resolvedPolling.ExcludedNodes}),
+				Paused: resolvedPolling.Paused, Authority: resolvedPolling.Authority,
+				EvidenceWindow: resolvedPolling.EvidenceWindow, ExcludedNodes: resolvedPolling.ExcludedNodes}),
 		},
 		GuestPolling:    guestPolling,
 		PollingEnabled:  resolvedPolling.Enabled,
@@ -861,6 +905,20 @@ func getEnv(key string) string {
 		slog.Warn(fmt.Sprintf("warning: %s is not set", key), "component", "startup")
 	}
 	return v
+}
+
+// envTrue reads an on/off variable; unset is off, and a value that is neither stops startup.
+func envTrue(key string) bool {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return false
+	}
+	on, err := strconv.ParseBool(v)
+	if err != nil {
+		slog.Error(fmt.Sprintf("%s must be true or false", key), "component", "startup")
+		os.Exit(1)
+	}
+	return on
 }
 
 // planguardWiring builds the daily read-only plan check on the maintenance pool, behind planguard.daily_check.

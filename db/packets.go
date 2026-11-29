@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"time"
 
 	sqlc "github.com/MeshCore-Beacon/beacon-server/db/sqlc"
@@ -47,6 +48,7 @@ func (s *Store) UpsertPacket(ctx context.Context, p ingest.UpsertPacketParams) (
 		ChannelHash:           p.ChannelHash,
 		ScopeID:               p.ScopeID,
 		TraceTag:              p.TraceTag,
+		Broker:                p.Broker,
 	}
 	row, err := s.q.UpsertPacket(ctx, params)
 	if err != nil {
@@ -403,6 +405,7 @@ func (s *Store) GetPacket(ctx context.Context, packetHash []byte) (*api.Packet, 
 		FirstHeardAt:     row.FirstHeardAt.Time.UnixMilli(),
 		LastHeardAt:      row.LastHeardAt.Time.UnixMilli(),
 		ObservationCount: int32(len(obsRows)),
+		Brokers:          sortedBrokers(row.Brokers),
 		Observations:     make([]api.PacketObservationDetail, 0, len(obsRows)),
 	}
 	var minHeardAt time.Time
@@ -666,4 +669,11 @@ func (s *Store) DeleteOldPackets(ctx context.Context, cutoff time.Time) error {
 			BatchSize: n,
 		})
 	})
+}
+
+// sortedBrokers returns the packet's brokers by name, never nil.
+func sortedBrokers(names []string) []string {
+	out := append([]string{}, names...)
+	sort.Strings(out)
+	return out
 }

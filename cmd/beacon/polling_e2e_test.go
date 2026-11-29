@@ -146,7 +146,7 @@ func TestPollingEndToEndPostgres(t *testing.T) {
 "policy_version":"p1","community":true,"accepts_requests":false,"request_slots":0,
 "nodes":[{"node_id":%q,"reply_hops":0,"via":null,"key":"own","snr":6.5,"state":"ok","misses":%d}]}`,
 			strings.ToUpper(hex.EncodeToString(obs)), clock.Now().Format(time.RFC3339), hexX, misses)
-		svc.HandleClaim(ctx, strings.ToUpper(hex.EncodeToString(obs)), []byte(raw))
+		svc.HandleClaim(ctx, strings.ToUpper(hex.EncodeToString(obs)), "", []byte(raw))
 	}
 	reading := func(obs []byte, tag int, sampled time.Time) {
 		t.Helper()

@@ -59,6 +59,13 @@ func mutateRequestTarget(ctx context.Context, q *sqlc.Queries, target []byte, us
 			return err
 		}
 		st.UserRequests = int(n)
+		// Read under the target's lock, which a foreign claim naming the target takes too.
+		now := time.Now()
+		if st.ForeignPolled, err = q.HasForeignReporter(ctx, sqlc.HasForeignReporterParams{
+			TargetPublicKey: target, ClaimsAfter: ts(now.Add(-polling.ClaimTTL)), ReadingsAfter: ts(now.Add(-polling.ForeignReporterWindow)),
+		}); err != nil {
+			return err
+		}
 	}
 	if err := q.EnsurePollingTarget(ctx, target); err != nil {
 		return err
@@ -125,6 +132,11 @@ func mutateRequestTarget(ctx context.Context, q *sqlc.Queries, target []byte, us
 				CreatedAt: ts(r.CreatedAt), UpdatedAt: ts(r.UpdatedAt), EnabledAt: ts(r.EnabledAt),
 			})
 		case !sameRequest(o, r):
+			// A status that only followed the poll (an election, a claim, an observer leaving) was changed
+			// without a time. It changed now.
+			if (r.Status != o.Status || r.Reason != o.Reason) && r.UpdatedAt.Equal(o.UpdatedAt) {
+				r.UpdatedAt = time.Now()
+			}
 			err = q.UpdateTelemetryRequest(ctx, sqlc.UpdateTelemetryRequestParams{
 				ID: r.ID, Status: string(r.Status), StatusReason: r.Reason, PasswordCt: r.PasswordCT, PasswordNonce: r.PasswordNonce,
 				PasswordFailed: r.PasswordFailed, UpdatedAt: ts(r.UpdatedAt), EnabledAt: ts(r.EnabledAt),

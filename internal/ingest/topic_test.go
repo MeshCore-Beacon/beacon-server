@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/google/uuid"
 )
 
@@ -58,7 +57,7 @@ func TestTopicPubkeyMustBe32Bytes(t *testing.T) {
 
 func TestQueueSurvivesHandlerPanic(t *testing.T) {
 	done := make(chan struct{})
-	q := newMessageQueue(1, 8, 4096, func(_ context.Context, m mqtt.Message) {
+	q := newMessageQueue(1, 8, 4096, func(_ context.Context, m message) {
 		if string(m.Payload()) == "0" {
 			panic("bad message")
 		}

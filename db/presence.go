@@ -31,10 +31,13 @@ func (s *Store) TouchObserverBrokers(ctx context.Context, ids []uuid.UUID, broke
 	})
 }
 
-func (s *Store) TouchPackets(ctx context.Context, hashes [][]byte, heard []time.Time) error {
+// TouchPackets bumps last_heard_at and merges brokers, one comma-joined entry per hash ("" for none), into each
+// packet's set.
+func (s *Store) TouchPackets(ctx context.Context, hashes [][]byte, heard []time.Time, brokers []string) error {
 	return s.q.TouchPackets(ctx, sqlc.TouchPacketsParams{
 		Column1: hashes,
 		Column2: toTimestamptzs(heard),
+		Column3: brokers,
 	})
 }
 

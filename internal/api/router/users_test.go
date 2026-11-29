@@ -121,7 +121,7 @@ type routedRequests struct {
 	handlers.RequestsService
 }
 
-func (routedRequests) Create(_ context.Context, _, _ uuid.UUID, _ []byte) (polling.RequestRow, error) {
+func (routedRequests) CreateAck(_ context.Context, _, _ uuid.UUID, _ []byte, _ bool) (polling.RequestRow, error) {
 	return polling.RequestRow{ID: uuid.New(), Target: make([]byte, 32), Status: polling.StatusWaiting}, nil
 }
 
