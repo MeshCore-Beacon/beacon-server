@@ -38,7 +38,7 @@ func TestTraceTagPaginationPostgres(t *testing.T) {
 	}
 	defer tx.Rollback(context.Background())
 	applyBaseline(t, ctx, tx)
-	applyMigrationsTx(t, ctx, tx, "095_trace_summary_reached_hops.sql")
+	applyMigrationsTx(t, ctx, tx, "096_trace_summary_reached_hops.sql")
 	if _, err := tx.Exec(ctx, `INSERT INTO transport_scopes (id,name,transport_key,key_fingerprint) VALUES
  (1,'scope-one',decode(repeat('01',16),'hex'),decode(repeat('01',8),'hex')),
  (2,'scope-two',decode(repeat('02',16),'hex'),decode(repeat('02',8),'hex'))`); err != nil {
@@ -207,7 +207,7 @@ func TestTraceSummaryLongestReachedPostgres(t *testing.T) {
 	check()
 
 	// Recreate the old score for this tag and a summary whose best packet has expired.
-	if _, err := pool.Exec(ctx, `DELETE FROM schema_migrations WHERE filename='095_trace_summary_reached_hops.sql';
+	if _, err := pool.Exec(ctx, `DELETE FROM schema_migrations WHERE filename='096_trace_summary_reached_hops.sql';
 		DROP TRIGGER score_trace_observation ON trace_tags;
 		DROP FUNCTION set_trace_reached_hops(), trace_reached_hops(jsonb)`); err != nil {
 		t.Fatal(err)
@@ -231,7 +231,7 @@ func TestTraceSummaryLongestReachedPostgres(t *testing.T) {
 
 	// Installations that tried the original draft already have its functions and trigger.
 	if _, err := pool.Exec(ctx, `UPDATE schema_migrations SET filename='088_trace_summary_reached_hops.sql'
-		WHERE filename='095_trace_summary_reached_hops.sql'`); err != nil {
+		WHERE filename='096_trace_summary_reached_hops.sql'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := RunMigrations(ctx, pool); err != nil {

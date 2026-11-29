@@ -360,7 +360,7 @@ type NodePollerClaim struct {
 	Slots               NodePollerSlots `json:"slots"`
 }
 
-// NodePollerTarget is one repeater a poller's claim names. Role is poller (rank 0), standby (rank 1+) or
+// NodePollerTarget is one repeater a poller's claim names, or one a claimless observer sent readings for. Role is poller (rank 0), standby (rank 1+) or
 // unassigned (rank null). State is the device's own word for the target, passed through as stored.
 type NodePollerTarget struct {
 	NodeID          *uuid.UUID `json:"nodeId"` // null when the target has no node row
@@ -384,7 +384,8 @@ type NodePollerTarget struct {
 	LatestReadingSigned bool `json:"latestReadingSigned"`
 }
 
-// NodePoller is what a node polls as an observer. Claim is null when the node has no polling claim.
+// NodePoller is what a node polls as an observer. Claim is null when the node has no polling claim; Targets then
+// holds the repeaters its claimless readings of the last 24 h were for, if any.
 type NodePoller struct {
 	Claim       *NodePollerClaim `json:"claim"`
 	Readings24h int              `json:"readings24h"` // readings it delivered in the last 24 h

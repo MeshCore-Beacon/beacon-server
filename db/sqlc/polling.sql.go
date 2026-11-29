@@ -548,10 +548,12 @@ func (q *Queries) InsertRepeaterReading(ctx context.Context, arg InsertRepeaterR
 
 const isPollerKey = `-- name: IsPollerKey :one
 SELECT (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = $1)
-    OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = $1))::boolean
+    OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = $1)
+    OR EXISTS (SELECT 1 FROM repeater_readings lr WHERE lr.observer_public_key = $1 AND lr.foreign_source AND lr.received_at > now() - interval '24 hours'))::boolean
 `
 
-// A foreign claim counts: the observer polls, it only takes no orders from this server.
+// A foreign claim counts: the observer polls, it only takes no orders from this server. So do a day's foreign
+// readings from an observer that sends no claim.
 func (q *Queries) IsPollerKey(ctx context.Context, observerPublicKey []byte) (bool, error) {
 	row := q.db.QueryRow(ctx, isPollerKey, observerPublicKey)
 	var column_1 bool
@@ -1359,6 +1361,68 @@ func (q *Queries) NodeLatestTrustedReadingAt(ctx context.Context, targetPublicKe
 	var sampled_at pgtype.Timestamptz
 	err := row.Scan(&sampled_at)
 	return sampled_at, err
+}
+
+const nodeLocalPollerTargets = `-- name: NodeLocalPollerTargets :many
+SELECT t.target_public_key, n.id AS node_id, COALESCE(n.name, '')::text AS name,
+       lr.sampled_at::timestamptz AS latest_reading_at, lr.poll_rssi AS latest_reading_rssi,
+       COALESCE(lr.signed, false)::boolean AS latest_reading_signed
+FROM (
+    SELECT DISTINCT r.target_public_key FROM repeater_readings r
+    WHERE r.observer_public_key = $1 AND r.foreign_source AND r.received_at > $2
+) t
+LEFT JOIN nodes n ON n.public_key = t.target_public_key
+LEFT JOIN LATERAL (
+    SELECT r.sampled_at, r.poll_rssi, r.signed FROM repeater_readings r
+    WHERE r.target_public_key = t.target_public_key AND r.observer_public_key = $1
+    ORDER BY r.sampled_at DESC LIMIT 1
+) lr ON true
+ORDER BY lr.sampled_at DESC NULLS LAST, t.target_public_key
+LIMIT $3
+`
+
+type NodeLocalPollerTargetsParams struct {
+	ObserverPublicKey []byte             `json:"observer_public_key"`
+	ReadingsAfter     pgtype.Timestamptz `json:"readings_after"`
+	RowLimit          int32              `json:"row_limit"`
+}
+
+type NodeLocalPollerTargetsRow struct {
+	TargetPublicKey     []byte             `json:"target_public_key"`
+	NodeID              pgtype.UUID        `json:"node_id"`
+	Name                string             `json:"name"`
+	LatestReadingAt     pgtype.Timestamptz `json:"latest_reading_at"`
+	LatestReadingRssi   *int16             `json:"latest_reading_rssi"`
+	LatestReadingSigned bool               `json:"latest_reading_signed"`
+}
+
+// The repeaters an observer with no claim sent foreign readings for since readings_after, each with its newest
+// reading from that observer, newest first.
+func (q *Queries) NodeLocalPollerTargets(ctx context.Context, arg NodeLocalPollerTargetsParams) ([]NodeLocalPollerTargetsRow, error) {
+	rows, err := q.db.Query(ctx, nodeLocalPollerTargets, arg.ObserverPublicKey, arg.ReadingsAfter, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NodeLocalPollerTargetsRow{}
+	for rows.Next() {
+		var i NodeLocalPollerTargetsRow
+		if err := rows.Scan(
+			&i.TargetPublicKey,
+			&i.NodeID,
+			&i.Name,
+			&i.LatestReadingAt,
+			&i.LatestReadingRssi,
+			&i.LatestReadingSigned,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const nodePoller = `-- name: NodePoller :many

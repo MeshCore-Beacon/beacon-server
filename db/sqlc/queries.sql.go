@@ -881,8 +881,10 @@ func (q *Queries) GetNodeActivityHourly(ctx context.Context, arg GetNodeActivity
 const getNodeByID = `-- name: GetNodeByID :one
 SELECT n.id, n.public_key, n.node_type, n.name, n.latitude, n.longitude, n.location_source, n.last_advert_at, n.supports_multibyte_paths, n.supports_multibyte_traces, n.default_scope_id, n.min_firmware_version, n.first_seen, n.last_seen, n.radio_freq_mhz, n.radio_sf, n.radio_bw_khz, n.metadata, n.device_clock_drift_seconds, n.prev_clock_drift_seconds, ts.name AS default_scope_name,
   EXISTS (SELECT 1 FROM observers o WHERE o.public_key = n.public_key) AS is_observer,
-  (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key))::boolean AS is_poller,
+  (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM repeater_readings lr WHERE lr.observer_public_key = n.public_key AND lr.foreign_source AND lr.received_at > now() - interval '24 hours'))::boolean AS is_poller,
   EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key) AS is_foreign_poller,
+  -- Readings and no claim of either kind, as an observer in local mode sends.
+  (NOT EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) AND NOT EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key) AND EXISTS (SELECT 1 FROM repeater_readings lr WHERE lr.observer_public_key = n.public_key AND lr.foreign_source AND lr.received_at > now() - interval '24 hours'))::boolean AS is_local_poller,
   (SELECT o.id FROM observers o WHERE o.public_key = n.public_key LIMIT 1) AS observer_id,
   (SELECT json_agg(json_build_object('iata', ni.iata, 'lastHeard', (extract(epoch from ni.last_heard) * 1000)::bigint) ORDER BY ni.last_heard DESC)
    FROM node_iatas ni WHERE ni.node_id = n.id) AS iatas,
@@ -922,6 +924,7 @@ type GetNodeByIDRow struct {
 	IsObserver              bool               `json:"is_observer"`
 	IsPoller                bool               `json:"is_poller"`
 	IsForeignPoller         bool               `json:"is_foreign_poller"`
+	IsLocalPoller           bool               `json:"is_local_poller"`
 	ObserverID              uuid.UUID          `json:"observer_id"`
 	Iatas                   []byte             `json:"iatas"`
 	KnownNeighborCount      int64              `json:"known_neighbor_count"`
@@ -956,6 +959,7 @@ func (q *Queries) GetNodeByID(ctx context.Context, id uuid.UUID) (GetNodeByIDRow
 		&i.IsObserver,
 		&i.IsPoller,
 		&i.IsForeignPoller,
+		&i.IsLocalPoller,
 		&i.ObserverID,
 		&i.Iatas,
 		&i.KnownNeighborCount,
@@ -4421,8 +4425,8 @@ WHERE
   AND ($11::text = '' OR encode(n.public_key, 'hex') ILIKE $11 || '%')
   AND (
     $13::text = 'any'
-    OR ($13::text = 'true' AND (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key)))
-    OR ($13::text = 'false' AND NOT (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key)))
+    OR ($13::text = 'true' AND (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM repeater_readings lr WHERE lr.observer_public_key = n.public_key AND lr.foreign_source AND lr.received_at > now() - interval '24 hours')))
+    OR ($13::text = 'false' AND NOT (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM repeater_readings lr WHERE lr.observer_public_key = n.public_key AND lr.foreign_source AND lr.received_at > now() - interval '24 hours')))
   )
 ORDER BY n.last_seen DESC, n.id DESC
 LIMIT $8
@@ -4432,8 +4436,10 @@ SELECT n.id, n.public_key, n.node_type, n.name, n.latitude, n.longitude, n.last_
   (SELECT json_agg(json_build_object('iata', ni.iata, 'lastHeard', (extract(epoch from ni.last_heard) * 1000)::bigint) ORDER BY ni.last_heard DESC)
    FROM node_iatas ni WHERE ni.node_id = n.id) AS iatas,
   EXISTS (SELECT 1 FROM observers o WHERE o.public_key = n.public_key) AS is_observer,
-  (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key))::boolean AS is_poller,
+  (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM repeater_readings lr WHERE lr.observer_public_key = n.public_key AND lr.foreign_source AND lr.received_at > now() - interval '24 hours'))::boolean AS is_poller,
   EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key) AS is_foreign_poller,
+  -- Readings and no claim of either kind, as an observer in local mode sends.
+  (NOT EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) AND NOT EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key) AND EXISTS (SELECT 1 FROM repeater_readings lr WHERE lr.observer_public_key = n.public_key AND lr.foreign_source AND lr.received_at > now() - interval '24 hours'))::boolean AS is_local_poller,
   (SELECT o.id FROM observers o WHERE o.public_key = n.public_key LIMIT 1) AS observer_id,
   (SELECT COUNT(DISTINCT nn.neighbor_id) FROM node_neighbors nn WHERE nn.node_id = n.id)::bigint AS known_neighbor_count,
   (CASE WHEN $10::bool THEN
@@ -4475,6 +4481,7 @@ type ListNodesRow struct {
 	IsObserver         bool               `json:"is_observer"`
 	IsPoller           bool               `json:"is_poller"`
 	IsForeignPoller    bool               `json:"is_foreign_poller"`
+	IsLocalPoller      bool               `json:"is_local_poller"`
 	ObserverID         uuid.UUID          `json:"observer_id"`
 	KnownNeighborCount int64              `json:"known_neighbor_count"`
 	NeighborIds        []uuid.UUID        `json:"neighbor_ids"`
@@ -4520,6 +4527,7 @@ func (q *Queries) ListNodes(ctx context.Context, arg ListNodesParams) ([]ListNod
 			&i.IsObserver,
 			&i.IsPoller,
 			&i.IsForeignPoller,
+			&i.IsLocalPoller,
 			&i.ObserverID,
 			&i.KnownNeighborCount,
 			&i.NeighborIds,
@@ -4574,8 +4582,8 @@ WHERE
   AND ($11::text = '' OR encode(n.public_key, 'hex') ILIKE $11::text || '%')
   AND (
     $12::text = 'any'
-    OR ($12::text = 'true' AND (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key)))
-    OR ($12::text = 'false' AND NOT (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key)))
+    OR ($12::text = 'true' AND (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM repeater_readings lr WHERE lr.observer_public_key = n.public_key AND lr.foreign_source AND lr.received_at > now() - interval '24 hours')))
+    OR ($12::text = 'false' AND NOT (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM repeater_readings lr WHERE lr.observer_public_key = n.public_key AND lr.foreign_source AND lr.received_at > now() - interval '24 hours')))
   )
 ), page AS (
 SELECT id, public_key, node_type, name, latitude, longitude, last_seen, radio_freq_mhz, radio_sf, radio_bw_khz, default_scope_name, k_null, k_text, k_num, k_seen FROM keyed
@@ -4598,8 +4606,10 @@ SELECT n.id, n.public_key, n.node_type, n.name, n.latitude, n.longitude, n.last_
   (SELECT json_agg(json_build_object('iata', ni.iata, 'lastHeard', (extract(epoch from ni.last_heard) * 1000)::bigint) ORDER BY ni.last_heard DESC)
    FROM node_iatas ni WHERE ni.node_id = n.id) AS iatas,
   EXISTS (SELECT 1 FROM observers o WHERE o.public_key = n.public_key) AS is_observer,
-  (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key))::boolean AS is_poller,
+  (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key) OR EXISTS (SELECT 1 FROM repeater_readings lr WHERE lr.observer_public_key = n.public_key AND lr.foreign_source AND lr.received_at > now() - interval '24 hours'))::boolean AS is_poller,
   EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key) AS is_foreign_poller,
+  -- Readings and no claim of either kind, as an observer in local mode sends.
+  (NOT EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = n.public_key) AND NOT EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = n.public_key) AND EXISTS (SELECT 1 FROM repeater_readings lr WHERE lr.observer_public_key = n.public_key AND lr.foreign_source AND lr.received_at > now() - interval '24 hours'))::boolean AS is_local_poller,
   (SELECT o.id FROM observers o WHERE o.public_key = n.public_key LIMIT 1) AS observer_id,
   (SELECT COUNT(DISTINCT nn.neighbor_id) FROM node_neighbors nn WHERE nn.node_id = n.id)::bigint AS known_neighbor_count,
   (CASE WHEN $1::bool THEN
@@ -4654,6 +4664,7 @@ type ListNodesSortedRow struct {
 	IsObserver         bool               `json:"is_observer"`
 	IsPoller           bool               `json:"is_poller"`
 	IsForeignPoller    bool               `json:"is_foreign_poller"`
+	IsLocalPoller      bool               `json:"is_local_poller"`
 	ObserverID         uuid.UUID          `json:"observer_id"`
 	KnownNeighborCount int64              `json:"known_neighbor_count"`
 	NeighborIds        []uuid.UUID        `json:"neighbor_ids"`
@@ -4710,6 +4721,7 @@ func (q *Queries) ListNodesSorted(ctx context.Context, arg ListNodesSortedParams
 			&i.IsObserver,
 			&i.IsPoller,
 			&i.IsForeignPoller,
+			&i.IsLocalPoller,
 			&i.ObserverID,
 			&i.KnownNeighborCount,
 			&i.NeighborIds,

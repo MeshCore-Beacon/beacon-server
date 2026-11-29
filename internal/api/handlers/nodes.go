@@ -143,7 +143,7 @@ func listLatestNodeReadings(reader api.Reader) http.HandlerFunc {
 //	@Param		pubkeyPrefix			query		string	false	"Partial public key match: hex prefix, case-insensitive"
 //	@Param		supportsMultibytePaths	query		bool	false	"Filter by multibyte path support (true/false); omit for no filter"
 //	@Param		supportsMultibyteTraces	query		bool	false	"Filter by multibyte trace support (true/false); omit for no filter"
-//	@Param		poller	query		bool	false	"Filter by poller role (true/false); omit for no filter"
+//	@Param		poller	query		bool	false	"Filter by poller role, local pollers included (true/false); omit for no filter"
 //	@Param		neighbors				query		bool	false	"Include each node's known neighbor IDs (neighborIds field). Bare ?neighbors or ?neighbors=true enables it; omit/false for none"
 //	@Param		cursor					query		int		false	"last_seen epoch ms of last item for pagination"
 //	@Param		pageCursor				query		string	false	"Opaque nextPageCursor from a previous response; keeps millisecond ties. Wins over cursor when both are sent"
@@ -592,7 +592,7 @@ func getNodePolling(reader api.Reader) http.HandlerFunc {
 // getNodePoller godoc
 //
 //	@Summary		Get what a node polls
-//	@Description	For a node that is an observer with a polling claim: its newest claim with slot usage, the readings it delivered in the last 24 hours, and one row per repeater the claim names, assigned ones first by rank. An expired claim is still returned with live false while it is stored. claim is null and targets is empty when the node has no claim or polling is off.
+//	@Description	For a node that is an observer with a polling claim: its newest claim with slot usage, the readings it delivered in the last 24 hours, and one row per repeater the claim names, assigned ones first by rank. An expired claim is still returned with live false while it is stored. claim is null when the node has no claim or polling is off; targets is then empty, unless the observer sent readings without a claim in the last 24 hours (a local poller), in which case it lists up to 32 repeaters those readings were for, newest reading first, all unassigned.
 //	@Tags			Nodes
 //	@Produce		json
 //	@Param			nodeId	path		string	true	"Node UUID"

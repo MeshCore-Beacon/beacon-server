@@ -417,7 +417,8 @@ type Querier interface {
 	InsertUserAtlasPin(ctx context.Context, arg InsertUserAtlasPinParams) error
 	// An observer that sent status since status_after, as in RequestNode.
 	IsObserverKey(ctx context.Context, arg IsObserverKeyParams) (bool, error)
-	// A foreign claim counts: the observer polls, it only takes no orders from this server.
+	// A foreign claim counts: the observer polls, it only takes no orders from this server. So do a day's foreign
+	// readings from an observer that sends no claim.
 	IsPollerKey(ctx context.Context, observerPublicKey []byte) (bool, error)
 	// Newest trusted battery and temperature per polled node since a time, driven by polled targets, not all nodes.
 	// The received_at bound lets the BRIN index prune the history scan for readings of unassigned targets.
@@ -726,6 +727,9 @@ type Querier interface {
 	NodeHasReadings(ctx context.Context, targetPublicKey []byte) (bool, error)
 	NodeIDsByKeys(ctx context.Context, dollar_1 [][]byte) ([]NodeIDsByKeysRow, error)
 	NodeLatestTrustedReadingAt(ctx context.Context, targetPublicKey []byte) (pgtype.Timestamptz, error)
+	// The repeaters an observer with no claim sent foreign readings for since readings_after, each with its newest
+	// reading from that observer, newest first.
+	NodeLocalPollerTargets(ctx context.Context, arg NodeLocalPollerTargetsParams) ([]NodeLocalPollerTargetsRow, error)
 	// The observer's stored claim, live or expired, and the targets it names, in one statement so they come from one
 	// snapshot. No claim gives no rows; a claim that names nothing gives one row with a NULL target. readings is how
 	// many readings the observer delivered since readings_after. pending_seats counts the requested targets it has
