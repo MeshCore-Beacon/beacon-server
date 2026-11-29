@@ -16,7 +16,7 @@ type sinkCall struct {
 
 type fakeSink struct{ calls []sinkCall }
 
-func (f *fakeSink) HandleClaim(_ context.Context, key string, raw []byte) {
+func (f *fakeSink) HandleClaim(_ context.Context, key, _ string, raw []byte) {
 	f.calls = append(f.calls, sinkCall{"claim", key, raw})
 }
 

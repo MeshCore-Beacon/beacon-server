@@ -4140,7 +4140,7 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "request_limit, already_requested or no_password_blocked",
+                        "description": "request_limit, already_requested, no_password_blocked or foreign_poller",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -4349,7 +4349,7 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "no_password_blocked",
+                        "description": "no_password_blocked or foreign_poller",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -8557,6 +8557,10 @@ const docTemplate = `{
         "github_com_MeshCore-Beacon_beacon-server_internal_api.CreateTelemetryRequest": {
             "type": "object",
             "properties": {
+                "acknowledgeForeign": {
+                    "description": "AcknowledgeForeign says the user accepted that an observer this server does not manage already checks the\nrepeater, so the request adds a second poll. Needed only after a 409 foreign_poller.",
+                    "type": "boolean"
+                },
                 "nodeId": {
                     "type": "string",
                     "example": "3f2b8c1e-6a52-4d0e-9b57-0d3d2b6a1c11"
@@ -9391,6 +9395,10 @@ const docTemplate = `{
                 "claim": {
                     "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodePollerClaim"
                 },
+                "foreignReadings24h": {
+                    "description": "ForeignReadings24h is how many of those were stored as foreign: delivered without a claim of this server's\nown behind them. An observer in local mode sends readings and no claim, so it has these and a null claim.",
+                    "type": "integer"
+                },
                 "readings24h": {
                     "description": "readings it delivered in the last 24 h",
                     "type": "integer"
@@ -9409,8 +9417,16 @@ const docTemplate = `{
                 "acceptsRequests": {
                     "type": "boolean"
                 },
+                "foreign": {
+                    "description": "Foreign is true when this server does not manage the observer: it follows another server, or none. It is\nthen never a poller or standby here and its targets all have the role unassigned.",
+                    "type": "boolean"
+                },
                 "live": {
                     "type": "boolean"
+                },
+                "pollHost": {
+                    "description": "PollHost is the server the observer says it follows, null when its firmware does not say.",
+                    "type": "string"
                 },
                 "pollIntervalMinutes": {
                     "description": "PollIntervalMinutes is how often the poller polls each target, null when its firmware does not report it.",
@@ -9419,6 +9435,10 @@ const docTemplate = `{
                 "receivedAt": {
                     "description": "epoch ms",
                     "type": "integer"
+                },
+                "signed": {
+                    "description": "Signed is true when the claim carried a signature by the observer's own key and it checked out: the claim\ncame from this observer and was not changed on the way.",
+                    "type": "boolean"
                 },
                 "slots": {
                     "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodePollerSlots"
@@ -9509,6 +9529,13 @@ const docTemplate = `{
         "github_com_MeshCore-Beacon_beacon-server_internal_api.NodePolling": {
             "type": "object",
             "properties": {
+                "foreign": {
+                    "description": "Foreign lists the observers this server does not manage that check the node: a live claim names it, or\nthey delivered a reading of it in the last 24 hours. Empty unless polling.foreign_claims is check.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodePollingForeign"
+                    }
+                },
                 "latestReadingAt": {
                     "description": "newest trusted reading, epoch ms",
                     "type": "integer"
@@ -9530,6 +9557,33 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodePollingObserver"
                     }
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.NodePollingForeign": {
+            "type": "object",
+            "properties": {
+                "claimed": {
+                    "description": "Claimed is true when it has a live claim naming the node; false for one that only sends readings.",
+                    "type": "boolean"
+                },
+                "latestReadingAt": {
+                    "description": "its newest reading of the node, epoch ms",
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "observerId": {
+                    "type": "string"
+                },
+                "pollHost": {
+                    "description": "PollHost is the server the observer says it follows, null when it sends no claim or its firmware does not say.",
+                    "type": "string"
+                },
+                "signed": {
+                    "description": "Signed is true when its claim carried a signature that checked out.",
+                    "type": "boolean"
                 }
             }
         },
@@ -9629,6 +9683,15 @@ const docTemplate = `{
         "github_com_MeshCore-Beacon_beacon-server_internal_api.NodeTelemetry": {
             "type": "object",
             "properties": {
+                "foreign": {
+                    "description": "Foreign says how many of the readings behind the points came from observers this server does not manage:\nnone, some or all. It is none when there are no points.",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "some",
+                        "all"
+                    ]
+                },
                 "interval": {
                     "type": "string"
                 },
@@ -11994,6 +12057,10 @@ const docTemplate = `{
         "github_com_MeshCore-Beacon_beacon-server_internal_api.UpdateTelemetryRequest": {
             "type": "object",
             "properties": {
+                "acknowledgeForeign": {
+                    "description": "AcknowledgeForeign is as on create, for enabled true.",
+                    "type": "boolean"
+                },
                 "enabled": {
                     "type": "boolean"
                 },

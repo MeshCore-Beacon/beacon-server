@@ -23,17 +23,20 @@ import (
 type fakeClaim struct {
 	ts, recv time.Time
 	nodes    map[string]ClaimNode
+	signed   bool
 }
 
 type fakeReading struct {
 	target, observer string
 	sampled          time.Time
+	foreign          bool
 }
 
 type fakeStore struct {
 	mu          sync.Mutex
 	ids         map[string]uuid.UUID
 	claims      map[string]*fakeClaim
+	foreign     map[string]*fakeClaim // claims stored as foreign
 	readings    map[string]fakeReading
 	assigns     map[string][]Assignment
 	evidence    map[string]float64 // observer hex -> SNR
@@ -53,7 +56,7 @@ type fakeStore struct {
 
 func newFakeStore() *fakeStore {
 	return &fakeStore{
-		ids: map[string]uuid.UUID{}, claims: map[string]*fakeClaim{}, readings: map[string]fakeReading{},
+		ids: map[string]uuid.UUID{}, claims: map[string]*fakeClaim{}, foreign: map[string]*fakeClaim{}, readings: map[string]fakeReading{},
 		assigns: map[string][]Assignment{}, evidence: map[string]float64{}, blocked: map[string]bool{},
 		approved:   map[string]bool{},
 		electCalls: map[string]int{}, targetsFail: map[string]bool{},
@@ -82,11 +85,62 @@ func (f *fakeStore) ReplacePollingClaim(_ context.Context, c Claim, _ uuid.UUID,
 	if old != nil && !c.Timestamp.After(old.ts) {
 		return false, nil
 	}
-	fc := &fakeClaim{ts: c.Timestamp, recv: at, nodes: map[string]ClaimNode{}}
+	fc := &fakeClaim{ts: c.Timestamp, recv: at, nodes: map[string]ClaimNode{}, signed: c.Signed}
 	for _, n := range c.Nodes {
 		fc.nodes[hx(n.Target)] = n
 	}
 	f.claims[hx(c.Observer)] = fc
+	delete(f.foreign, hx(c.Observer))
+	return true, nil
+}
+
+func (f *fakeStore) NewestClaim(_ context.Context, obs []byte, signedAfter time.Time) (*time.Time, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var newest *time.Time
+	signedLive := false
+	for _, c := range []*fakeClaim{f.claims[hx(obs)], f.foreign[hx(obs)]} {
+		if c == nil {
+			continue
+		}
+		if newest == nil || c.ts.After(*newest) {
+			t := c.ts
+			newest = &t
+		}
+		if c.signed && c.recv.After(signedAfter) {
+			signedLive = true
+		}
+	}
+	return newest, signedLive, nil
+}
+
+func (f *fakeStore) ReplaceForeignClaim(_ context.Context, c Claim, _ uuid.UUID, at time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	k := hx(c.Observer)
+	if own := f.claims[k]; own != nil && !c.Timestamp.After(own.ts) {
+		return false, nil
+	}
+	if old := f.foreign[k]; old != nil && !c.Timestamp.After(old.ts) {
+		return false, nil
+	}
+	fc := &fakeClaim{ts: c.Timestamp, recv: at, nodes: map[string]ClaimNode{}, signed: c.Signed}
+	for _, n := range c.Nodes {
+		fc.nodes[hx(n.Target)] = n
+	}
+	f.foreign[k] = fc
+	delete(f.claims, k)
+	return true, nil
+}
+
+func (f *fakeStore) InsertForeignReading(_ context.Context, r Reading, _ uuid.UUID, _, _ time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := fmt.Sprintf("%x|%x|%d|%s", r.Target, r.Observer, r.SampledAt.Unix(), r.Method)
+	if _, dup := f.readings[key]; dup {
+		return false, nil
+	}
+	f.readings[key] = fakeReading{target: hx(r.Target), observer: hx(r.Observer), sampled: r.SampledAt, foreign: true}
 	return true, nil
 }
 
@@ -331,7 +385,7 @@ func readingJSON(obs, target []byte, sampled time.Time, extra ...int) []byte {
 func TestHandleClaimStoresAndElects(t *testing.T) {
 	s, st, _ := newSvc(t, true)
 	a, b, o := k32(0xa), k32(0xb), k32(1)
-	s.HandleClaim(context.Background(), hx(o), claimJSON(o, t0, a, b))
+	s.HandleClaim(context.Background(), hx(o), "", claimJSON(o, t0, a, b))
 	if st.claimCalls != 1 {
 		t.Fatalf("claim calls = %d", st.claimCalls)
 	}
@@ -346,11 +400,11 @@ func TestHandleClaimStoresAndElects(t *testing.T) {
 func TestHandleClaimTopicMismatch(t *testing.T) {
 	s, st, _ := newSvc(t, true)
 	o := k32(1)
-	s.HandleClaim(context.Background(), hx(k32(2)), claimJSON(o, t0, k32(0xa)))
+	s.HandleClaim(context.Background(), hx(k32(2)), "", claimJSON(o, t0, k32(0xa)))
 	if st.claimCalls != 0 || st.idCalls != 0 {
 		t.Fatal("mismatched claim was stored")
 	}
-	s.HandleClaim(context.Background(), strings.ToUpper(hx(o)), claimJSON(o, t0, k32(0xa)))
+	s.HandleClaim(context.Background(), strings.ToUpper(hx(o)), "", claimJSON(o, t0, k32(0xa)))
 	if st.claimCalls != 1 {
 		t.Fatal("upper-case topic key should match")
 	}
@@ -359,11 +413,11 @@ func TestHandleClaimTopicMismatch(t *testing.T) {
 func TestHandleClaimFutureTimestamp(t *testing.T) {
 	s, st, _ := newSvc(t, true)
 	o := k32(1)
-	s.HandleClaim(context.Background(), hx(o), claimJSON(o, t0.Add(11*time.Minute), k32(0xa)))
+	s.HandleClaim(context.Background(), hx(o), "", claimJSON(o, t0.Add(11*time.Minute), k32(0xa)))
 	if st.claimCalls != 0 {
 		t.Fatal("future claim stored")
 	}
-	s.HandleClaim(context.Background(), hx(o), claimJSON(o, t0.Add(9*time.Minute), k32(0xa)))
+	s.HandleClaim(context.Background(), hx(o), "", claimJSON(o, t0.Add(9*time.Minute), k32(0xa)))
 	if st.claimCalls != 1 {
 		t.Fatal("near-future claim dropped")
 	}
@@ -372,10 +426,10 @@ func TestHandleClaimFutureTimestamp(t *testing.T) {
 func TestHandleClaimStaleIsIgnored(t *testing.T) {
 	s, st, ck := newSvc(t, true)
 	a, b, o := k32(0xa), k32(0xb), k32(1)
-	s.HandleClaim(context.Background(), hx(o), claimJSON(o, t0, b))
+	s.HandleClaim(context.Background(), hx(o), "", claimJSON(o, t0, b))
 	elA := st.electCalls[hx(a)]
 	ck.t = t0.Add(ClaimMinInterval)
-	s.HandleClaim(context.Background(), hx(o), claimJSON(o, t0.Add(-time.Minute), a, b))
+	s.HandleClaim(context.Background(), hx(o), "", claimJSON(o, t0.Add(-time.Minute), a, b))
 	if st.claimCalls != 2 {
 		t.Fatalf("claim calls = %d", st.claimCalls)
 	}
@@ -390,11 +444,11 @@ func TestHandleClaimStaleIsIgnored(t *testing.T) {
 func TestHandleClaimRemovedTargetIsReElected(t *testing.T) {
 	s, st, ck := newSvc(t, true)
 	a, b, o1, o2 := k32(0xa), k32(0xb), k32(1), k32(2)
-	s.HandleClaim(context.Background(), hx(o2), claimJSON(o2, t0, a))
-	s.HandleClaim(context.Background(), hx(o1), claimJSON(o1, t0, a, b))
+	s.HandleClaim(context.Background(), hx(o2), "", claimJSON(o2, t0, a))
+	s.HandleClaim(context.Background(), hx(o1), "", claimJSON(o1, t0, a, b))
 	before := st.electCalls[hx(a)]
 	ck.t = t0.Add(time.Minute)
-	s.HandleClaim(context.Background(), hx(o1), claimJSON(o1, t0.Add(time.Second), b))
+	s.HandleClaim(context.Background(), hx(o1), "", claimJSON(o1, t0.Add(time.Second), b))
 	if st.electCalls[hx(a)] != before+1 {
 		t.Fatalf("a not re-elected once: %d -> %d", before, st.electCalls[hx(a)])
 	}
@@ -407,21 +461,21 @@ func TestHandleClaimRateLimited(t *testing.T) {
 	s, st, ck := newSvc(t, true)
 	a, b, o := k32(0xa), k32(0xb), k32(1)
 	ctx := context.Background()
-	s.HandleClaim(ctx, hx(o), claimJSON(o, t0, a))
+	s.HandleClaim(ctx, hx(o), "", claimJSON(o, t0, a))
 	ids, elect := st.idCalls, st.electCalls[hx(b)]
 	ck.t = t0.Add(ClaimMinInterval - time.Second)
-	s.HandleClaim(ctx, hx(o), claimJSON(o, ck.t, b))
+	s.HandleClaim(ctx, hx(o), "", claimJSON(o, ck.t, b))
 	if st.claimCalls != 1 || st.idCalls != ids || st.electCalls[hx(b)] != elect {
 		t.Fatal("claim inside the interval caused writes")
 	}
 	ck.t = t0.Add(ClaimMinInterval)
-	s.HandleClaim(ctx, hx(o), claimJSON(o, ck.t, b))
+	s.HandleClaim(ctx, hx(o), "", claimJSON(o, ck.t, b))
 	if st.claimCalls != 2 || st.electCalls[hx(b)] != elect+1 {
 		t.Fatal("claim after the interval dropped")
 	}
 	st.recvErr = fmt.Errorf("db down")
 	ck.t = t0.Add(time.Hour)
-	s.HandleClaim(ctx, hx(o), claimJSON(o, ck.t, a))
+	s.HandleClaim(ctx, hx(o), "", claimJSON(o, ck.t, a))
 	if st.claimCalls != 2 {
 		t.Fatal("claim accepted while the last receive time could not be read")
 	}
@@ -432,7 +486,7 @@ func TestHandleReadingDuplicate(t *testing.T) {
 	o, x := k32(1), k32(0xa)
 	ctx := context.Background()
 	st.evidence[hx(o)] = 5 // only an evidenced poller's readings set latest_ts
-	s.HandleClaim(ctx, hx(o), claimJSON(o, t0, x))
+	s.HandleClaim(ctx, hx(o), "", claimJSON(o, t0, x))
 	at := t0.Add(-10 * time.Minute)
 	s.HandleReading(ctx, hx(o), readingJSON(o, x, at))
 	first := mustOwners(t, s, Caller{Observer: o}).Nodes[hx(x)].LatestTS
@@ -454,7 +508,7 @@ func TestHandleReadingNeedsLiveClaim(t *testing.T) {
 	if st.readingCount() != 0 {
 		t.Fatal("stored without claim")
 	}
-	s.HandleClaim(ctx, hx(o), claimJSON(o, t0, x))
+	s.HandleClaim(ctx, hx(o), "", claimJSON(o, t0, x))
 	s.HandleReading(ctx, hx(o), readingJSON(o, y, t0))
 	if st.readingCount() != 0 {
 		t.Fatal("stored for an unclaimed target")
@@ -474,7 +528,7 @@ func TestHandleReadingTimeBounds(t *testing.T) {
 	s, st, _ := newSvc(t, true)
 	o, x := k32(1), k32(0xa)
 	ctx := context.Background()
-	s.HandleClaim(ctx, hx(o), claimJSON(o, t0, x))
+	s.HandleClaim(ctx, hx(o), "", claimJSON(o, t0, x))
 	s.HandleReading(ctx, hx(o), readingJSON(o, x, t0.Add(61*time.Second), 1))
 	s.HandleReading(ctx, hx(o), readingJSON(o, x, t0.Add(-2*time.Hour-time.Minute), 2))
 	if st.readingCount() != 0 {
@@ -492,7 +546,7 @@ func TestHandleReadingTopicMismatch(t *testing.T) {
 	s, st, _ := newSvc(t, true)
 	o, x := k32(1), k32(0xa)
 	ctx := context.Background()
-	s.HandleClaim(ctx, hx(o), claimJSON(o, t0, x))
+	s.HandleClaim(ctx, hx(o), "", claimJSON(o, t0, x))
 	ids := st.idCalls
 	s.HandleReading(ctx, hx(k32(2)), readingJSON(o, x, t0))
 	if st.readingCount() != 0 || st.idCalls != ids {
@@ -504,7 +558,7 @@ func TestHandleReadingMultipleCallsObserverIDOnce(t *testing.T) {
 	s, st, _ := newSvc(t, true)
 	o, x := k32(1), k32(0xa)
 	ctx := context.Background()
-	s.HandleClaim(ctx, hx(o), claimJSON(o, t0, x))
+	s.HandleClaim(ctx, hx(o), "", claimJSON(o, t0, x))
 	ids := st.idCalls
 	raw, _ := json.Marshal(map[string]any{"v": 2, "origin_id": hx(o), "readings": []map[string]any{
 		{"node_id": hx(x), "method": "status", "sampled_at": t0.Format(time.RFC3339), "tag": 1},
@@ -521,7 +575,7 @@ func TestHandleReadingTargetWithoutNodeRow(t *testing.T) {
 	s, st, _ := newSvc(t, true)
 	o, x := k32(1), k32(0xee)
 	ctx := context.Background()
-	s.HandleClaim(ctx, hx(o), claimJSON(o, t0, x))
+	s.HandleClaim(ctx, hx(o), "", claimJSON(o, t0, x))
 	s.HandleReading(ctx, hx(o), readingJSON(o, x, t0))
 	if st.readingCount() != 1 {
 		t.Fatal("reading for an unknown node dropped")
@@ -545,7 +599,7 @@ func TestOwnersBlockedObserver(t *testing.T) {
 	s, st, _ := newSvc(t, true)
 	o, x := k32(1), k32(0xa)
 	ctx := context.Background()
-	s.HandleClaim(ctx, hx(o), claimJSON(o, t0, x))
+	s.HandleClaim(ctx, hx(o), "", claimJSON(o, t0, x))
 	st.blocked[hx(o)] = true
 	a := mustOwners(t, s, Caller{Observer: o})
 	if !a.Policy.ObserverBlocked || a.Nodes == nil || len(a.Nodes) != 0 {
@@ -559,8 +613,8 @@ func TestOwnersReflectsElection(t *testing.T) {
 	ctx := context.Background()
 	st.evidence[hx(o1)] = 9
 	st.evidence[hx(o2)] = 2
-	s.HandleClaim(ctx, hx(o2), claimJSON(o2, t0, x))
-	s.HandleClaim(ctx, hx(o1), claimJSON(o1, t0, x))
+	s.HandleClaim(ctx, hx(o2), "", claimJSON(o2, t0, x))
+	s.HandleClaim(ctx, hx(o1), "", claimJSON(o1, t0, x))
 	e1 := mustOwners(t, s, Caller{Observer: o1}).Nodes[hx(x)]
 	e2 := mustOwners(t, s, Caller{Observer: o2}).Nodes[hx(x)]
 	if e1.Role != "polling" || !e1.Mine {
@@ -585,8 +639,8 @@ func TestOwnersUnassignedCandidateIsLastStandby(t *testing.T) {
 	s, st, _ := newSvc(t, true)
 	o1, o2, o3, x := k32(1), k32(2), k32(3), k32(0xa)
 	ctx := context.Background()
-	s.HandleClaim(ctx, hx(o1), claimJSON(o1, t0, x))
-	s.HandleClaim(ctx, hx(o2), claimJSON(o2, t0, x))
+	s.HandleClaim(ctx, hx(o1), "", claimJSON(o1, t0, x))
+	s.HandleClaim(ctx, hx(o2), "", claimJSON(o2, t0, x))
 	// A live claim the election has not placed yet, or left out (admin_stop, not_direct, blocked).
 	st.claims[hx(o3)] = &fakeClaim{ts: t0, recv: t0, nodes: map[string]ClaimNode{hx(x): {Target: x}}}
 	e := mustOwners(t, s, Caller{Observer: o3}).Nodes[hx(x)]
@@ -608,7 +662,7 @@ func TestOwnersExcludedTarget(t *testing.T) {
 	s, st, _ := newSvc(t, true)
 	o, x := k32(1), k32(0xa)
 	ctx := context.Background()
-	s.HandleClaim(ctx, hx(o), claimJSON(o, t0, x))
+	s.HandleClaim(ctx, hx(o), "", claimJSON(o, t0, x))
 	st.excluded = [][]byte{x}
 	e := mustOwners(t, s, Caller{Observer: o}).Nodes[hx(x)]
 	if e.Role != "excluded" || !e.Excluded {
@@ -625,7 +679,7 @@ func TestPolicyAndOwnersReturnStoreErrors(t *testing.T) {
 		"owners": func(st *fakeStore) { st.ownersErr = fmt.Errorf("db down") },
 	} {
 		s, st, _ := newSvc(t, true)
-		s.HandleClaim(ctx, hx(o), claimJSON(o, t0, x))
+		s.HandleClaim(ctx, hx(o), "", claimJSON(o, t0, x))
 		set(st)
 		_, perr := s.Policy(ctx, Caller{Observer: o})
 		_, oerr := s.Owners(ctx, Caller{Observer: o})
@@ -648,7 +702,7 @@ func TestServiceDisabled(t *testing.T) {
 	s, st, _ := newSvc(t, false)
 	o, x := k32(1), k32(0xa)
 	ctx := context.Background()
-	s.HandleClaim(ctx, hx(o), claimJSON(o, t0, x))
+	s.HandleClaim(ctx, hx(o), "", claimJSON(o, t0, x))
 	s.HandleReading(ctx, hx(o), readingJSON(o, x, t0))
 	if st.claimCalls != 0 || st.readingCount() != 0 {
 		t.Fatal("disabled service stored data")
@@ -667,7 +721,7 @@ func TestElectAllContinuesAfterFailure(t *testing.T) {
 	s, st, _ := newSvc(t, true)
 	o, a, b := k32(1), k32(0xa), k32(0xb)
 	ctx := context.Background()
-	s.HandleClaim(ctx, hx(o), claimJSON(o, t0, a, b))
+	s.HandleClaim(ctx, hx(o), "", claimJSON(o, t0, a, b))
 	st.electCalls = map[string]int{}
 	st.targetsFail[hx(a)] = true
 	if err := s.ElectAll(ctx); err == nil {
@@ -682,7 +736,7 @@ func TestElectTargetClearsWithoutCandidates(t *testing.T) {
 	s, st, ck := newSvc(t, true)
 	o, x := k32(1), k32(0xa)
 	ctx := context.Background()
-	s.HandleClaim(ctx, hx(o), claimJSON(o, t0, x))
+	s.HandleClaim(ctx, hx(o), "", claimJSON(o, t0, x))
 	ck.t = t0.Add(ClaimTTL + time.Minute)
 	if err := s.ElectTarget(ctx, x); err != nil {
 		t.Fatal(err)
@@ -696,7 +750,7 @@ func TestMalformedPayloadsDoNotPanic(t *testing.T) {
 	s, st, _ := newSvc(t, true)
 	o := hx(k32(1))
 	for _, raw := range [][]byte{nil, []byte("{"), []byte("[]"), []byte("null"), []byte("1"), bytes.Repeat([]byte{'a'}, 1<<20)} {
-		s.HandleClaim(context.Background(), o, raw)
+		s.HandleClaim(context.Background(), o, "", raw)
 		s.HandleReading(context.Background(), o, raw)
 	}
 	if st.claimCalls != 0 || st.readingCount() != 0 {
@@ -708,7 +762,7 @@ func TestBlockedObserverClaimDropped(t *testing.T) {
 	s, st, _ := newSvc(t, true)
 	o, x := k32(1), k32(0xa)
 	st.blocked[hx(o)] = true
-	s.HandleClaim(context.Background(), hx(o), claimJSON(o, t0, x))
+	s.HandleClaim(context.Background(), hx(o), "", claimJSON(o, t0, x))
 	if st.claimCalls != 0 || st.idCalls != 0 || len(st.electCalls) != 0 {
 		t.Fatalf("blocked claim caused writes: %d %d %v", st.claimCalls, st.idCalls, st.electCalls)
 	}
@@ -719,8 +773,8 @@ func TestBlockedObserverReadingDropped(t *testing.T) {
 	good, bad, x := k32(1), k32(2), k32(0xa)
 	ctx := context.Background()
 	st.evidence[hx(good)] = 5
-	s.HandleClaim(ctx, hx(good), claimJSON(good, t0, x))
-	s.HandleClaim(ctx, hx(bad), claimJSON(bad, t0, x))
+	s.HandleClaim(ctx, hx(good), "", claimJSON(good, t0, x))
+	s.HandleClaim(ctx, hx(bad), "", claimJSON(bad, t0, x))
 	s.HandleReading(ctx, hx(good), readingJSON(good, x, t0.Add(-time.Hour)))
 	before := mustOwners(t, s, Caller{Observer: good}).Nodes[hx(x)].LatestTS
 	st.blocked[hx(bad)] = true
@@ -736,10 +790,10 @@ func TestFlagsErrorDropsMessages(t *testing.T) {
 	s, st, _ := newSvc(t, true)
 	o, x := k32(1), k32(0xa)
 	ctx := context.Background()
-	s.HandleClaim(ctx, hx(o), claimJSON(o, t0, x))
+	s.HandleClaim(ctx, hx(o), "", claimJSON(o, t0, x))
 	calls, ids := st.claimCalls, st.idCalls
 	st.flagsErr = fmt.Errorf("db down")
-	s.HandleClaim(ctx, hx(o), claimJSON(o, t0.Add(time.Second), x))
+	s.HandleClaim(ctx, hx(o), "", claimJSON(o, t0.Add(time.Second), x))
 	s.HandleReading(ctx, hx(o), readingJSON(o, x, t0))
 	if st.claimCalls != calls || st.readingCount() != 0 || st.idCalls != ids {
 		t.Fatal("message accepted while flags lookup failed")
@@ -759,7 +813,7 @@ func TestParseErrorLogHasNoPayload(t *testing.T) {
 	junk := "JUNKSECRET99"
 	claim := fmt.Sprintf(`{"v":2,"origin_id":%q,"timestamp":%q,"nodes":[]}`, hx(o), junk)
 	reading := fmt.Sprintf(`{"v":2,"origin_id":%q,"readings":[{"node_id":%q,"method":"status","sampled_at":%q}]}`, hx(o), hx(o), junk)
-	s.HandleClaim(context.Background(), hx(o), []byte(claim))
+	s.HandleClaim(context.Background(), hx(o), "", []byte(claim))
 	s.HandleReading(context.Background(), hx(o), []byte(reading))
 	if buf.Len() == 0 {
 		t.Fatal("expected a debug log")
@@ -774,8 +828,8 @@ func TestEvidencedFailingPollerOutranksHealthyStranger(t *testing.T) {
 	real, stranger, x := k32(1), k32(2), k32(0xa)
 	ctx := context.Background()
 	st.evidence[hx(real)] = 4
-	s.HandleClaim(ctx, hx(real), claimMissesJSON(real, t0, x, MissLimit))
-	s.HandleClaim(ctx, hx(stranger), claimMissesJSON(stranger, t0, x, 0))
+	s.HandleClaim(ctx, hx(real), "", claimMissesJSON(real, t0, x, MissLimit))
+	s.HandleClaim(ctx, hx(stranger), "", claimMissesJSON(stranger, t0, x, 0))
 	if e := mustOwners(t, s, Caller{Observer: real}).Nodes[hx(x)]; e.Role != "polling" || !e.Mine {
 		t.Fatalf("evidenced observer = %+v", e)
 	}
@@ -797,13 +851,13 @@ func TestSoleUnevidencedPollerHoldsNobodyBack(t *testing.T) {
 	s, st, ck := newSvc(t, true)
 	o1, o2, x := k32(1), k32(2), k32(0xa)
 	ctx := context.Background()
-	s.HandleClaim(ctx, hx(o1), claimJSON(o1, t0, x))
+	s.HandleClaim(ctx, hx(o1), "", claimJSON(o1, t0, x))
 	if e := mustOwners(t, s, Caller{Observer: o1}).Nodes[hx(x)]; e.Role != "polling" || !e.Mine {
 		t.Fatalf("sole observer = %+v", e)
 	}
 	s.HandleReading(ctx, hx(o1), readingJSON(o1, x, t0))
 	ck.t = t0.Add(time.Minute)
-	s.HandleClaim(ctx, hx(o2), claimJSON(o2, ck.t, x))
+	s.HandleClaim(ctx, hx(o2), "", claimJSON(o2, ck.t, x))
 	if st.readingCount() != 1 {
 		t.Fatal("reading not stored")
 	}
@@ -822,8 +876,8 @@ func TestApprovedAuthority(t *testing.T) {
 		st.evidence[hx(good)] = 2
 		st.evidence[hx(best)] = 9
 		st.approved[hx(good)] = true
-		s.HandleClaim(ctx, hx(good), claimJSON(good, t0, x))
-		s.HandleClaim(ctx, hx(best), claimJSON(best, t0, x))
+		s.HandleClaim(ctx, hx(good), "", claimJSON(good, t0, x))
+		s.HandleClaim(ctx, hx(best), "", claimJSON(best, t0, x))
 		return s, st, ck
 	}
 
@@ -865,7 +919,7 @@ func TestApprovedAuthority(t *testing.T) {
 func TestApprovedAuthorityNobodyApprovedFailsOpen(t *testing.T) {
 	s, st, _ := newSvcAuthority(t, config.PollingAuthorityApproved)
 	o, x := k32(1), k32(0xa)
-	s.HandleClaim(context.Background(), hx(o), claimJSON(o, t0, x))
+	s.HandleClaim(context.Background(), hx(o), "", claimJSON(o, t0, x))
 	if len(st.assigns[hx(x)]) != 0 {
 		t.Fatal("unapproved observer was assigned")
 	}

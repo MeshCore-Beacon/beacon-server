@@ -69,7 +69,7 @@ type sourceRecorder struct {
 	ch  chan struct{}
 }
 
-func (r *sourceRecorder) HandleClaim(ctx context.Context, _ string, _ []byte) {
+func (r *sourceRecorder) HandleClaim(ctx context.Context, _, _ string, _ []byte) {
 	r.mu.Lock()
 	r.got = append(r.got, sourceOf(ctx))
 	r.mu.Unlock()

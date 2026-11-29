@@ -531,6 +531,12 @@ func main() {
 		slog.Error("invalid polling configuration", "component", "startup", "error", err)
 		os.Exit(1)
 	}
+	if resolvedPolling.ForeignCheck {
+		slog.Info("repeater polling: foreign claims are checked", "component", "startup", "public_host", resolvedPolling.PublicHost, "mqtt_hosts", resolvedPolling.MQTTHosts)
+		if !envTrue("MQTT_BROKER_1_REBROADCAST") && !envTrue("MQTT_BROKER_2_REBROADCAST") {
+			slog.Warn("polling.foreign_claims is check and no broker is a rebroadcaster (MQTT_BROKER_n_REBROADCAST): a claim without a signed poll_url cannot be placed and is dropped", "component", "startup")
+		}
+	}
 	maintStore.SetPollingEnabled(resolvedPolling.Enabled) // alerts read it: with polling off, telemetry rules go inactive
 	slog.Info("repeater polling", "component", "startup", "enabled", resolvedPolling.Enabled, "mqtt_hosts", len(resolvedPolling.MQTTHosts), "hosts", resolvedPolling.MQTTHosts)
 	var pollingSvc *polling.Service

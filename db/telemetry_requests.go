@@ -59,6 +59,13 @@ func mutateRequestTarget(ctx context.Context, q *sqlc.Queries, target []byte, us
 			return err
 		}
 		st.UserRequests = int(n)
+		// Read under the target's lock, which a foreign claim naming the target takes too.
+		now := time.Now()
+		if st.ForeignPolled, err = q.HasForeignReporter(ctx, sqlc.HasForeignReporterParams{
+			TargetPublicKey: target, ClaimsAfter: ts(now.Add(-polling.ClaimTTL)), ReadingsAfter: ts(now.Add(-polling.ForeignReporterWindow)),
+		}); err != nil {
+			return err
+		}
 	}
 	if err := q.EnsurePollingTarget(ctx, target); err != nil {
 		return err

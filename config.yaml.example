@@ -444,6 +444,13 @@ cache:
 #  reading_retention: 744h     # how long readings are kept; at least 1h (default 31 days)
 #  min_client_version: ""      # oldest observer firmware allowed to poll, as X.Y.Z; empty allows all
 #  excluded_nodes: []          # repeaters that are never polled; up to 16 public keys, 64 hex characters each
+#  foreign_claims: off         # off: every polling claim is treated as this server's own.
+#                              # check: a claim is this server's own only when its signed poll_url names this
+#                              #   server's DOMAIN (from the environment). Older observer firmware sends no
+#                              #   poll_url; its claim is judged by the broker it came through, which needs
+#                              #   MQTT_BROKER_n_REBROADCAST=true on a rebroadcaster and is its own when that
+#                              #   broker is in mqtt_hosts. A claim with neither is dropped. Readings from
+#                              #   other observers are kept and shown as foreign.
 #  paused: false               # true tells every observer to stop polling, without turning the feature off
 #  authority: evidence         # who can be chosen to poll. evidence: any observer, ranked by how well Beacon
 #                              # has heard the repeater through it. approved: only observers you approve

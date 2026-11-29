@@ -36,7 +36,13 @@ type Claim struct {
 	RequestSlots    int
 	MaxSlots        *int // the device's target limit, nil when it does not say
 	PollInterval    *int // minutes between polls of a target, nil when it does not say
-	Nodes           []ClaimNode
+	// PollHost is the host of the server the device takes its policy from, lowercase with no port; "" when its
+	// firmware does not say.
+	PollHost string
+	// Signed is true when the claim carried a signature by the observer's key and it checked out. A claim whose
+	// signature does not check out is never parsed into a Claim.
+	Signed bool
+	Nodes  []ClaimNode
 }
 
 type ClaimNode struct {
@@ -86,6 +92,8 @@ type claimWire struct {
 	RequestSlots    wireInt         `json:"request_slots"`
 	MaxSlots        wireInt         `json:"max_slots"`
 	PollInterval    wireInt         `json:"poll_interval"`
+	PollURL         *string         `json:"poll_url"`
+	Sig             *string         `json:"sig"`
 	Nodes           []claimNodeWire `json:"nodes"`
 }
 
@@ -249,7 +257,13 @@ func ParseClaim(raw []byte) (Claim, error) {
 	if len(w.Nodes) > maxClaimNodes {
 		return Claim{}, errors.New("claim: too many nodes")
 	}
+	host, signed, err := checkClaimSignature(w, obs)
+	if err != nil {
+		return Claim{}, err
+	}
 	c := Claim{
+		PollHost:        host,
+		Signed:          signed,
 		Origin:          cleanText(w.Origin),
 		Observer:        obs,
 		Timestamp:       ts,

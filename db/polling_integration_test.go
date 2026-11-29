@@ -992,8 +992,8 @@ func TestPollingEvidenceOutranksHealthyStrangerPostgres(t *testing.T) {
 	real, stranger, x := pollKey(1), pollKey(2), pollKey(0xA)
 	now := time.Now().UTC().Truncate(time.Second)
 	pollHearAdvert(t, ctx, pool, x, pollObserver(t, ctx, s, real), now.Add(-time.Hour), 3)
-	svc.HandleClaim(ctx, hex.EncodeToString(real), pollClaimJSON(real, x, now, 3))
-	svc.HandleClaim(ctx, hex.EncodeToString(stranger), pollClaimJSON(stranger, x, now, 0))
+	svc.HandleClaim(ctx, hex.EncodeToString(real), "", pollClaimJSON(real, x, now, 3))
+	svc.HandleClaim(ctx, hex.EncodeToString(stranger), "", pollClaimJSON(stranger, x, now, 0))
 	if e := pollEntry(t, ctx, svc, real, x); e.Role != "polling" || !e.Mine {
 		t.Fatalf("evidenced observer with misses: %+v", e)
 	}
@@ -1021,8 +1021,8 @@ func TestPollingApprovedAuthorityPostgres(t *testing.T) {
 	if err := s.SetPollingObserver(ctx, good, false, true, ""); err != nil {
 		t.Fatal(err)
 	}
-	svc.HandleClaim(ctx, hex.EncodeToString(good), pollClaimJSON(good, x, now, 0))
-	svc.HandleClaim(ctx, hex.EncodeToString(best), pollClaimJSON(best, x, now, 0))
+	svc.HandleClaim(ctx, hex.EncodeToString(good), "", pollClaimJSON(good, x, now, 0))
+	svc.HandleClaim(ctx, hex.EncodeToString(best), "", pollClaimJSON(best, x, now, 0))
 	if e := pollEntry(t, ctx, svc, good, x); e.Role != "polling" || !e.Mine {
 		t.Fatalf("approved: %+v", e)
 	}

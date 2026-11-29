@@ -112,10 +112,40 @@ func TestPollingRejects(t *testing.T) {
 		"version spaced":    {MinClientVersion: " 1.18.0"},
 		"authority unknown": {Authority: "open"},
 		"authority case":    {Authority: "Approved"},
+		"foreign unknown":   {ForeignClaims: "strict"},
+		"check, no host":    {ForeignClaims: "check"},
 	} {
 		if _, err := c.Resolve(); err == nil {
 			t.Errorf("%s: expected error", name)
 		}
+	}
+}
+
+func TestPollingForeignClaims(t *testing.T) {
+	for _, v := range []string{"", "off"} {
+		r, err := PollingConfig{ForeignClaims: v, PublicHost: "beacon.example.org"}.Resolve()
+		if err != nil || r.ForeignCheck || r.PublicHost != "" {
+			t.Errorf("%q: %+v %v", v, r, err)
+		}
+	}
+	for host, want := range map[string]string{"Beacon.Example.org": "beacon.example.org", "beacon.example.org:8443": "beacon.example.org"} {
+		r, err := PollingConfig{ForeignClaims: "check", PublicHost: host}.Resolve()
+		if err != nil || !r.ForeignCheck || r.PublicHost != want {
+			t.Errorf("%q: %+v %v", host, r, err)
+		}
+	}
+	// The host comes from DOMAIN when the config is loaded.
+	t.Setenv("DOMAIN", "beacon.example.org")
+	cfg, err := loadText(t, "polling:\n  foreign_claims: check\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := cfg.Polling.Resolve(); err != nil || r.PublicHost != "beacon.example.org" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	t.Setenv("DOMAIN", "")
+	if _, err := loadText(t, "polling:\n  foreign_claims: check\n"); err == nil || !strings.Contains(err.Error(), "DOMAIN") {
+		t.Fatalf("check without DOMAIN: %v", err)
 	}
 }
 

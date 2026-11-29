@@ -90,7 +90,7 @@ func (w *reqWorld) node(key byte) uuid.UUID {
 
 func (w *reqWorld) claim(d reqDevice, slots int, nodes ...string) {
 	w.t.Helper()
-	w.svc.HandleClaim(w.ctx, hex.EncodeToString(d.pub), reqClaimJSON(d.pub, w.now, slots, nodes...))
+	w.svc.HandleClaim(w.ctx, hex.EncodeToString(d.pub), "", reqClaimJSON(d.pub, w.now, slots, nodes...))
 }
 
 func (w *reqWorld) owners(d reqDevice, target byte) (polling.OwnerEntry, bool) {

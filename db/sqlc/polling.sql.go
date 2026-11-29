@@ -12,6 +12,42 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimNewestTimes = `-- name: ClaimNewestTimes :many
+SELECT pc.claimed_at, pc.received_at, pc.signed
+FROM polling_claims pc WHERE pc.observer_public_key = $1
+UNION ALL
+SELECT fc.claimed_at, fc.received_at, fc.signed
+FROM polling_foreign_claims fc WHERE fc.observer_public_key = $1
+`
+
+type ClaimNewestTimesRow struct {
+	ClaimedAt  pgtype.Timestamptz `json:"claimed_at"`
+	ReceivedAt pgtype.Timestamptz `json:"received_at"`
+	Signed     bool               `json:"signed"`
+}
+
+// The claim the observer has stored, own or foreign (it has at most one of each, and normally one in all): when it
+// was made and received and whether it was signed.
+func (q *Queries) ClaimNewestTimes(ctx context.Context, observerPublicKey []byte) ([]ClaimNewestTimesRow, error) {
+	rows, err := q.db.Query(ctx, claimNewestTimes, observerPublicKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimNewestTimesRow{}
+	for rows.Next() {
+		var i ClaimNewestTimesRow
+		if err := rows.Scan(&i.ClaimedAt, &i.ReceivedAt, &i.Signed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const compactTargetAssignments = `-- name: CompactTargetAssignments :exec
 UPDATE polling_assignments a SET rank = r.new_rank
 FROM (
@@ -62,6 +98,29 @@ func (q *Queries) CorroborateReadings(ctx context.Context, arg CorroborateReadin
 	return result.RowsAffected(), nil
 }
 
+const countObserverReadings = `-- name: CountObserverReadings :one
+SELECT count(*)::int AS readings, count(*) FILTER (WHERE foreign_source)::int AS foreign_readings
+FROM repeater_readings WHERE observer_public_key = $1 AND received_at > $2
+`
+
+type CountObserverReadingsParams struct {
+	ObserverPublicKey []byte             `json:"observer_public_key"`
+	ReceivedAt        pgtype.Timestamptz `json:"received_at"`
+}
+
+type CountObserverReadingsRow struct {
+	Readings        int32 `json:"readings"`
+	ForeignReadings int32 `json:"foreign_readings"`
+}
+
+// Readings the observer delivered since a time, and how many of them were stored as foreign.
+func (q *Queries) CountObserverReadings(ctx context.Context, arg CountObserverReadingsParams) (CountObserverReadingsRow, error) {
+	row := q.db.QueryRow(ctx, countObserverReadings, arg.ObserverPublicKey, arg.ReceivedAt)
+	var i CountObserverReadingsRow
+	err := row.Scan(&i.Readings, &i.ForeignReadings)
+	return i, err
+}
+
 const countTargetAssignments = `-- name: CountTargetAssignments :one
 SELECT count(*)::int FROM polling_assignments WHERE target_public_key = $1
 `
@@ -105,6 +164,15 @@ func (q *Queries) CurrentPollingPoller(ctx context.Context, targetPublicKey []by
 	return observer_public_key, err
 }
 
+const deleteExpiredForeignClaims = `-- name: DeleteExpiredForeignClaims :exec
+DELETE FROM polling_foreign_claims WHERE received_at < $1
+`
+
+func (q *Queries) DeleteExpiredForeignClaims(ctx context.Context, receivedAt pgtype.Timestamptz) error {
+	_, err := q.db.Exec(ctx, deleteExpiredForeignClaims, receivedAt)
+	return err
+}
+
 const deleteExpiredPollingClaims = `-- name: DeleteExpiredPollingClaims :exec
 DELETE FROM polling_claims WHERE received_at < $1
 `
@@ -120,6 +188,27 @@ DELETE FROM repeater_readings WHERE received_at < $1
 
 func (q *Queries) DeleteExpiredRepeaterReadings(ctx context.Context, receivedAt pgtype.Timestamptz) error {
 	_, err := q.db.Exec(ctx, deleteExpiredRepeaterReadings, receivedAt)
+	return err
+}
+
+const deleteForeignClaim = `-- name: DeleteForeignClaim :execrows
+DELETE FROM polling_foreign_claims WHERE observer_public_key = $1
+`
+
+func (q *Queries) DeleteForeignClaim(ctx context.Context, observerPublicKey []byte) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteForeignClaim, observerPublicKey)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteForeignTargets = `-- name: DeleteForeignTargets :exec
+DELETE FROM polling_foreign_targets WHERE observer_public_key = $1
+`
+
+func (q *Queries) DeleteForeignTargets(ctx context.Context, observerPublicKey []byte) error {
+	_, err := q.db.Exec(ctx, deleteForeignTargets, observerPublicKey)
 	return err
 }
 
@@ -175,6 +264,19 @@ func (q *Queries) DeletePollingCandidates(ctx context.Context, observerPublicKey
 	return err
 }
 
+const deletePollingClaim = `-- name: DeletePollingClaim :execrows
+DELETE FROM polling_claims WHERE observer_public_key = $1
+`
+
+// The observer's own claim and, by cascade, its candidates. Run under LockPollingSeats.
+func (q *Queries) DeletePollingClaim(ctx context.Context, observerPublicKey []byte) (int64, error) {
+	result, err := q.db.Exec(ctx, deletePollingClaim, observerPublicKey)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getPollingState = `-- name: GetPollingState :one
 SELECT paused, paused_until, excluded_nodes FROM polling_state WHERE id
 `
@@ -190,6 +292,32 @@ func (q *Queries) GetPollingState(ctx context.Context) (GetPollingStateRow, erro
 	var i GetPollingStateRow
 	err := row.Scan(&i.Paused, &i.PausedUntil, &i.ExcludedNodes)
 	return i, err
+}
+
+const hasForeignReporter = `-- name: HasForeignReporter :one
+SELECT (EXISTS (
+    SELECT 1 FROM polling_foreign_targets ft
+    JOIN polling_foreign_claims fc ON fc.observer_public_key = ft.observer_public_key
+    WHERE ft.target_public_key = $1 AND fc.received_at > $2
+) OR EXISTS (
+    SELECT 1 FROM repeater_readings r
+    WHERE r.target_public_key = $1 AND r.foreign_source AND r.received_at > $3
+))::boolean AS found
+`
+
+type HasForeignReporterParams struct {
+	TargetPublicKey []byte             `json:"target_public_key"`
+	ClaimsAfter     pgtype.Timestamptz `json:"claims_after"`
+	ReadingsAfter   pgtype.Timestamptz `json:"readings_after"`
+}
+
+// True when an observer this server does not manage is checking the target: a live foreign claim names it, or a
+// foreign reading of it arrived after readings_after.
+func (q *Queries) HasForeignReporter(ctx context.Context, arg HasForeignReporterParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasForeignReporter, arg.TargetPublicKey, arg.ClaimsAfter, arg.ReadingsAfter)
+	var found bool
+	err := row.Scan(&found)
+	return found, err
 }
 
 const hasLivePollingCandidate = `-- name: HasLivePollingCandidate :one
@@ -211,6 +339,29 @@ func (q *Queries) HasLivePollingCandidate(ctx context.Context, arg HasLivePollin
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const insertForeignTarget = `-- name: InsertForeignTarget :exec
+INSERT INTO polling_foreign_targets (observer_public_key, target_public_key, state, misses)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (observer_public_key, target_public_key) DO NOTHING
+`
+
+type InsertForeignTargetParams struct {
+	ObserverPublicKey []byte `json:"observer_public_key"`
+	TargetPublicKey   []byte `json:"target_public_key"`
+	State             string `json:"state"`
+	Misses            int16  `json:"misses"`
+}
+
+func (q *Queries) InsertForeignTarget(ctx context.Context, arg InsertForeignTargetParams) error {
+	_, err := q.db.Exec(ctx, insertForeignTarget,
+		arg.ObserverPublicKey,
+		arg.TargetPublicKey,
+		arg.State,
+		arg.Misses,
+	)
+	return err
 }
 
 const insertPollingAssignment = `-- name: InsertPollingAssignment :exec
@@ -280,7 +431,7 @@ INSERT INTO repeater_readings (
     battery_mv, temperature_c, poll_snr,
     uptime_secs, packets_recv, packets_sent, recv_flood, recv_direct, sent_flood, sent_direct,
     tx_air_secs, rx_air_secs, recv_errors, noise_floor, last_rssi, tx_queue, flood_dups, direct_dups, err_events, last_snr,
-    lpp, packet_hash, client, trusted)
+    lpp, packet_hash, client, foreign_source, trusted)
 SELECT
     $1, $2,
     $3, $4, $5, $6, $7,
@@ -289,21 +440,29 @@ SELECT
     $16, $17, $18, $19, $20,
     $21, $22, $23, $24, $25,
     $26, $27,
-    $28, $29, $30,
-    -- Same rule as latest_ts in PollingOwnerRows, frozen at insert time.
-    EXISTS (
+    $28, $29, $30, $31::boolean,
+    -- Same rule as latest_ts in PollingOwnerRows, frozen at insert time. A foreign observer holds no assignment, so
+    -- its reading is trusted on the same evidence an election would have counted: zero-hop adverts of the target it
+    -- heard since evidence_since, missing signal left out.
+    CASE WHEN $31::boolean THEN EXISTS (
+        SELECT 1 FROM packets p
+        JOIN packet_observations o ON o.packet_hash = p.packet_hash
+        WHERE p.origin_pubkey = $1 AND p.payload_type = 4
+          AND o.observer_id = $3::uuid AND o.hop_count = 0 AND o.snr IS NOT NULL
+          AND p.first_heard_at >= $32::timestamptz AND NOT (o.snr = 0 AND o.rssi = 0)
+    ) ELSE EXISTS (
         SELECT 1 FROM polling_assignments t
         WHERE t.target_public_key = $1 AND t.observer_public_key = $2
           AND t.evidence_count > 0
-    )
+    ) END
 WHERE NOT EXISTS (
     SELECT 1 FROM repeater_readings x
     WHERE x.target_public_key = $1 AND x.observer_public_key = $2
-      AND x.method = $6 AND x.received_at > $31
+      AND x.method = $6 AND x.received_at > $33
 ) AND (
     SELECT count(*) FROM repeater_readings b
-    WHERE b.observer_public_key = $2 AND b.received_at > $32
-) < $33::bigint
+    WHERE b.observer_public_key = $2 AND b.received_at > $34
+) < $35::bigint
 ON CONFLICT (target_public_key, observer_public_key, tag, method) DO NOTHING
 `
 
@@ -338,6 +497,8 @@ type InsertRepeaterReadingParams struct {
 	Lpp               []byte             `json:"lpp"`
 	PacketHash        []byte             `json:"packet_hash"`
 	Client            string             `json:"client"`
+	ForeignSource     bool               `json:"foreign_source"`
+	EvidenceSince     pgtype.Timestamptz `json:"evidence_since"`
 	RecentAfter       pgtype.Timestamptz `json:"recent_after"`
 	BudgetAfter       pgtype.Timestamptz `json:"budget_after"`
 	Budget            int64              `json:"budget"`
@@ -377,6 +538,8 @@ func (q *Queries) InsertRepeaterReading(ctx context.Context, arg InsertRepeaterR
 		arg.Lpp,
 		arg.PacketHash,
 		arg.Client,
+		arg.ForeignSource,
+		arg.EvidenceSince,
 		arg.RecentAfter,
 		arg.BudgetAfter,
 		arg.Budget,
@@ -463,7 +626,7 @@ func (q *Queries) LatestNodeReadings(ctx context.Context, arg LatestNodeReadings
 }
 
 const latestNodeStatusReadingBefore = `-- name: LatestNodeStatusReadingBefore :many
-SELECT sampled_at, method, trusted, battery_mv, temperature_c, noise_floor, last_rssi, last_snr, uptime_secs, tx_queue,
+SELECT sampled_at, method, trusted, foreign_source, battery_mv, temperature_c, noise_floor, last_rssi, last_snr, uptime_secs, tx_queue,
        tx_air_secs, rx_air_secs, packets_recv, packets_sent, recv_errors
 FROM repeater_readings
 WHERE target_public_key = $1
@@ -481,21 +644,22 @@ type LatestNodeStatusReadingBeforeParams struct {
 }
 
 type LatestNodeStatusReadingBeforeRow struct {
-	SampledAt    pgtype.Timestamptz `json:"sampled_at"`
-	Method       string             `json:"method"`
-	Trusted      bool               `json:"trusted"`
-	BatteryMv    *int32             `json:"battery_mv"`
-	TemperatureC *float32           `json:"temperature_c"`
-	NoiseFloor   *int32             `json:"noise_floor"`
-	LastRssi     *int32             `json:"last_rssi"`
-	LastSnr      *float32           `json:"last_snr"`
-	UptimeSecs   *int64             `json:"uptime_secs"`
-	TxQueue      *int32             `json:"tx_queue"`
-	TxAirSecs    *int64             `json:"tx_air_secs"`
-	RxAirSecs    *int64             `json:"rx_air_secs"`
-	PacketsRecv  *int64             `json:"packets_recv"`
-	PacketsSent  *int64             `json:"packets_sent"`
-	RecvErrors   *int64             `json:"recv_errors"`
+	SampledAt     pgtype.Timestamptz `json:"sampled_at"`
+	Method        string             `json:"method"`
+	Trusted       bool               `json:"trusted"`
+	ForeignSource bool               `json:"foreign_source"`
+	BatteryMv     *int32             `json:"battery_mv"`
+	TemperatureC  *float32           `json:"temperature_c"`
+	NoiseFloor    *int32             `json:"noise_floor"`
+	LastRssi      *int32             `json:"last_rssi"`
+	LastSnr       *float32           `json:"last_snr"`
+	UptimeSecs    *int64             `json:"uptime_secs"`
+	TxQueue       *int32             `json:"tx_queue"`
+	TxAirSecs     *int64             `json:"tx_air_secs"`
+	RxAirSecs     *int64             `json:"rx_air_secs"`
+	PacketsRecv   *int64             `json:"packets_recv"`
+	PacketsSent   *int64             `json:"packets_sent"`
+	RecvErrors    *int64             `json:"recv_errors"`
 }
 
 // The newest status reading before since: the baseline for the first counter increments in range.
@@ -512,6 +676,7 @@ func (q *Queries) LatestNodeStatusReadingBefore(ctx context.Context, arg LatestN
 			&i.SampledAt,
 			&i.Method,
 			&i.Trusted,
+			&i.ForeignSource,
 			&i.BatteryMv,
 			&i.TemperatureC,
 			&i.NoiseFloor,
@@ -535,8 +700,74 @@ func (q *Queries) LatestNodeStatusReadingBefore(ctx context.Context, arg LatestN
 	return items, nil
 }
 
+const listForeignReporters = `-- name: ListForeignReporters :many
+WITH keys AS (
+    SELECT ft.observer_public_key FROM polling_foreign_targets ft
+    JOIN polling_foreign_claims fc ON fc.observer_public_key = ft.observer_public_key
+    WHERE ft.target_public_key = $1 AND fc.received_at > $2
+    UNION
+    SELECT r.observer_public_key FROM repeater_readings r
+    WHERE r.target_public_key = $1 AND r.foreign_source AND r.received_at > $3
+)
+SELECT o.id AS observer_id,
+       COALESCE(NULLIF(o.display_name, ''), left(encode(o.public_key, 'hex'), 8))::text AS name,
+       COALESCE(fc.poll_host, '')::text AS poll_host, COALESCE(fc.signed, false)::boolean AS signed,
+       fc.received_at AS claim_received_at,
+       (SELECT r.sampled_at FROM repeater_readings r
+        WHERE r.target_public_key = $1 AND r.observer_public_key = k.observer_public_key
+        ORDER BY r.sampled_at DESC LIMIT 1)::timestamptz AS latest_reading_at
+FROM keys k
+JOIN observers o ON o.public_key = k.observer_public_key
+LEFT JOIN polling_foreign_claims fc ON fc.observer_public_key = k.observer_public_key AND fc.received_at > $2
+ORDER BY name, o.id
+`
+
+type ListForeignReportersParams struct {
+	TargetPublicKey []byte             `json:"target_public_key"`
+	ClaimsAfter     pgtype.Timestamptz `json:"claims_after"`
+	ReadingsAfter   pgtype.Timestamptz `json:"readings_after"`
+}
+
+type ListForeignReportersRow struct {
+	ObserverID      uuid.UUID          `json:"observer_id"`
+	Name            string             `json:"name"`
+	PollHost        string             `json:"poll_host"`
+	Signed          bool               `json:"signed"`
+	ClaimReceivedAt pgtype.Timestamptz `json:"claim_received_at"`
+	LatestReadingAt pgtype.Timestamptz `json:"latest_reading_at"`
+}
+
+// The observers HasForeignReporter counts, each with its claim (NULL for one that only sends readings) and the
+// newest reading it delivered for the target. An observer without a row is left out.
+func (q *Queries) ListForeignReporters(ctx context.Context, arg ListForeignReportersParams) ([]ListForeignReportersRow, error) {
+	rows, err := q.db.Query(ctx, listForeignReporters, arg.TargetPublicKey, arg.ClaimsAfter, arg.ReadingsAfter)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListForeignReportersRow{}
+	for rows.Next() {
+		var i ListForeignReportersRow
+		if err := rows.Scan(
+			&i.ObserverID,
+			&i.Name,
+			&i.PollHost,
+			&i.Signed,
+			&i.ClaimReceivedAt,
+			&i.LatestReadingAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNodeReadings = `-- name: ListNodeReadings :many
-SELECT sampled_at, method, trusted, battery_mv, temperature_c, noise_floor, last_rssi, last_snr, uptime_secs, tx_queue,
+SELECT sampled_at, method, trusted, foreign_source, battery_mv, temperature_c, noise_floor, last_rssi, last_snr, uptime_secs, tx_queue,
        tx_air_secs, rx_air_secs, packets_recv, packets_sent, recv_errors
 FROM repeater_readings
 WHERE target_public_key = $1
@@ -554,21 +785,22 @@ type ListNodeReadingsParams struct {
 }
 
 type ListNodeReadingsRow struct {
-	SampledAt    pgtype.Timestamptz `json:"sampled_at"`
-	Method       string             `json:"method"`
-	Trusted      bool               `json:"trusted"`
-	BatteryMv    *int32             `json:"battery_mv"`
-	TemperatureC *float32           `json:"temperature_c"`
-	NoiseFloor   *int32             `json:"noise_floor"`
-	LastRssi     *int32             `json:"last_rssi"`
-	LastSnr      *float32           `json:"last_snr"`
-	UptimeSecs   *int64             `json:"uptime_secs"`
-	TxQueue      *int32             `json:"tx_queue"`
-	TxAirSecs    *int64             `json:"tx_air_secs"`
-	RxAirSecs    *int64             `json:"rx_air_secs"`
-	PacketsRecv  *int64             `json:"packets_recv"`
-	PacketsSent  *int64             `json:"packets_sent"`
-	RecvErrors   *int64             `json:"recv_errors"`
+	SampledAt     pgtype.Timestamptz `json:"sampled_at"`
+	Method        string             `json:"method"`
+	Trusted       bool               `json:"trusted"`
+	ForeignSource bool               `json:"foreign_source"`
+	BatteryMv     *int32             `json:"battery_mv"`
+	TemperatureC  *float32           `json:"temperature_c"`
+	NoiseFloor    *int32             `json:"noise_floor"`
+	LastRssi      *int32             `json:"last_rssi"`
+	LastSnr       *float32           `json:"last_snr"`
+	UptimeSecs    *int64             `json:"uptime_secs"`
+	TxQueue       *int32             `json:"tx_queue"`
+	TxAirSecs     *int64             `json:"tx_air_secs"`
+	RxAirSecs     *int64             `json:"rx_air_secs"`
+	PacketsRecv   *int64             `json:"packets_recv"`
+	PacketsSent   *int64             `json:"packets_sent"`
+	RecvErrors    *int64             `json:"recv_errors"`
 }
 
 // Readings of one target in [since, until) ascending; until is open when NULL. Untrusted ones only when asked for.
@@ -590,6 +822,7 @@ func (q *Queries) ListNodeReadings(ctx context.Context, arg ListNodeReadingsPara
 			&i.SampledAt,
 			&i.Method,
 			&i.Trusted,
+			&i.ForeignSource,
 			&i.BatteryMv,
 			&i.TemperatureC,
 			&i.NoiseFloor,
@@ -1012,6 +1245,63 @@ func (q *Queries) LockPollingTarget(ctx context.Context, targetPublicKey []byte)
 	return err
 }
 
+const nodeForeignPoller = `-- name: NodeForeignPoller :many
+SELECT fc.received_at, fc.poll_host, fc.signed, ft.target_public_key, ft.state, ft.misses,
+       n.id AS node_id, COALESCE(n.name, '')::text AS name,
+       (SELECT r.sampled_at FROM repeater_readings r
+        WHERE r.target_public_key = ft.target_public_key AND r.observer_public_key = fc.observer_public_key
+        ORDER BY r.sampled_at DESC LIMIT 1)::timestamptz AS latest_reading_at
+FROM polling_foreign_claims fc
+LEFT JOIN polling_foreign_targets ft ON ft.observer_public_key = fc.observer_public_key
+LEFT JOIN nodes n ON n.public_key = ft.target_public_key
+WHERE fc.observer_public_key = $1
+ORDER BY lower(NULLIF(n.name, '')) NULLS LAST, ft.target_public_key
+`
+
+type NodeForeignPollerRow struct {
+	ReceivedAt      pgtype.Timestamptz `json:"received_at"`
+	PollHost        string             `json:"poll_host"`
+	Signed          bool               `json:"signed"`
+	TargetPublicKey []byte             `json:"target_public_key"`
+	State           *string            `json:"state"`
+	Misses          *int16             `json:"misses"`
+	NodeID          pgtype.UUID        `json:"node_id"`
+	Name            string             `json:"name"`
+	LatestReadingAt pgtype.Timestamptz `json:"latest_reading_at"`
+}
+
+// The observer's foreign claim, live or expired, and the targets it names; one row with a NULL target when it names
+// none, no rows when it has no foreign claim.
+func (q *Queries) NodeForeignPoller(ctx context.Context, observerPublicKey []byte) ([]NodeForeignPollerRow, error) {
+	rows, err := q.db.Query(ctx, nodeForeignPoller, observerPublicKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NodeForeignPollerRow{}
+	for rows.Next() {
+		var i NodeForeignPollerRow
+		if err := rows.Scan(
+			&i.ReceivedAt,
+			&i.PollHost,
+			&i.Signed,
+			&i.TargetPublicKey,
+			&i.State,
+			&i.Misses,
+			&i.NodeID,
+			&i.Name,
+			&i.LatestReadingAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nodeHasReadings = `-- name: NodeHasReadings :one
 SELECT EXISTS (SELECT 1 FROM repeater_readings WHERE target_public_key = $1)
 `
@@ -1037,9 +1327,11 @@ func (q *Queries) NodeLatestTrustedReadingAt(ctx context.Context, targetPublicKe
 const nodePoller = `-- name: NodePoller :many
 WITH cl AS MATERIALIZED (
     SELECT p.observer_public_key, p.received_at, p.accepts_requests, p.request_slots::int AS request_slots,
-           p.max_slots, p.poll_interval,
+           p.max_slots, p.poll_interval, p.poll_host, p.signed,
            (SELECT count(*) FROM repeater_readings r
             WHERE r.observer_public_key = p.observer_public_key AND r.received_at > $1)::int AS readings,
+           (SELECT count(*) FROM repeater_readings r
+            WHERE r.observer_public_key = p.observer_public_key AND r.received_at > $1 AND r.foreign_source)::int AS foreign_readings,
            (SELECT count(*) FROM polling_assignments x
             JOIN polling_targets pt ON pt.target_public_key = x.target_public_key AND pt.active_request_id IS NOT NULL
             WHERE x.observer_public_key = p.observer_public_key AND x.requested
@@ -1048,7 +1340,8 @@ WITH cl AS MATERIALIZED (
     FROM polling_claims p
     WHERE p.observer_public_key = $2
 )
-SELECT cl.received_at, cl.accepts_requests, cl.request_slots, cl.max_slots, cl.poll_interval, cl.readings, cl.pending_seats,
+SELECT cl.received_at, cl.accepts_requests, cl.request_slots, cl.max_slots, cl.poll_interval, cl.poll_host, cl.signed,
+       cl.readings, cl.foreign_readings, cl.pending_seats,
        c.target_public_key, c.requested, c.state, c.misses, c.last_attempt, c.last_ok, c.claimed_snr,
        a.rank, a.evidence_snr, COALESCE(a.evidence_count, 0)::int AS evidence_count,
        n.id AS node_id, COALESCE(n.name, '')::text AS name,
@@ -1073,7 +1366,10 @@ type NodePollerRow struct {
 	RequestSlots    int32              `json:"request_slots"`
 	MaxSlots        *int16             `json:"max_slots"`
 	PollInterval    *int32             `json:"poll_interval"`
+	PollHost        string             `json:"poll_host"`
+	Signed          bool               `json:"signed"`
 	Readings        int32              `json:"readings"`
+	ForeignReadings int32              `json:"foreign_readings"`
 	PendingSeats    int32              `json:"pending_seats"`
 	TargetPublicKey []byte             `json:"target_public_key"`
 	Requested       *bool              `json:"requested"`
@@ -1112,7 +1408,10 @@ func (q *Queries) NodePoller(ctx context.Context, arg NodePollerParams) ([]NodeP
 			&i.RequestSlots,
 			&i.MaxSlots,
 			&i.PollInterval,
+			&i.PollHost,
+			&i.Signed,
 			&i.Readings,
+			&i.ForeignReadings,
 			&i.PendingSeats,
 			&i.TargetPublicKey,
 			&i.Requested,
@@ -1333,6 +1632,17 @@ func (q *Queries) PollingAdminTargets(ctx context.Context, arg PollingAdminTarge
 	return items, nil
 }
 
+const pollingClaimClaimedAt = `-- name: PollingClaimClaimedAt :one
+SELECT claimed_at FROM polling_claims WHERE observer_public_key = $1
+`
+
+func (q *Queries) PollingClaimClaimedAt(ctx context.Context, observerPublicKey []byte) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, pollingClaimClaimedAt, observerPublicKey)
+	var claimed_at pgtype.Timestamptz
+	err := row.Scan(&claimed_at)
+	return claimed_at, err
+}
+
 const pollingClaimReceivedAt = `-- name: PollingClaimReceivedAt :one
 SELECT received_at FROM polling_claims WHERE observer_public_key = $1
 `
@@ -1524,18 +1834,58 @@ func (q *Queries) TryPollingElectionLock(ctx context.Context) (bool, error) {
 	return pg_try_advisory_lock, err
 }
 
+const upsertForeignClaim = `-- name: UpsertForeignClaim :execrows
+INSERT INTO polling_foreign_claims (observer_public_key, observer_id, client, poll_host, signed, claimed_at, received_at)
+VALUES ($1, $2, $3, $4, $5,
+        $6, $7)
+ON CONFLICT (observer_public_key) DO UPDATE SET
+    observer_id = EXCLUDED.observer_id, client = EXCLUDED.client, poll_host = EXCLUDED.poll_host, signed = EXCLUDED.signed,
+    claimed_at = EXCLUDED.claimed_at, received_at = EXCLUDED.received_at
+WHERE EXCLUDED.claimed_at > polling_foreign_claims.claimed_at AND polling_foreign_claims.received_at <= $8
+`
+
+type UpsertForeignClaimParams struct {
+	ObserverPublicKey  []byte             `json:"observer_public_key"`
+	ObserverID         uuid.UUID          `json:"observer_id"`
+	Client             string             `json:"client"`
+	PollHost           string             `json:"poll_host"`
+	Signed             bool               `json:"signed"`
+	ClaimedAt          pgtype.Timestamptz `json:"claimed_at"`
+	ReceivedAt         pgtype.Timestamptz `json:"received_at"`
+	PreviousReceivedBy pgtype.Timestamptz `json:"previous_received_by"`
+}
+
+// The same newer-and-not-too-soon rule as UpsertPollingClaim.
+func (q *Queries) UpsertForeignClaim(ctx context.Context, arg UpsertForeignClaimParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upsertForeignClaim,
+		arg.ObserverPublicKey,
+		arg.ObserverID,
+		arg.Client,
+		arg.PollHost,
+		arg.Signed,
+		arg.ClaimedAt,
+		arg.ReceivedAt,
+		arg.PreviousReceivedBy,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const upsertPollingClaim = `-- name: UpsertPollingClaim :execrows
-INSERT INTO polling_claims (observer_public_key, observer_id, origin, client, policy_version, community, accepts_requests, request_slots, max_slots, poll_interval, claimed_at, received_at)
+INSERT INTO polling_claims (observer_public_key, observer_id, origin, client, policy_version, community, accepts_requests, request_slots, max_slots, poll_interval, poll_host, signed, claimed_at, received_at)
 VALUES ($1, $2, $3, $4, $5,
         $6, $7, $8, $9, $10,
-        $11, $12)
+        $11, $12, $13, $14)
 ON CONFLICT (observer_public_key) DO UPDATE SET
     observer_id = EXCLUDED.observer_id, origin = EXCLUDED.origin, client = EXCLUDED.client,
     policy_version = EXCLUDED.policy_version, community = EXCLUDED.community,
     accepts_requests = EXCLUDED.accepts_requests, request_slots = EXCLUDED.request_slots,
     max_slots = EXCLUDED.max_slots, poll_interval = EXCLUDED.poll_interval,
+    poll_host = EXCLUDED.poll_host, signed = EXCLUDED.signed,
     claimed_at = EXCLUDED.claimed_at, received_at = EXCLUDED.received_at
-WHERE EXCLUDED.claimed_at > polling_claims.claimed_at AND polling_claims.received_at <= $13
+WHERE EXCLUDED.claimed_at > polling_claims.claimed_at AND polling_claims.received_at <= $15
 `
 
 type UpsertPollingClaimParams struct {
@@ -1549,6 +1899,8 @@ type UpsertPollingClaimParams struct {
 	RequestSlots       int16              `json:"request_slots"`
 	MaxSlots           *int16             `json:"max_slots"`
 	PollInterval       *int32             `json:"poll_interval"`
+	PollHost           string             `json:"poll_host"`
+	Signed             bool               `json:"signed"`
 	ClaimedAt          pgtype.Timestamptz `json:"claimed_at"`
 	ReceivedAt         pgtype.Timestamptz `json:"received_at"`
 	PreviousReceivedBy pgtype.Timestamptz `json:"previous_received_by"`
@@ -1568,6 +1920,8 @@ func (q *Queries) UpsertPollingClaim(ctx context.Context, arg UpsertPollingClaim
 		arg.RequestSlots,
 		arg.MaxSlots,
 		arg.PollInterval,
+		arg.PollHost,
+		arg.Signed,
 		arg.ClaimedAt,
 		arg.ReceivedAt,
 		arg.PreviousReceivedBy,

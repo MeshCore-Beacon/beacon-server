@@ -30,6 +30,11 @@ type PollingConfig struct {
 	RequestObservers   string `yaml:"request_observers"`    // all (default) or approved
 	// EvidenceWindow is how far back zero-hop adverts count as evidence that an observer hears a repeater.
 	EvidenceWindow duration `yaml:"evidence_window"` // default 168h
+	// ForeignClaims is off (default) or check: whether to tell this server's observers from ones that report
+	// elsewhere.
+	ForeignClaims string `yaml:"foreign_claims"`
+	// PublicHost is the host observers reach this server at. Load sets it from DOMAIN; it is not read from YAML.
+	PublicHost string `yaml:"-"`
 }
 
 // ResolvedPolling is PollingConfig with defaults applied and values parsed.
@@ -49,6 +54,10 @@ type ResolvedPolling struct {
 	OfflineDisableDays int
 	RequestObservers   string
 	EvidenceWindow     time.Duration
+	// ForeignCheck is true when polling.foreign_claims is check; PublicHost is then this server's host, lowercase
+	// with no port, the one a claim's poll_url must name.
+	ForeignCheck bool
+	PublicHost   string
 }
 
 // Who may take a requested repeater and be sent its guest password: any observer that opted in and has advert
@@ -76,6 +85,14 @@ const (
 const (
 	PollingAuthorityEvidence = "evidence"
 	PollingAuthorityApproved = "approved"
+)
+
+// Whether a claim can come from an observer this server does not manage. off treats every claim as this server's
+// own. check takes a claim as its own only when its signed poll_url names this server, or, for firmware that sends
+// none, when a rebroadcaster says it arrived on one of polling.mqtt_hosts.
+const (
+	ForeignClaimsOff   = "off"
+	ForeignClaimsCheck = "check"
 )
 
 const (
@@ -129,6 +146,17 @@ func (p PollingConfig) Resolve() (ResolvedPolling, error) {
 		r.ReadingRetention = 744 * time.Hour
 	}
 
+	switch p.ForeignClaims {
+	case "", ForeignClaimsOff:
+	case ForeignClaimsCheck:
+		r.ForeignCheck = true
+		r.PublicHost = HostOnly(strings.ToLower(strings.TrimSpace(p.PublicHost)))
+		if r.PublicHost == "" {
+			return ResolvedPolling{}, fmt.Errorf("DOMAIN: required when polling.foreign_claims is check; set it in the environment to the host observers reach this server at")
+		}
+	default:
+		return ResolvedPolling{}, fmt.Errorf("polling.foreign_claims must be off or check")
+	}
 	if len(p.MQTTHosts) > maxPollingHosts {
 		return ResolvedPolling{}, fmt.Errorf("polling.mqtt_hosts: at most %d hosts", maxPollingHosts)
 	}

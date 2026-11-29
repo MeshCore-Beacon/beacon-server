@@ -460,7 +460,7 @@ func (w *Worker) handleMessageContext(parent context.Context, msg message) {
 		w.handleNeighbors(ctx, iata, pubkeyHex, msg.Payload())
 	case "polling":
 		if w.polling != nil {
-			w.polling.HandleClaim(ctx, pubkeyHex, msg.Payload())
+			w.polling.HandleClaim(ctx, pubkeyHex, sourceOf(ctx).Host, msg.Payload())
 		}
 	case "telemetry", "battery":
 		if w.polling != nil {
