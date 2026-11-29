@@ -114,6 +114,11 @@ func TestSignedMessagesRefuseDuplicateKeys(t *testing.T) {
 			t.Fatalf("reading with %s: %v", extra, err)
 		}
 	}
+	// The same with no lowercase copy: absent in the signed line, present to the struct decoder.
+	alone := editReading(t, firmwareTelemetry, func(_, r map[string]any) { delete(r, "source"); r["Source"] = "poll" })
+	if _, err := ParseReadings(alone); !errors.Is(err, ErrReadingSignature) {
+		t.Fatalf("reading with a capitalised key: %v", err)
+	}
 	dupClaim := strings.Replace(firmwareClaim, `"community": true,`, `"community": false, "community": true,`, 1)
 	if _, err := ParseClaim([]byte(dupClaim)); !errors.Is(err, ErrClaimSignature) {
 		t.Fatalf("claim with a duplicate key: %v", err)
