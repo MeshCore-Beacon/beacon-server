@@ -406,32 +406,32 @@ func (q *Queries) InsertPollingCandidate(ctx context.Context, arg InsertPollingC
 const insertRepeaterReading = `-- name: InsertRepeaterReading :execrows
 INSERT INTO repeater_readings (
     target_public_key, observer_public_key, observer_id, sampled_at, received_at, method, tag,
-    battery_mv, temperature_c, poll_snr,
+    battery_mv, temperature_c, poll_snr, poll_rssi, signed,
     uptime_secs, packets_recv, packets_sent, recv_flood, recv_direct, sent_flood, sent_direct,
     tx_air_secs, rx_air_secs, recv_errors, noise_floor, last_rssi, tx_queue, flood_dups, direct_dups, err_events, last_snr,
     lpp, packet_hash, client, foreign_source, trusted)
 SELECT
     $1, $2,
     $3, $4, $5, $6, $7,
-    $8, $9, $10,
-    $11, $12, $13, $14, $15,
-    $16, $17, $18, $19, $20,
-    $21, $22, $23, $24, $25,
-    $26, $27,
-    $28, $29, $30,
+    $8, $9, $10, $11, $12,
+    $13, $14, $15, $16, $17,
+    $18, $19, $20, $21, $22,
+    $23, $24, $25, $26, $27,
+    $28, $29,
+    $30, $31, $32,
     -- A reading with no claim behind it is foreign unless this server gave the observer the target: a requested
     -- target is assigned before the device's claim names it.
-    ($31::boolean AND NOT EXISTS (
+    ($33::boolean AND NOT EXISTS (
         SELECT 1 FROM polling_assignments t
         WHERE t.target_public_key = $1 AND t.observer_public_key = $2)),
     -- Same rule as latest_ts in PollingOwnerRows, frozen at insert time. A foreign observer holds no assignment, so
     -- its reading is trusted on the same evidence an election would have counted: zero-hop adverts of the target it
     -- heard since evidence_since, missing signal left out.
     -- With polling.authority approved only an approved observer's readings count, foreign or not.
-    CASE WHEN $31::boolean AND NOT EXISTS (
+    CASE WHEN $33::boolean AND NOT EXISTS (
         SELECT 1 FROM polling_assignments t
         WHERE t.target_public_key = $1 AND t.observer_public_key = $2
-    ) THEN (NOT $32::boolean OR EXISTS (
+    ) THEN (NOT $34::boolean OR EXISTS (
         SELECT 1 FROM polling_observers po
         WHERE po.observer_public_key = $2 AND po.approved
     )) AND EXISTS (
@@ -439,7 +439,7 @@ SELECT
         JOIN packet_observations o ON o.packet_hash = p.packet_hash
         WHERE p.origin_pubkey = $1 AND p.payload_type = 4
           AND o.observer_id = $3::uuid AND o.hop_count = 0 AND o.snr IS NOT NULL
-          AND p.first_heard_at >= $33::timestamptz AND NOT (o.snr = 0 AND o.rssi = 0)
+          AND p.first_heard_at >= $35::timestamptz AND NOT (o.snr = 0 AND o.rssi = 0)
     ) ELSE EXISTS (
         SELECT 1 FROM polling_assignments t
         WHERE t.target_public_key = $1 AND t.observer_public_key = $2
@@ -448,11 +448,11 @@ SELECT
 WHERE NOT EXISTS (
     SELECT 1 FROM repeater_readings x
     WHERE x.target_public_key = $1 AND x.observer_public_key = $2
-      AND x.method = $6 AND x.received_at > $34
+      AND x.method = $6 AND x.received_at > $36
 ) AND (
     SELECT count(*) FROM repeater_readings b
-    WHERE b.observer_public_key = $2 AND b.received_at > $35
-) < $36::bigint
+    WHERE b.observer_public_key = $2 AND b.received_at > $37
+) < $38::bigint
 ON CONFLICT (target_public_key, observer_public_key, tag, method) DO NOTHING
 `
 
@@ -467,6 +467,8 @@ type InsertRepeaterReadingParams struct {
 	BatteryMv         *int32             `json:"battery_mv"`
 	TemperatureC      *float32           `json:"temperature_c"`
 	PollSnr           *float32           `json:"poll_snr"`
+	PollRssi          *int16             `json:"poll_rssi"`
+	Signed            bool               `json:"signed"`
 	UptimeSecs        *int64             `json:"uptime_secs"`
 	PacketsRecv       *int64             `json:"packets_recv"`
 	PacketsSent       *int64             `json:"packets_sent"`
@@ -509,6 +511,8 @@ func (q *Queries) InsertRepeaterReading(ctx context.Context, arg InsertRepeaterR
 		arg.BatteryMv,
 		arg.TemperatureC,
 		arg.PollSnr,
+		arg.PollRssi,
+		arg.Signed,
 		arg.UptimeSecs,
 		arg.PacketsRecv,
 		arg.PacketsSent,

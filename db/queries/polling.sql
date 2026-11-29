@@ -142,14 +142,14 @@ ON CONFLICT (observer_public_key, target_public_key) DO NOTHING;
 -- method received after recent_after, or budget readings of any target received after budget_after.
 INSERT INTO repeater_readings (
     target_public_key, observer_public_key, observer_id, sampled_at, received_at, method, tag,
-    battery_mv, temperature_c, poll_snr,
+    battery_mv, temperature_c, poll_snr, poll_rssi, signed,
     uptime_secs, packets_recv, packets_sent, recv_flood, recv_direct, sent_flood, sent_direct,
     tx_air_secs, rx_air_secs, recv_errors, noise_floor, last_rssi, tx_queue, flood_dups, direct_dups, err_events, last_snr,
     lpp, packet_hash, client, foreign_source, trusted)
 SELECT
     sqlc.arg(target_public_key), sqlc.arg(observer_public_key),
     sqlc.arg(observer_id), sqlc.arg(sampled_at), sqlc.arg(received_at), sqlc.arg(method), sqlc.arg(tag),
-    sqlc.narg(battery_mv), sqlc.narg(temperature_c), sqlc.narg(poll_snr),
+    sqlc.narg(battery_mv), sqlc.narg(temperature_c), sqlc.narg(poll_snr), sqlc.narg(poll_rssi), sqlc.arg(signed),
     sqlc.narg(uptime_secs), sqlc.narg(packets_recv), sqlc.narg(packets_sent), sqlc.narg(recv_flood), sqlc.narg(recv_direct),
     sqlc.narg(sent_flood), sqlc.narg(sent_direct), sqlc.narg(tx_air_secs), sqlc.narg(rx_air_secs), sqlc.narg(recv_errors),
     sqlc.narg(noise_floor), sqlc.narg(last_rssi), sqlc.narg(tx_queue), sqlc.narg(flood_dups), sqlc.narg(direct_dups),

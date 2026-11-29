@@ -72,9 +72,13 @@ type Reading struct {
 	BatteryMV    *int
 	TemperatureC *float64
 	PollSNR      *float64
-	Stats        Stats
-	LPP          []byte
-	PacketHash   []byte
+	// PollRSSI is the signal strength of the repeater's reply, in dBm; nil when the firmware does not send it.
+	PollRSSI *int
+	// Signed is true when the message carried a signature by the observer's key and it checked out.
+	Signed     bool
+	Stats      Stats
+	LPP        []byte
+	PacketHash []byte
 }
 
 // Stats has every field nil when the reply did not carry it.
@@ -125,6 +129,7 @@ type readingsWire struct {
 type readingWire struct {
 	NodeID       string     `json:"node_id"`
 	BatteryMV    wireInt    `json:"battery_mv"`
+	RSSI         wireInt    `json:"rssi"`
 	Method       string     `json:"method"`
 	SampledAt    string     `json:"sampled_at"`
 	SNR          *float64   `json:"snr"`
@@ -263,7 +268,7 @@ func ParseClaim(raw []byte) (Claim, error) {
 	if len(w.Nodes) > maxClaimNodes {
 		return Claim{}, errors.New("claim: too many nodes")
 	}
-	host, signed, err := checkClaimSignature(w, obs)
+	host, signed, err := checkClaimSignature(w, obs, hasDuplicateKeys(raw))
 	if err != nil {
 		return Claim{}, err
 	}
@@ -343,6 +348,10 @@ func ParseReadings(raw []byte) ([]Reading, error) {
 	if len(w.Readings) == 0 || len(w.Readings) > maxReadings {
 		return nil, errors.New("readings: bad entry count")
 	}
+	signed, err := checkReadingSignature(raw, obs)
+	if err != nil {
+		return nil, err
+	}
 	client := cleanText(w.Plugin)
 	out := make([]Reading, 0, len(w.Readings))
 	for _, rw := range w.Readings {
@@ -350,6 +359,7 @@ func ParseReadings(raw []byte) ([]Reading, error) {
 		if err != nil {
 			return nil, err
 		}
+		r.Signed = signed
 		out = append(out, r)
 	}
 	return out, nil
@@ -394,6 +404,11 @@ func parseReading(rw readingWire, ver int, obs []byte, client string) (Reading, 
 	}
 	if t := finite(rw.TemperatureC); t != nil && *t >= lppTempMin/10 && *t <= lppTempMax/10 {
 		r.TemperatureC = t
+	}
+	// A LoRa RSSI is a negative dBm figure; anything else is not one.
+	if v := rw.RSSI.i32(); v != nil && *v >= -200 && *v <= 0 {
+		rssi := int(*v)
+		r.PollRSSI = &rssi
 	}
 	if len(r.LPP) > 0 {
 		mv, c := DecodeLPP(r.LPP)

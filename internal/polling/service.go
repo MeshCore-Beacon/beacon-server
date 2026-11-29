@@ -303,6 +303,10 @@ func (s *Service) HandleReading(ctx context.Context, topicPubkeyHex string, raw 
 		return
 	}
 	rs, err := ParseReadings(raw)
+	if errors.Is(err, ErrReadingSignature) {
+		s.refuse(topicPrefix(topicPubkeyHex), "reading signature does not check out")
+		return
+	}
 	if err != nil {
 		s.log.Debug("polling reading rejected", "observer", topicPrefix(topicPubkeyHex))
 		return

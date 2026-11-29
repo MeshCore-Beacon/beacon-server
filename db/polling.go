@@ -352,6 +352,7 @@ func storeReading(ctx context.Context, q *sqlc.Queries, r polling.Reading, obser
 		SampledAt: ts(r.SampledAt), ReceivedAt: ts(receivedAt),
 		Method: r.Method, Tag: tag,
 		BatteryMv: ptrConv(r.BatteryMV, i32), TemperatureC: ptrConv(r.TemperatureC, f32), PollSnr: ptrConv(r.PollSNR, f32),
+		PollRssi: ptrConv(r.PollRSSI, func(v int) int16 { return int16(v) }), Signed: r.Signed,
 		UptimeSecs: st.UptimeSecs, PacketsRecv: st.PacketsRecv, PacketsSent: st.PacketsSent,
 		RecvFlood: st.RecvFlood, RecvDirect: st.RecvDirect, SentFlood: st.SentFlood, SentDirect: st.SentDirect,
 		TxAirSecs: st.TxAirSecs, RxAirSecs: st.RxAirSecs, RecvErrors: st.RecvErrors,

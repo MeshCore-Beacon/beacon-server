@@ -700,6 +700,8 @@ type RepeaterReading struct {
 	Client            string             `json:"client"`
 	Trusted           bool               `json:"trusted"`
 	ForeignSource     bool               `json:"foreign_source"`
+	PollRssi          *int16             `json:"poll_rssi"`
+	Signed            bool               `json:"signed"`
 }
 
 type RollupOb struct {

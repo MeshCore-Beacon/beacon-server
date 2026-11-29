@@ -28,9 +28,14 @@ const claimSigPrefix = "corescope-claim/v1"
 // built from the fields as they were sent: origin_id lowercase, booleans as true or false, counts as integers, and
 // targets as node_id:state:misses:requested (1 or 0), lowercase ids, sorted and comma-joined. The observer firmware
 // always signs a claim that names its server, so a poll_url without a signature is refused too.
-func checkClaimSignature(w claimWire, observer []byte) (host string, signed bool, err error) {
+// dup says the JSON text named a key twice somewhere; a signed claim with one is refused, because another parser
+// could read a different value than the one checked here.
+func checkClaimSignature(w claimWire, observer []byte, dup bool) (host string, signed bool, err error) {
 	if len(w.PollURL) == 0 && len(w.Sig) == 0 {
 		return "", false, nil
+	}
+	if dup {
+		return "", false, ErrClaimSignature
 	}
 	// Either key present means the claim is meant to be signed: both must be strings, null included in "not".
 	var pollURL, sigHex string
