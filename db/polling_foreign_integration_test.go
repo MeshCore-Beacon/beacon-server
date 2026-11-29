@@ -371,8 +371,13 @@ func TestPollingForeignRequestedAssignmentPostgres(t *testing.T) {
 	if got := w.assigned(tg); len(got) != 0 {
 		t.Fatalf("a foreign observer kept a requested assignment: %v", got)
 	}
-	if got := w.status(alice.ID, r.ID); got.Status != polling.StatusWaiting || got.PollerID != nil {
-		t.Fatalf("request after its only observer turned foreign: %+v", got)
+	waiting := w.status(alice.ID, r.ID)
+	if waiting.Status != polling.StatusWaiting || waiting.PollerID != nil {
+		t.Fatalf("request after its only observer turned foreign: %+v", waiting)
+	}
+	// A status that changes because the poll changed carries the time it did.
+	if !waiting.UpdatedAt.After(r.UpdatedAt) {
+		t.Fatalf("updated %v, was %v when created", waiting.UpdatedAt, r.UpdatedAt)
 	}
 	// Another observer that takes requests gets it.
 	w.claimVia(other, foreignOwnBroker, 2)
@@ -382,7 +387,7 @@ func TestPollingForeignRequestedAssignmentPostgres(t *testing.T) {
 	if got := w.assigned(tg); len(got) != 1 || got[0] != short(other) {
 		t.Fatalf("reassigned: %v", got)
 	}
-	if got := w.status(alice.ID, r.ID); got.Status != polling.StatusActive {
+	if got := w.status(alice.ID, r.ID); got.Status != polling.StatusActive || !got.UpdatedAt.After(waiting.UpdatedAt) {
 		t.Fatalf("request after reassignment: %+v", got)
 	}
 }
