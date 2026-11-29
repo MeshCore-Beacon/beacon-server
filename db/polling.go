@@ -42,7 +42,7 @@ func (s *Store) ObserverID(ctx context.Context, pubkey []byte) (uuid.UUID, error
 	return id, err
 }
 
-// IsPollerByPubkey reports whether the node has a polling claim; false on error.
+// IsPollerByPubkey reports whether the node has a polling claim or sent claimless readings in the last day; false on error.
 func (s *Store) IsPollerByPubkey(ctx context.Context, pubkey []byte) bool {
 	ok, err := s.q.IsPollerKey(ctx, pubkey)
 	return err == nil && ok
@@ -1042,6 +1042,9 @@ func (s *Store) GetNodePoller(ctx context.Context, nodeID uuid.UUID) (*api.NodeP
 	return out, nil
 }
 
+// localPollerTargetLimit caps the targets listed for an observer that sends no claim.
+const localPollerTargetLimit = 32
+
 // foreignPoller fills the poller view of an observer with no claim of this server's own: its foreign claim and the
 // targets that names, when it has one, and the readings it delivered either way.
 func (s *Store) foreignPoller(ctx context.Context, key []byte, out *api.NodePoller, now time.Time) (*api.NodePoller, error) {
@@ -1051,8 +1054,11 @@ func (s *Store) foreignPoller(ctx context.Context, key []byte, out *api.NodePoll
 	}
 	out.Readings24h, out.ForeignReadings24h = int(counts.Readings), int(counts.ForeignReadings)
 	rows, err := s.q.NodeForeignPoller(ctx, key)
-	if err != nil || len(rows) == 0 {
-		return out, err
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return s.localPollerTargets(ctx, key, out, now)
 	}
 	cl := rows[0]
 	slots := api.NodePollerSlots{Max: polling.MaxRequestSlots}
@@ -1087,6 +1093,33 @@ func (s *Store) foreignPoller(ctx context.Context, key []byte, out *api.NodePoll
 	if cl.PollHost != "" {
 		h := cl.PollHost
 		out.Claim.PollHost = &h
+	}
+	return out, nil
+}
+
+// localPollerTargets fills the targets of an observer that sends readings and no claim: the repeaters it sent foreign
+// readings for in the last day.
+func (s *Store) localPollerTargets(ctx context.Context, key []byte, out *api.NodePoller, now time.Time) (*api.NodePoller, error) {
+	if out.ForeignReadings24h == 0 {
+		return out, nil
+	}
+	rows, err := s.q.NodeLocalPollerTargets(ctx, sqlc.NodeLocalPollerTargetsParams{
+		ObserverPublicKey: key, ReadingsAfter: ts(now.Add(-24 * time.Hour)), RowLimit: localPollerTargetLimit})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		t := api.NodePollerTarget{PublicKey: hex.EncodeToString(r.TargetPublicKey), Role: "unassigned", LatestReadingAt: epochMs(r.LatestReadingAt),
+			LatestReadingRssi: ptrConv(r.LatestReadingRssi, func(v int16) int { return int(v) }), LatestReadingSigned: r.LatestReadingSigned}
+		if r.NodeID.Valid {
+			id := uuid.UUID(r.NodeID.Bytes)
+			t.NodeID = &id
+		}
+		if r.Name != "" {
+			name := r.Name
+			t.Name = &name
+		}
+		out.Targets = append(out.Targets, t)
 	}
 	return out, nil
 }

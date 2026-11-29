@@ -117,6 +117,8 @@ statements:
   ListTraceTags: {sqlc: ListTraceTags, group: stats_adverts, plan: custom}
   # A node's own polling claim and the targets it names.
   NodePoller: {sqlc: NodePoller, plan: custom}
+  # The repeaters an observer with no claim sent readings for.
+  NodeLocalPollerTargets: {sqlc: NodeLocalPollerTargets, plan: custom}
   # One observer's adverts and telemetry pages.
   ListObserverAdverts: {sqlc: ListObserverAdverts, group: stats_adverts, plan: cached, admission: observer_page}
   GetObserverTelemetrySince: {sqlc: GetObserverTelemetrySince, group: stats_adverts, plan: cached, admission: observer_page}
@@ -3221,6 +3223,22 @@ entries:
     tiers: [fixture, prod]
     expect:
       forbid: [{node: Seq Scan, relations: [repeater_readings], reason: "readings are counted and looked up through the observer and target indexes"}]
+    note: "fixture and prod only, as sm.node_poller.busy"
+  - id: sm.node_local_poller.busy
+    stmt: NodeLocalPollerTargets
+    shape: "NodeLocalPollerTargets, an observer with readings"
+    params: [{r: poller_busy_key}, {r: poller_readings_after}, {raw: "32"}]
+    tiers: [fixture, prod]
+    expect:
+      forbid: [{node: Seq Scan, relations: [repeater_readings], reason: "foreign readings are found through the observer index and the newest through the target index"}]
+    note: "fixture and prod only, as sm.node_poller.busy"
+  - id: sm.node_local_poller.absent
+    stmt: NodeLocalPollerTargets
+    shape: "NodeLocalPollerTargets, a key with no readings"
+    params: [{raw: "'\\x0000000000000000000000000000000000000000000000000000000000000000'::bytea"}, {r: poller_readings_after}, {raw: "32"}]
+    tiers: [fixture, prod]
+    expect:
+      forbid: [{node: Seq Scan, relations: [repeater_readings], reason: "foreign readings are found through the observer index and the newest through the target index"}]
     note: "fixture and prod only, as sm.node_poller.busy"
   - id: sm.nodes_sorted.name
     stmt: ListNodesSorted

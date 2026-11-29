@@ -787,6 +787,20 @@ func TestNodesRouter_TelemetryPathsUnchanged(t *testing.T) {
 	}
 }
 
+func TestGetNode_PollerFlags(t *testing.T) {
+	r := chi.NewRouter()
+	r.Get("/nodes/{nodeId}", getNode(stubReader{
+		getNode: func(_ context.Context, id uuid.UUID) (*api.Node, error) {
+			return &api.Node{NodeSummary: api.NodeSummary{ID: id, IsPoller: true, IsLocalPoller: true}}, nil
+		},
+	}))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/nodes/"+uuid.NewString(), nil))
+	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `"isPoller":true,"isForeignPoller":false,"isLocalPoller":true`) {
+		t.Errorf("%d %s", w.Code, body)
+	}
+}
+
 func TestListNodes_PollerParam(t *testing.T) {
 	yes, no := true, false
 	for _, tc := range []struct {

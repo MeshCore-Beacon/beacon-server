@@ -4665,7 +4665,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
-                        "description": "Filter by poller role (true/false); omit for no filter",
+                        "description": "Filter by poller role, local pollers included (true/false); omit for no filter",
                         "name": "poller",
                         "in": "query"
                     },
@@ -5031,7 +5031,7 @@ const docTemplate = `{
         },
         "/nodes/{nodeId}/poller": {
             "get": {
-                "description": "For a node that is an observer with a polling claim: its newest claim with slot usage, the readings it delivered in the last 24 hours, and one row per repeater the claim names, assigned ones first by rank. An expired claim is still returned with live false while it is stored. claim is null and targets is empty when the node has no claim or polling is off.",
+                "description": "For a node that is an observer with a polling claim: its newest claim with slot usage, the readings it delivered in the last 24 hours, and one row per repeater the claim names, assigned ones first by rank. An expired claim is still returned with live false while it is stored. claim is null when the node has no claim or polling is off; targets is then empty, unless the observer sent readings without a claim in the last 24 hours (a local poller), in which case it lists up to 32 repeaters those readings were for, newest reading first, all unassigned.",
                 "produces": [
                     "application/json"
                 ],
@@ -9078,12 +9078,16 @@ const docTemplate = `{
                     "description": "true if that claim is foreign: the observer polls but follows another server, or none",
                     "type": "boolean"
                 },
+                "isLocalPoller": {
+                    "description": "true if the observer sent readings in the last day and no claim, as the firmware's local mode does",
+                    "type": "boolean"
+                },
                 "isObserver": {
                     "description": "true if this node is also a known observer",
                     "type": "boolean"
                 },
                 "isPoller": {
-                    "description": "true if this node is an observer with a polling claim, this server's own or a foreign one",
+                    "description": "true if this node is an observer that polls: one with a claim, this server's own or foreign, or a local poller",
                     "type": "boolean"
                 },
                 "knownNeighborCount": {
@@ -9634,12 +9638,16 @@ const docTemplate = `{
                     "description": "true if that claim is foreign: the observer polls but follows another server, or none",
                     "type": "boolean"
                 },
+                "isLocalPoller": {
+                    "description": "true if the observer sent readings in the last day and no claim, as the firmware's local mode does",
+                    "type": "boolean"
+                },
                 "isObserver": {
                     "description": "true if this node is also a known observer",
                     "type": "boolean"
                 },
                 "isPoller": {
-                    "description": "true if this node is an observer with a polling claim, this server's own or a foreign one",
+                    "description": "true if this node is an observer that polls: one with a claim, this server's own or foreign, or a local poller",
                     "type": "boolean"
                 },
                 "knownNeighborCount": {
