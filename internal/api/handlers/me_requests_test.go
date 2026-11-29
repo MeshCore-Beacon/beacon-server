@@ -26,13 +26,19 @@ type fakeRequests struct {
 	gotPw     []byte
 	gotUpdate polling.RequestUpdate
 	deleted   uuid.UUID
+	foreign   bool // an outside observer already checks the repeater
+	ack       bool
 }
 
 func (f *fakeRequests) Limit() int { return 3 }
 func (f *fakeRequests) List(context.Context, uuid.UUID) ([]polling.RequestRow, error) {
 	return f.rows, f.err
 }
-func (f *fakeRequests) Create(_ context.Context, _, node uuid.UUID, pw []byte) (polling.RequestRow, error) {
+func (f *fakeRequests) CreateAck(_ context.Context, _, node uuid.UUID, pw []byte, ack bool) (polling.RequestRow, error) {
+	f.ack = ack
+	if f.foreign && !ack {
+		return polling.RequestRow{}, polling.ErrForeignPoller
+	}
 	f.gotNode, f.gotPw = node, pw
 	if f.err != nil {
 		return polling.RequestRow{}, f.err
@@ -232,5 +238,28 @@ func TestMeTelemetryRequestGuards(t *testing.T) {
 		if w := call(h, p[0], p[1], "", cookie("web-token"), csrf); w.Code != 404 || errCode(t, w) != "requests_disabled" {
 			t.Errorf("%s %s off: %d %s", p[0], p[1], w.Code, w.Body)
 		}
+	}
+}
+
+// A repeater an outside observer already checks needs the user's acknowledgement, on create and on enable.
+func TestMeTelemetryRequestForeignPoller(t *testing.T) {
+	row := sampleRow()
+	f := &fakeRequests{rows: []polling.RequestRow{row}, foreign: true}
+	h := requestsServer(&fakeAccounts{}, f, accountsOpts())
+	c := []reqOpt{cookie("web-token"), csrf}
+	body := `{"nodeId":"` + uuid.NewString() + `"}`
+	if w := call(h, "POST", "/me/telemetry-requests", body, c...); w.Code != 409 || errCode(t, w) != "foreign_poller" {
+		t.Fatalf("without the acknowledgement: %d %s", w.Code, w.Body)
+	}
+	body = `{"nodeId":"` + uuid.NewString() + `","acknowledgeForeign":true}`
+	if w := call(h, "POST", "/me/telemetry-requests", body, c...); w.Code != 201 || !f.ack {
+		t.Fatalf("with it: %d %s", w.Code, w.Body)
+	}
+	if w := call(h, "PATCH", "/me/telemetry-requests/"+row.ID.String(), `{"enabled":true,"acknowledgeForeign":true}`, c...); w.Code != 200 || !f.gotUpdate.AckForeign || !f.gotUpdate.Enable {
+		t.Fatalf("enable: %d %s %+v", w.Code, w.Body, f.gotUpdate)
+	}
+	f.err = polling.ErrForeignPoller
+	if w := call(h, "PATCH", "/me/telemetry-requests/"+row.ID.String(), `{"enabled":true}`, c...); w.Code != 409 || errCode(t, w) != "foreign_poller" {
+		t.Fatalf("enable without it: %d %s", w.Code, w.Body)
 	}
 }

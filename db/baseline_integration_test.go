@@ -63,6 +63,14 @@ func applyBaseline(t *testing.T, ctx context.Context, tx pgx.Tx) {
 	if _, err := tx.Exec(ctx, string(nodeActivity)); err != nil {
 		t.Fatal(err)
 	}
+	// and the broker set the packet writer fills
+	brokers, err := migrationFiles.ReadFile("migrations/091_packet_brokers.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, string(brokers)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := tx.Exec(ctx, "INSERT INTO iata_codes (iata) VALUES ('YVR'),('YYJ'),('YYZ'),('YOW')"); err != nil {
 		t.Fatal(err)
 	}

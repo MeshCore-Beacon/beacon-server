@@ -22,7 +22,6 @@ const (
 	maxClaimNodes  = 32 // firmware sends at most 8; the reference plugin can send more
 	maxReadings    = 8  // firmware sends exactly 1
 	maxLPPBytes    = 160
-	maxSlots       = 8
 	packetHashSize = 8 // the firmware's reply packet hash
 )
 
@@ -35,7 +34,20 @@ type Claim struct {
 	Community       bool
 	AcceptsRequests bool
 	RequestSlots    int
-	Nodes           []ClaimNode
+	MaxSlots        *int // the device's target limit, nil when it does not say
+	PollInterval    *int // minutes between polls of a target, nil when it does not say
+	// PollHost is the host of the server the device takes its policy from, lowercase with no port; "" when its
+	// firmware does not say.
+	PollHost string
+	// Signed is true when the claim carried a signature by the observer's key and it checked out. A claim whose
+	// signature does not check out is never parsed into a Claim.
+	Signed bool
+	// The service sets these when it checks foreign claims. Policy names the settings a claim was taken as this
+	// server's own under. SignedSince, when set, refuses an unsigned claim while the observer has a signed one
+	// received after it.
+	Policy      string
+	SignedSince time.Time
+	Nodes       []ClaimNode
 }
 
 type ClaimNode struct {
@@ -60,9 +72,13 @@ type Reading struct {
 	BatteryMV    *int
 	TemperatureC *float64
 	PollSNR      *float64
-	Stats        Stats
-	LPP          []byte
-	PacketHash   []byte
+	// PollRSSI is the signal strength of the repeater's reply, in dBm; nil when the firmware does not send it.
+	PollRSSI *int
+	// Signed is true when the message carried a signature by the observer's key and it checked out.
+	Signed     bool
+	Stats      Stats
+	LPP        []byte
+	PacketHash []byte
 }
 
 // Stats has every field nil when the reply did not carry it.
@@ -74,16 +90,21 @@ type Stats struct {
 }
 
 type claimWire struct {
-	V               *int            `json:"v"`
-	Origin          string          `json:"origin"`
-	OriginID        string          `json:"origin_id"`
-	Timestamp       string          `json:"timestamp"`
-	Plugin          string          `json:"plugin"`
-	PolicyVersion   string          `json:"policy_version"`
-	Community       bool            `json:"community"`
-	AcceptsRequests bool            `json:"accepts_requests"`
-	RequestSlots    wireInt         `json:"request_slots"`
-	Nodes           []claimNodeWire `json:"nodes"`
+	V               *int    `json:"v"`
+	Origin          string  `json:"origin"`
+	OriginID        string  `json:"origin_id"`
+	Timestamp       string  `json:"timestamp"`
+	Plugin          string  `json:"plugin"`
+	PolicyVersion   string  `json:"policy_version"`
+	Community       bool    `json:"community"`
+	AcceptsRequests bool    `json:"accepts_requests"`
+	RequestSlots    wireInt `json:"request_slots"`
+	MaxSlots        wireInt `json:"max_slots"`
+	PollInterval    wireInt `json:"poll_interval"`
+	// Raw, so a key that is present and null is not taken for an absent one.
+	PollURL json.RawMessage `json:"poll_url"`
+	Sig     json.RawMessage `json:"sig"`
+	Nodes   []claimNodeWire `json:"nodes"`
 }
 
 type claimNodeWire struct {
@@ -108,6 +129,7 @@ type readingsWire struct {
 type readingWire struct {
 	NodeID       string     `json:"node_id"`
 	BatteryMV    wireInt    `json:"battery_mv"`
+	RSSI         wireInt    `json:"rssi"`
 	Method       string     `json:"method"`
 	SampledAt    string     `json:"sampled_at"`
 	SNR          *float64   `json:"snr"`
@@ -246,7 +268,13 @@ func ParseClaim(raw []byte) (Claim, error) {
 	if len(w.Nodes) > maxClaimNodes {
 		return Claim{}, errors.New("claim: too many nodes")
 	}
+	host, signed, err := checkClaimSignature(w, obs, hasDuplicateKeys(raw))
+	if err != nil {
+		return Claim{}, err
+	}
 	c := Claim{
+		PollHost:        host,
+		Signed:          signed,
 		Origin:          cleanText(w.Origin),
 		Observer:        obs,
 		Timestamp:       ts,
@@ -256,7 +284,14 @@ func ParseClaim(raw []byte) (Claim, error) {
 		AcceptsRequests: w.AcceptsRequests,
 		Nodes:           make([]ClaimNode, 0, len(w.Nodes)),
 	}
-	c.RequestSlots, _ = w.RequestSlots.clamp(0, maxSlots)
+	limit := MaxRequestSlots
+	if n, ok := w.MaxSlots.clamp(0, SlotCeiling); ok {
+		c.MaxSlots, limit = &n, n
+	}
+	c.RequestSlots, _ = w.RequestSlots.clamp(0, int64(limit))
+	if n := w.PollInterval.i32(); n != nil && *n > 0 {
+		c.PollInterval = n
+	}
 	for _, nw := range w.Nodes {
 		n, err := parseClaimNode(nw)
 		if err != nil {
@@ -313,6 +348,10 @@ func ParseReadings(raw []byte) ([]Reading, error) {
 	if len(w.Readings) == 0 || len(w.Readings) > maxReadings {
 		return nil, errors.New("readings: bad entry count")
 	}
+	signed, err := checkReadingSignature(raw, obs)
+	if err != nil {
+		return nil, err
+	}
 	client := cleanText(w.Plugin)
 	out := make([]Reading, 0, len(w.Readings))
 	for _, rw := range w.Readings {
@@ -320,6 +359,7 @@ func ParseReadings(raw []byte) ([]Reading, error) {
 		if err != nil {
 			return nil, err
 		}
+		r.Signed = signed
 		out = append(out, r)
 	}
 	return out, nil
@@ -364,6 +404,11 @@ func parseReading(rw readingWire, ver int, obs []byte, client string) (Reading, 
 	}
 	if t := finite(rw.TemperatureC); t != nil && *t >= lppTempMin/10 && *t <= lppTempMax/10 {
 		r.TemperatureC = t
+	}
+	// A LoRa RSSI is a negative dBm figure; anything else is not one.
+	if v := rw.RSSI.i32(); v != nil && *v >= -200 && *v <= 0 {
+		rssi := int(*v)
+		r.PollRSSI = &rssi
 	}
 	if len(r.LPP) > 0 {
 		mv, c := DecodeLPP(r.LPP)

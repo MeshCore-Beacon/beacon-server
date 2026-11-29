@@ -103,6 +103,9 @@ var (
 	ErrRequestNotFound   = errors.New("polling: request not found")
 	ErrRequestsDisabled  = errors.New("polling: telemetry requests are off")
 	ErrObserverNode      = errors.New("polling: the node is an observer")
+	// ErrForeignPoller is returned until the user acknowledges that an observer this server does not manage
+	// already checks the repeater, so a request adds a second poll.
+	ErrForeignPoller = errors.New("polling: an outside observer already checks this repeater")
 )
 
 // LoginFailedGrace is how long after a password change a login_failed report is ignored, unless the observer has
@@ -138,6 +141,9 @@ type TargetState struct {
 	NoPasswordBlocked bool
 	// UserRequests is how many requests the acting user holds across all repeaters, for the limit.
 	UserRequests int
+	// ForeignPolled is true when an observer this server does not manage is checking the target. Loaded only
+	// for a user's own change.
+	ForeignPolled bool
 	// Deleted lists requests removed from Requests, for the store to delete.
 	Deleted []uuid.UUID
 

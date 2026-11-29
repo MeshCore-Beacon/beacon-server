@@ -438,3 +438,26 @@ func TestCounterPairsRejectNegativeOperands(t *testing.T) {
 		t.Fatalf("a negative earlier counter produced %+v", got)
 	}
 }
+
+func TestForeignShare(t *testing.T) {
+	since := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	at := func(h int, foreign bool) NodeReading {
+		return NodeReading{SampledAt: since.Add(time.Duration(h) * time.Hour), Foreign: foreign}
+	}
+	for name, tc := range map[string]struct {
+		in   []NodeReading
+		want string
+	}{
+		"no readings":            {nil, "none"},
+		"all own":                {[]NodeReading{at(1, false), at(2, false)}, "none"},
+		"all foreign":            {[]NodeReading{at(1, true), at(2, true)}, "all"},
+		"mixed":                  {[]NodeReading{at(1, true), at(2, false)}, "some"},
+		"foreign baseline only":  {[]NodeReading{at(-1, true), at(1, false)}, "none"},
+		"own baseline, foreign":  {[]NodeReading{at(-1, false), at(1, true)}, "all"},
+		"only a baseline before": {[]NodeReading{at(-1, true)}, "none"},
+	} {
+		if got := ForeignShare(tc.in, since); got != tc.want {
+			t.Errorf("%s: %s, want %s", name, got, tc.want)
+		}
+	}
+}

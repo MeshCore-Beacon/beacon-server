@@ -32,6 +32,21 @@ func TestPollingDefaults(t *testing.T) {
 	if r.Authority != PollingAuthorityEvidence {
 		t.Fatalf("authority = %q", r.Authority)
 	}
+	if r.EvidenceWindow != 168*time.Hour {
+		t.Fatalf("evidence window = %s", r.EvidenceWindow)
+	}
+}
+
+func TestPollingEvidenceWindow(t *testing.T) {
+	r, err := PollingConfig{EvidenceWindow: duration{336 * time.Hour}}.Resolve()
+	if err != nil || r.EvidenceWindow != 336*time.Hour {
+		t.Fatal(r.EvidenceWindow, err)
+	}
+	for _, d := range []time.Duration{23 * time.Hour, 721 * time.Hour} {
+		if _, err := (PollingConfig{EvidenceWindow: duration{d}}).Resolve(); err == nil {
+			t.Fatalf("%s accepted", d)
+		}
+	}
 }
 
 func TestPollingRequestSettings(t *testing.T) {
@@ -97,10 +112,54 @@ func TestPollingRejects(t *testing.T) {
 		"version spaced":    {MinClientVersion: " 1.18.0"},
 		"authority unknown": {Authority: "open"},
 		"authority case":    {Authority: "Approved"},
+		"foreign unknown":   {ForeignClaims: "strict"},
+		"check, no host":    {ForeignClaims: "check"},
 	} {
 		if _, err := c.Resolve(); err == nil {
 			t.Errorf("%s: expected error", name)
 		}
+	}
+}
+
+func TestPollingForeignClaims(t *testing.T) {
+	for _, v := range []string{"", "off"} {
+		r, err := PollingConfig{ForeignClaims: v, PublicHost: "beacon.example.org"}.Resolve()
+		if err != nil || r.ForeignCheck || r.PublicHost != "" {
+			t.Errorf("%q: %+v %v", v, r, err)
+		}
+	}
+	for host, want := range map[string]string{"Beacon.Example.org": "beacon.example.org", "beacon.example.org:8443": "beacon.example.org"} {
+		r, err := PollingConfig{ForeignClaims: "check", PublicHost: host}.Resolve()
+		if err != nil || !r.ForeignCheck || r.PublicHost != want {
+			t.Errorf("%q: %+v %v", host, r, err)
+		}
+	}
+	// The host comes from DOMAIN when the config is loaded.
+	t.Setenv("DOMAIN", "beacon.example.org")
+	cfg, err := loadText(t, "polling:\n  foreign_claims: check\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := cfg.Polling.Resolve(); err != nil || r.PublicHost != "beacon.example.org" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	t.Setenv("DOMAIN", "")
+	if _, err := loadText(t, "polling:\n  foreign_claims: check\n"); err == nil || !strings.Contains(err.Error(), "DOMAIN") {
+		t.Fatalf("check without DOMAIN: %v", err)
+	}
+}
+
+func TestPollingClaimPolicy(t *testing.T) {
+	off := ResolvedPolling{PublicHost: "a.example", MQTTHosts: []string{"m.example"}}
+	if off.ClaimPolicy() != "" {
+		t.Fatal("no policy with the check off")
+	}
+	a := ResolvedPolling{ForeignCheck: true, PublicHost: "a.example", MQTTHosts: []string{"m1.example", "m2.example"}}
+	same := ResolvedPolling{ForeignCheck: true, PublicHost: "a.example", MQTTHosts: []string{"m2.example", "m1.example"}}
+	host := ResolvedPolling{ForeignCheck: true, PublicHost: "b.example", MQTTHosts: a.MQTTHosts}
+	brokers := ResolvedPolling{ForeignCheck: true, PublicHost: "a.example", MQTTHosts: []string{"m1.example"}}
+	if a.ClaimPolicy() == "" || a.ClaimPolicy() != same.ClaimPolicy() || a.ClaimPolicy() == host.ClaimPolicy() || a.ClaimPolicy() == brokers.ClaimPolicy() {
+		t.Fatalf("%q %q %q %q", a.ClaimPolicy(), same.ClaimPolicy(), host.ClaimPolicy(), brokers.ClaimPolicy())
 	}
 }
 

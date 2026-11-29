@@ -81,7 +81,7 @@ func New(h *hub.Hub, reader api.Reader, workers []*ingest.Worker, opts Options) 
 		Mobile: api.AdminMobileConfig{MinAppVersion: opts.MinAppVersion},
 		Web:    api.AdminWebConfig{MinWebVersion: opts.MinWebVersion},
 	}
-	features := api.InfoFeatures{Polling: opts.PollingEnabled, Accounts: "off", TelemetryRequests: opts.TelemetryRequests, AtlasTelemetry: true, Atlas7d: true, MapTelemetry: true, AppDeviceLabel: true}
+	features := api.InfoFeatures{Polling: opts.PollingEnabled, Accounts: "off", TelemetryRequests: opts.TelemetryRequests, AtlasTelemetry: true, AtlasPoller: true, Atlas7d: true, MapTelemetry: true, AppDeviceLabel: true}
 	switch opts.AccountsMode {
 	case "local":
 		features.Accounts, features.Registration = "local", opts.RegistrationOpen
@@ -176,7 +176,7 @@ func New(h *hub.Hub, reader api.Reader, workers []*ingest.Worker, opts Options) 
 			}
 			r.Mount("/packets", handlers.PacketsRouter(reader))
 			r.Mount("/nodes", handlers.NodesRouter(reader, opts.PollingEnabled))
-			r.Mount("/brokers", handlers.BrokersRouter(workers))
+			r.Mount("/brokers", handlers.BrokersRouter(workers, reader))
 			r.Mount("/observers", handlers.ObserversRouter(reader))
 			r.Mount("/channels", handlers.ChannelsRouter(reader))
 			r.Mount("/messages", handlers.MessagesRouter(reader))

@@ -37,7 +37,7 @@ func TestGetNodePolling_Shape(t *testing.T) {
 	}}
 	w := nodePollingGet(t, sr, uuid.NewString())
 	want := `{"polled":true,"latestReadingAt":1794702630000,"poller":{"observerId":"` + poller.String() +
-		`","name":"HOWL V4.2"},"standbys":[{"observerId":"` + standby.String() + `","name":"b","rank":1}]}`
+		`","name":"HOWL V4.2"},"standbys":[{"observerId":"` + standby.String() + `","name":"b","rank":1}],"foreign":[]}`
 	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != want {
 		t.Fatalf("%d %s\nwant %s", w.Code, w.Body, want)
 	}
@@ -45,7 +45,7 @@ func TestGetNodePolling_Shape(t *testing.T) {
 
 func TestGetNodePolling_NobodyPolls(t *testing.T) {
 	w := nodePollingGet(t, stubReader{}, uuid.NewString())
-	want := `{"polled":false,"latestReadingAt":null,"poller":null,"standbys":[]}`
+	want := `{"polled":false,"latestReadingAt":null,"poller":null,"standbys":[],"foreign":[]}`
 	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != want {
 		t.Fatalf("%d %s\nwant %s", w.Code, w.Body, want)
 	}
@@ -111,8 +111,8 @@ func TestNodeRoutesPollingOffAnswerUnpolled(t *testing.T) {
 	h := pollingOffRoutes(true, &reads)
 	id := uuid.NewString()
 	for path, want := range map[string]string{
-		"/nodes/" + id + "/telemetry?range=24h": `{"range":"24h","interval":"1h","polled":false,"untrustedReadings":0,"points":[]}`,
-		"/nodes/" + id + "/polling":             `{"polled":false,"latestReadingAt":null,"poller":null,"standbys":[]}`,
+		"/nodes/" + id + "/telemetry?range=24h": `{"range":"24h","interval":"1h","polled":false,"untrustedReadings":0,"foreign":"none","points":[]}`,
+		"/nodes/" + id + "/polling":             `{"polled":false,"latestReadingAt":null,"poller":null,"standbys":[],"foreign":[]}`,
 	} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))

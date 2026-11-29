@@ -68,6 +68,10 @@ type Config struct {
 	// URL is the full broker WebSocket URL, e.g. "wss://mqtt1.meshcore.ca/mqtt"
 	URL string
 
+	// Rebroadcast marks a broker that forwards from other brokers and names each message's source in MQTT 5 user
+	// properties. The worker then connects with MQTT 5 and records messages under the source's name.
+	Rebroadcast bool
+
 	Username string
 	Password string
 
@@ -78,9 +82,15 @@ type Config struct {
 
 	// TelemetryResolution controls how frequently telemetry snapshots are stored.
 	// Status messages within the same window are deduplicated via ON CONFLICT.
-	// Defaults to 1 hour if zero.
+	// Defaults to DefaultTelemetryResolution if zero.
 	TelemetryResolution time.Duration
+
+	// Uptimes is shared by the workers of every broker; nil gives the worker its own.
+	Uptimes *UptimeTracker
 }
+
+// DefaultTelemetryResolution is how often an observer's status is stored as a telemetry snapshot.
+const DefaultTelemetryResolution = 15 * time.Minute
 
 // DB is the minimal database interface the ingest pipeline depends on.
 // Wire in your real *pgxpool.Pool implementation here.
@@ -234,15 +244,30 @@ type Worker struct {
 	keys             ChannelKeyStore
 	scopes           ScopeStore
 	client           atomic.Pointer[mqtt.Client] // read by /brokers while Start sets it
+	v5               v5State                     // whether the MQTT 5 connection is up and subscribed
+	sources          sourceNames
 	capabilities     capabilityCache
 	onNodeUpsert     func(ctx context.Context, nodeID uuid.UUID)
 	onObserverUpsert func(ctx context.Context, observerID uuid.UUID)
 	polling          PollingSink // nil when repeater polling is off
+	uptimes          *UptimeTracker
+	now              func() time.Time // tests set it; nil is time.Now
+}
+
+func (w *Worker) clock() time.Time {
+	if w.now != nil {
+		return w.now()
+	}
+	return time.Now()
 }
 
 // New creates an ingest Worker. Call Start() to connect and begin processing.
 func New(cfg Config, db DB, h *hub.Hub, keys ChannelKeyStore, scopes ScopeStore) *Worker {
-	return &Worker{cfg: cfg, db: db, hub: h, keys: keys, scopes: scopes,
+	uptimes := cfg.Uptimes
+	if uptimes == nil {
+		uptimes = NewUptimeTracker()
+	}
+	return &Worker{cfg: cfg, db: db, hub: h, keys: keys, scopes: scopes, uptimes: uptimes,
 		log: slog.Default().With("component", "ingest", "broker", cfg.BrokerName)}
 }
 
@@ -255,7 +280,7 @@ func (w *Worker) Start(ctx context.Context) {
 	if w.cfg.URL == "" {
 		return
 	}
-	queue := newMessageQueue(8, 2048, 32<<20, func(ctx context.Context, msg mqtt.Message) {
+	queue := newMessageQueue(8, 2048, 32<<20, func(ctx context.Context, msg message) {
 		w.handleMessageContext(ctx, msg)
 	})
 	reportDrops := func() {
@@ -272,6 +297,11 @@ func (w *Worker) Start(ctx context.Context) {
 		reportDrops()
 		w.log.Info("stopped")
 	}()
+
+	if w.cfg.Rebroadcast {
+		w.runV5(ctx, queue, reportDrops)
+		return
+	}
 
 	// Isolate workers across deployments; Paho reuses this ID on reconnect.
 	// Keep it alphanumeric and within MQTT 3.1's 23-character client ID limit.
@@ -326,6 +356,9 @@ func (w *Worker) BrokerName() string {
 }
 
 func (w *Worker) IsConnected() bool {
+	if w.cfg.Rebroadcast {
+		return w.v5.isUp()
+	}
 	c := w.client.Load()
 	if c == nil {
 		return false
@@ -382,7 +415,7 @@ func (w *Worker) handleMessage(msg mqtt.Message) {
 	w.handleMessageContext(context.Background(), msg)
 }
 
-func (w *Worker) handleMessageContext(parent context.Context, msg mqtt.Message) {
+func (w *Worker) handleMessageContext(parent context.Context, msg message) {
 	// Topic shape: meshcore/{IATA}/{pubkey}/{subtopic}
 	parts := strings.SplitN(msg.Topic(), "/", 4)
 	if len(parts) != 4 || parts[0] != "meshcore" {
@@ -413,6 +446,9 @@ func (w *Worker) handleMessageContext(parent context.Context, msg mqtt.Message) 
 
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
+	if s, ok := msg.(sourced); ok {
+		ctx = withSource(ctx, s.Source())
+	}
 
 	// "internal" is intentionally not handled (Role 2 access).
 	switch subtopic {
@@ -424,7 +460,7 @@ func (w *Worker) handleMessageContext(parent context.Context, msg mqtt.Message) 
 		w.handleNeighbors(ctx, iata, pubkeyHex, msg.Payload())
 	case "polling":
 		if w.polling != nil {
-			w.polling.HandleClaim(ctx, pubkeyHex, msg.Payload())
+			w.polling.HandleClaim(ctx, pubkeyHex, sourceOf(ctx).Host, msg.Payload())
 		}
 	case "telemetry", "battery":
 		if w.polling != nil {

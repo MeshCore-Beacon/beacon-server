@@ -97,6 +97,8 @@ type Querier interface {
 	CorroborateReadings(ctx context.Context, arg CorroborateReadingsParams) (int64, error)
 	// How many messages were sent at or after since, counted to at most row_limit: idx_channel_messages_sent alone.
 	CountChannelMessagesSentSince(ctx context.Context, arg CountChannelMessagesSentSinceParams) (int64, error)
+	// Readings the observer delivered since a time, and how many of them were stored as foreign.
+	CountObserverReadings(ctx context.Context, arg CountObserverReadingsParams) (CountObserverReadingsRow, error)
 	CountTargetAssignments(ctx context.Context, targetPublicKey []byte) (int32, error)
 	CountUntrustedNodeReadings(ctx context.Context, arg CountUntrustedNodeReadingsParams) (int32, error)
 	CountUserRequests(ctx context.Context, userID uuid.UUID) (int32, error)
@@ -116,6 +118,7 @@ type Querier interface {
 	DeleteDevicesByToken(ctx context.Context, pushToken string) error
 	// A finished notice that ran out of attempts on a channel is dropped.
 	DeleteExhaustedAlerts(ctx context.Context, arg DeleteExhaustedAlertsParams) (int64, error)
+	DeleteExpiredForeignClaims(ctx context.Context, receivedAt pgtype.Timestamptz) error
 	DeleteExpiredPollingClaims(ctx context.Context, receivedAt pgtype.Timestamptz) error
 	DeleteExpiredPortalStates(ctx context.Context, cutoff pgtype.Timestamptz) error
 	DeleteExpiredRepeaterReadings(ctx context.Context, receivedAt pgtype.Timestamptz) error
@@ -126,6 +129,8 @@ type Querier interface {
 	DeleteExpiredRoutes(ctx context.Context, arg DeleteExpiredRoutesParams) (DeleteExpiredRoutesRow, error)
 	DeleteExpiredUserSessions(ctx context.Context, cutoff pgtype.Timestamptz) error
 	DeleteExpiredUserTokens(ctx context.Context, cutoff pgtype.Timestamptz) error
+	DeleteForeignClaim(ctx context.Context, observerPublicKey []byte) (int64, error)
+	DeleteForeignTargets(ctx context.Context, observerPublicKey []byte) error
 	// One batch of rarely-seen routes after the cursor, inside a window of at most 6 h below the grace
 	// cutoff: candidates without locks, then lock SKIP LOCKED through the pkey (re-checked on the newest
 	// version) and delete. unresolved_ts is the earliest candidate left behind; window_end is the bound used.
@@ -162,6 +167,8 @@ type Querier interface {
 	DeletePollingAdminStop(ctx context.Context, arg DeletePollingAdminStopParams) (int64, error)
 	DeletePollingAssignments(ctx context.Context, targetPublicKey []byte) error
 	DeletePollingCandidates(ctx context.Context, observerPublicKey []byte) error
+	// The observer's own claim and, by cascade, its candidates. Run under LockPollingSeats.
+	DeletePollingClaim(ctx context.Context, observerPublicKey []byte) (int64, error)
 	DeleteRegionIATAsNotIn(ctx context.Context, arg DeleteRegionIATAsNotInParams) error
 	DeleteRepeaterSource(ctx context.Context, source string) error
 	DeleteRollupHour(ctx context.Context, hour pgtype.Timestamptz) error
@@ -175,6 +182,9 @@ type Querier interface {
 	DeleteTelemetryRequest(ctx context.Context, id uuid.UUID) error
 	// Run in the Atlas write's transaction: a radio taken off the Atlas takes its rules with it.
 	DeleteUnpinnedAlertRules(ctx context.Context, userID uuid.UUID) error
+	// The claims that were not taken as this server's own under the settings now in force. Their assignments are
+	// cleared by the next election pass.
+	DeleteUnplacedPollingClaims(ctx context.Context, claimPolicy string) (int64, error)
 	DeleteUser(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteUserAtlasPins(ctx context.Context, userID uuid.UUID) error
 	DeleteUserDevice(ctx context.Context, arg DeleteUserDeviceParams) error
@@ -268,6 +278,7 @@ type Querier interface {
 	// fills the middle from its in-memory counts when it has them. Signal aggregates skip rows whose RSSI and SNR
 	// are both zero or missing.
 	GetObserverActivityRaw(ctx context.Context, arg GetObserverActivityRawParams) ([]GetObserverActivityRawRow, error)
+	// A broker the observer has not been seen on for 30 days is no longer listed.
 	GetObserverBrokers(ctx context.Context, observerID uuid.UUID) ([]GetObserverBrokersRow, error)
 	GetObserverByID(ctx context.Context, id uuid.UUID) (Observer, error)
 	GetObserverByPubkey(ctx context.Context, publicKey []byte) (Observer, error)
@@ -362,6 +373,9 @@ type Querier interface {
 	GetTopNodesProbe(ctx context.Context, arg GetTopNodesProbeParams) ([]GetTopNodesProbeRow, error)
 	GetTransportScopeByName(ctx context.Context, name string) (int32, error)
 	GetTransportScopes(ctx context.Context) ([]GetTransportScopesRow, error)
+	// True when an observer this server does not manage is checking the target: a live foreign claim names it, or a
+	// foreign reading of it arrived after readings_after.
+	HasForeignReporter(ctx context.Context, arg HasForeignReporterParams) (bool, error)
 	HasLivePollingCandidate(ctx context.Context, arg HasLivePollingCandidateParams) (bool, error)
 	// Whether any observation up to @max_id lacks a payload type. A full scan, run at most once per
 	// process by the payload-type backfill.
@@ -380,6 +394,7 @@ type Querier interface {
 	// The seeded insert's fallback: the same statement without the site seed. The read-model
 	// reconcile adds the message's sites within one interval.
 	InsertChannelMessageUnseeded(ctx context.Context, arg InsertChannelMessageUnseededParams) (InsertChannelMessageUnseededRow, error)
+	InsertForeignTarget(ctx context.Context, arg InsertForeignTargetParams) error
 	// ============================================================
 	// PACKET OBSERVATIONS
 	// ============================================================
@@ -402,6 +417,7 @@ type Querier interface {
 	InsertUserAtlasPin(ctx context.Context, arg InsertUserAtlasPinParams) error
 	// An observer that sent status since status_after, as in RequestNode.
 	IsObserverKey(ctx context.Context, arg IsObserverKeyParams) (bool, error)
+	// A foreign claim counts: the observer polls, it only takes no orders from this server.
 	IsPollerKey(ctx context.Context, observerPublicKey []byte) (bool, error)
 	// Newest trusted battery and temperature per polled node since a time, driven by polled targets, not all nodes.
 	// The received_at bound lets the BRIN index prune the history scan for readings of unassigned targets.
@@ -474,6 +490,9 @@ type Querier interface {
 	// Only complete hours whose raw rows are still intact can be re-rolled. Queued missing hours
 	// wait: their first roll consumes the entry only if the entry predates its snapshot.
 	ListDirtyRollupHours(ctx context.Context, limit int32) ([]pgtype.Timestamptz, error)
+	// The observers HasForeignReporter counts, each with its claim (NULL for one that only sends readings) and the
+	// newest reading it delivered for the target. An observer without a row is left out.
+	ListForeignReporters(ctx context.Context, arg ListForeignReportersParams) ([]ListForeignReportersRow, error)
 	ListHeardIATAs(ctx context.Context) ([]string, error)
 	ListIATAs(ctx context.Context) ([]IataCode, error)
 	// iata as a range keeps it in the pathkeys, so only idx_known_routes_iata_keyset returns rows in
@@ -516,11 +535,15 @@ type Querier interface {
 	// (0 starts at the beginning). Reads idx_observations_adverts; needs payload_type on every observation.
 	// Keep missing-origin adverts; the generated key field expects a string, not NULL.
 	ListObserverAdverts(ctx context.Context, arg ListObserverAdvertsParams) ([]ListObserverAdvertsRow, error)
+	// The brokers any observer was seen on in the last 30 days, for the observers filter.
+	ListObserverBrokerNames(ctx context.Context) ([]string, error)
 	// Copyright 2026 Beacon Contributors
 	// SPDX-License-Identifier: AGPL-3.0-or-later
 	// $13..$18 are the ingest process's live counts (obscount): for an hour from $13 on, the whole
 	// minutes before $14 come from the counts and only [$14, slice end) is read raw.
 	ListObserverDirectory(ctx context.Context, arg ListObserverDirectoryParams) (string, error)
+	// Every target the observer's own claim names or it holds an assignment for: what leaving the elections touches.
+	ListObserverPollingTargets(ctx context.Context, observerPublicKey []byte) ([][]byte, error)
 	// The observer's requested assignments to other targets that are still requested, with the age of each target's
 	// oldest request, oldest first. A withdrawn target's assignment waits for its own election and holds no seat.
 	ListObserverRequestedSeats(ctx context.Context, arg ListObserverRequestedSeatsParams) ([]ListObserverRequestedSeatsRow, error)
@@ -697,9 +720,20 @@ type Querier interface {
 	MinObservationID(ctx context.Context) (int64, error)
 	// The first message id above after_id, or 0 when there is none.
 	NextChannelMessageID(ctx context.Context, afterID int64) (int64, error)
+	// The observer's foreign claim, live or expired, and the targets it names; one row with a NULL target when it names
+	// none, no rows when it has no foreign claim.
+	NodeForeignPoller(ctx context.Context, observerPublicKey []byte) ([]NodeForeignPollerRow, error)
 	NodeHasReadings(ctx context.Context, targetPublicKey []byte) (bool, error)
 	NodeIDsByKeys(ctx context.Context, dollar_1 [][]byte) ([]NodeIDsByKeysRow, error)
 	NodeLatestTrustedReadingAt(ctx context.Context, targetPublicKey []byte) (pgtype.Timestamptz, error)
+	// The observer's stored claim, live or expired, and the targets it names, in one statement so they come from one
+	// snapshot. No claim gives no rows; a claim that names nothing gives one row with a NULL target. readings is how
+	// many readings the observer delivered since readings_after. pending_seats counts the requested targets it has
+	// been handed, for a request still in use, that its claim does not name yet.
+	// Targets come assigned ones first by rank. rank is NULL when the observer holds no assignment for the target.
+	// Evidence is the assignment's, frozen at the election. latest_reading_at is the newest reading this observer
+	// delivered for the target, trusted or not, with its reply rssi and whether it was signed. name is '' when the target has no node row or name.
+	NodePoller(ctx context.Context, arg NodePollerParams) ([]NodePollerRow, error)
 	// Assigned observers of one target by rank. An assignment whose observer has no row is left out.
 	NodePollingAssignments(ctx context.Context, targetPublicKey []byte) ([]NodePollingAssignmentsRow, error)
 	NodePublicKey(ctx context.Context, id uuid.UUID) ([]byte, error)
@@ -708,6 +742,9 @@ type Querier interface {
 	// The id that bounds the newest n observations at or below through_id from below: (id, through_id] holds exactly n
 	// of them. 0 when fewer than n + 1 remain.
 	ObservationIDBelow(ctx context.Context, arg ObservationIDBelowParams) (int64, error)
+	// The claims the observer has stored: at most one of its own and one foreign, normally one in all. Read under
+	// LockPollingSeats to decide whether a new claim may replace them.
+	ObserverClaimRows(ctx context.Context, observerPublicKey []byte) ([]ObserverClaimRowsRow, error)
 	ObserverIDsByKeys(ctx context.Context, dollar_1 [][]byte) ([]ObserverIDsByKeysRow, error)
 	ObserverKeysByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]ObserverKeysByIDsRow, error)
 	// Targets with a waiting or active request that are observers which sent status since status_after.
@@ -731,6 +768,7 @@ type Querier interface {
 	PollingAdminTargetRows(ctx context.Context, arg PollingAdminTargetRowsParams) ([]PollingAdminTargetRowsRow, error)
 	// Targets with a live candidate or any assignment row, newest claim first. latest_trusted uses the owners rule.
 	PollingAdminTargets(ctx context.Context, arg PollingAdminTargetsParams) ([]PollingAdminTargetsRow, error)
+	PollingClaimClaimedAt(ctx context.Context, observerPublicKey []byte) (pgtype.Timestamptz, error)
 	PollingClaimReceivedAt(ctx context.Context, observerPublicKey []byte) (pgtype.Timestamptz, error)
 	PollingElectionUnlock(ctx context.Context) error
 	PollingObserverFlags(ctx context.Context, observerPublicKey []byte) (PollingObserverFlagsRow, error)
@@ -738,7 +776,7 @@ type Querier interface {
 	// advert evidence (the newest per assignee, then the newest of those), so an observer Beacon has never heard the repeater through cannot stand others down. A target the
 	// observer was handed as a requested one is listed even before its claim names it (that is how it learns of it);
 	// claimed_requested is true when the claim names it as requested; target_requested when a request is in use for it.
-	// accepts_requests and request_slots are the claim's, for polling.OfferSeats. The observer's flags and the password
+	// accepts_requests, request_slots and max_slots (0 when the claim gave none) are the claim's, for polling.OfferSeats. The observer's flags and the password
 	// in use come from the same statement, so an answer never pairs a password with an approval it did not exist under.
 	// The password is only read for a requested assignment of an unblocked observer whose claim accepts requests.
 	PollingOwnerRows(ctx context.Context, arg PollingOwnerRowsParams) ([]PollingOwnerRowsRow, error)
@@ -889,6 +927,8 @@ type Querier interface {
 	// Batched flush of coalesced presence bumps. GREATEST keeps a late flush
 	// from regressing a newer write-through (e.g. a status update).
 	TouchObservers(ctx context.Context, arg TouchObserversParams) error
+	// brokers holds, per packet, the comma-joined names of brokers that delivered it since the last flush, '' for
+	// none. They are merged into the stored set, never written over it, so two flushes cannot lose each other's names.
 	TouchPackets(ctx context.Context, arg TouchPacketsParams) error
 	TouchPollingOtherState(ctx context.Context, arg TouchPollingOtherStateParams) error
 	TouchUserLogin(ctx context.Context, arg TouchUserLoginParams) (int64, error)
@@ -929,6 +969,8 @@ type Querier interface {
 	UpsertChannelHashOnlyNamed(ctx context.Context, arg UpsertChannelHashOnlyNamedParams) (int32, error)
 	// Refreshes at most hourly so repeat hears don't churn the row.
 	UpsertChannelIATA(ctx context.Context, arg UpsertChannelIATAParams) error
+	// The same newer-and-not-too-soon rule as UpsertPollingClaim.
+	UpsertForeignClaim(ctx context.Context, arg UpsertForeignClaimParams) (int64, error)
 	// Copyright 2026 Beacon Contributors
 	// SPDX-License-Identifier: agpl
 	// ============================================================

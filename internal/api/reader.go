@@ -26,6 +26,9 @@ type Reader interface {
 	ListObserverDirectory(context.Context, ObserverDirectoryQuery) (*ObserverDirectory, error)
 	// GetRouteEvidence returns the full saved route and exact-prefix retained ordinary reports.
 	GetRouteEvidence(ctx context.Context, iata, pathKey string, query RouteEvidenceQuery) (*RouteEvidence, error)
+	// ListObserverBrokerNames returns the brokers any observer was seen on in the last 30 days, by name.
+	ListObserverBrokerNames(ctx context.Context) ([]string, error)
+
 	// ListIATAs returns all known IATA codes with display name and coordinates.
 	// IATAs are auto-created on first packet arrival from that location.
 	ListIATAs(ctx context.Context) ([]IATA, error)
@@ -108,6 +111,10 @@ type Reader interface {
 
 	// GetNodePolling returns who polls a node and its newest trusted reading. Returns pgx.ErrNoRows for an unknown node.
 	GetNodePolling(ctx context.Context, nodeID uuid.UUID) (*NodePolling, error)
+
+	// GetNodePoller returns the node's own polling claim and the targets it names. Claim is nil when it has none.
+	// Returns pgx.ErrNoRows for an unknown node.
+	GetNodePoller(ctx context.Context, nodeID uuid.UUID) (*NodePoller, error)
 
 	// GetObserverActivity returns bucketed heard-activity for an observer over the trailing window.
 	// interval >= 1h is served from the hourly rollup. Returns pgx.ErrNoRows for an unknown observer.

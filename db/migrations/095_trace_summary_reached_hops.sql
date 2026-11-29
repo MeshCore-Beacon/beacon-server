@@ -2,7 +2,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 
 -- The trailer lists the requested route. Each consumed hop contributes one SNR byte.
-CREATE FUNCTION trace_reached_hops(payload jsonb) RETURNS integer
+CREATE OR REPLACE FUNCTION trace_reached_hops(payload jsonb) RETURNS integer
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     SELECT CASE WHEN jsonb_typeof(payload) IS DISTINCT FROM 'object' THEN -1 ELSE LEAST(
         CASE WHEN jsonb_typeof(payload->'pathHashes') = 'array'
@@ -14,7 +14,7 @@ $$;
 
 -- Older ingest binaries supply the requested length explicitly. Normalize it
 -- before ON CONFLICT compares the incoming score with the saved observation.
-CREATE FUNCTION set_trace_reached_hops() RETURNS trigger
+CREATE OR REPLACE FUNCTION set_trace_reached_hops() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     NEW.best_path_len := trace_reached_hops(NEW.best_payload);
@@ -22,7 +22,7 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER score_trace_observation BEFORE INSERT ON trace_tags
+CREATE OR REPLACE TRIGGER score_trace_observation BEFORE INSERT ON trace_tags
 FOR EACH ROW WHEN (NEW.best_payload IS NOT NULL) EXECUTE FUNCTION set_trace_reached_hops();
 
 -- The summary may outlive its packets. Keep its saved observation on an equal score,

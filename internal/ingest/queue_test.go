@@ -30,7 +30,7 @@ func TestQueueKeepsObserverOrderWhileDatabaseIsBusy(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var mu sync.Mutex
 	var got []string
-	q := newMessageQueue(2, 8, 4096, func(ctx context.Context, m mqtt.Message) {
+	q := newMessageQueue(2, 8, 4096, func(ctx context.Context, m message) {
 		if string(m.Payload()) == "0" {
 			close(entered)
 			select {
@@ -73,7 +73,7 @@ func TestQueueKeepsObserverOrderWhileDatabaseIsBusy(t *testing.T) {
 
 func TestQueueRunsOtherObserversAndReportsOverflow(t *testing.T) {
 	entered, other := make(chan struct{}), make(chan struct{})
-	q := newMessageQueue(2, 1, 4096, func(ctx context.Context, m mqtt.Message) {
+	q := newMessageQueue(2, 1, 4096, func(ctx context.Context, m message) {
 		if m.Topic() == "meshcore/SEA/a/packets" {
 			close(entered)
 			<-ctx.Done()
@@ -113,7 +113,7 @@ func TestQueueRunsOtherObserversAndReportsOverflow(t *testing.T) {
 }
 
 func TestQueueBoundsPayloadMemory(t *testing.T) {
-	q := newMessageQueue(1, 8, 64, func(context.Context, mqtt.Message) {})
+	q := newMessageQueue(1, 8, 64, func(context.Context, message) {})
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
@@ -134,7 +134,7 @@ func TestQueueBoundsPayloadMemory(t *testing.T) {
 
 func TestMessageQueueMetrics(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
-	q := newMessageQueue(1, 1, 4096, func(ctx context.Context, m mqtt.Message) {
+	q := newMessageQueue(1, 1, 4096, func(ctx context.Context, m message) {
 		if string(m.Payload()) == "1" {
 			close(entered)
 			<-release
@@ -190,7 +190,7 @@ func (completedSubscribe) Error() error { return nil }
 
 func TestSubscribeCountsRejectedMessage(t *testing.T) {
 	w, _ := newTestWorker()
-	q := newMessageQueue(1, 1, 1, func(context.Context, mqtt.Message) { t.Error("rejected message processed") })
+	q := newMessageQueue(1, 1, 1, func(context.Context, message) { t.Error("rejected message processed") })
 	defer q.close(context.Background())
 	client := &subscribeCapture{}
 	w.subscribe(client, q)
@@ -202,7 +202,7 @@ func TestSubscribeCountsRejectedMessage(t *testing.T) {
 
 func TestQueueShutdownWaitsForCanceledHandler(t *testing.T) {
 	entered, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	q := newMessageQueue(1, 1, 4096, func(ctx context.Context, _ mqtt.Message) {
+	q := newMessageQueue(1, 1, 4096, func(ctx context.Context, _ message) {
 		close(entered)
 		<-ctx.Done()
 		close(canceled)

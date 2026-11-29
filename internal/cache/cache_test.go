@@ -67,6 +67,8 @@ func (s *stubReader) ListIATAs(_ context.Context) ([]api.IATA, error) {
 	return s.iatas, s.err
 }
 
+func (s *stubReader) ListObserverBrokerNames(context.Context) ([]string, error) { return nil, s.err }
+
 // implement remaining api.Reader methods as no-ops
 func (s *stubReader) GetObserverComparison(_ context.Context, _, _ uuid.UUID, _, _ time.Time, _ []string) (*api.ObserverComparison, error) {
 	s.calls++
@@ -164,6 +166,10 @@ func (s *stubReader) GetNodeReadings(_ context.Context, _ uuid.UUID, _, _ time.T
 }
 
 func (s *stubReader) GetNodePolling(_ context.Context, _ uuid.UUID) (*api.NodePolling, error) {
+	return nil, nil
+}
+
+func (s *stubReader) GetNodePoller(_ context.Context, _ uuid.UUID) (*api.NodePoller, error) {
 	return nil, nil
 }
 
