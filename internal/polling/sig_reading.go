@@ -187,7 +187,7 @@ func sigNumber(obj map[string]json.RawMessage, key string, scale float64) (strin
 	return strconv.FormatInt(int64(whole), 10), true
 }
 
-// hasDuplicateKeys reports whether any object in the JSON text names a key twice. Go keeps the last one; another
+// hasDuplicateKeys reports whether any object in the JSON text names a key twice, case aside. Go keeps the last one; another
 // parser may keep the first, so a signed message with one could show two readers different values.
 func hasDuplicateKeys(raw []byte) bool {
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -231,6 +231,14 @@ func hasDuplicateKeys(raw []byte) bool {
 		}
 		if f.isKey {
 			key, _ := tok.(string)
+			// The struct decoder matches names without regard to case, so "Snr" and "snr" are one key to it.
+			// A name outside ASCII can fold to an ASCII letter too, and no field here has one.
+			for i := 0; i < len(key); i++ {
+				if key[i] >= 0x80 {
+					return true
+				}
+			}
+			key = strings.ToLower(key)
 			if f.keys[key] {
 				return true
 			}

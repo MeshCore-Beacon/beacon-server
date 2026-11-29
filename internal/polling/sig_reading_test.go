@@ -107,6 +107,13 @@ func TestSignedMessagesRefuseDuplicateKeys(t *testing.T) {
 	if _, err := ParseReadings([]byte(dup)); !errors.Is(err, ErrReadingSignature) {
 		t.Fatalf("reading with a duplicate key: %v", err)
 	}
+	// The verified field keeps its value while a differently cased copy would be the one stored.
+	for _, extra := range []string{`"Battery_mv":9999,`, `"BATTERY_MV":9999,`, `"\u017fnr":1.0,`} {
+		cased := strings.Replace(firmwareTelemetry, `"source":"poll",`, `"source":"poll",`+extra, 1)
+		if _, err := ParseReadings([]byte(cased)); !errors.Is(err, ErrReadingSignature) {
+			t.Fatalf("reading with %s: %v", extra, err)
+		}
+	}
 	dupClaim := strings.Replace(firmwareClaim, `"community": true,`, `"community": false, "community": true,`, 1)
 	if _, err := ParseClaim([]byte(dupClaim)); !errors.Is(err, ErrClaimSignature) {
 		t.Fatalf("claim with a duplicate key: %v", err)
