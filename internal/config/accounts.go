@@ -14,10 +14,14 @@ import (
 
 // AccountsConfig controls user accounts. Off by default; with it off no account route is served.
 type AccountsConfig struct {
-	Mode         string       `yaml:"mode"`         // "off" (default), "local" or "portal"
-	PublicURL    string       `yaml:"public_url"`   // where users reach the web app; used in mailed links
-	Registration string       `yaml:"registration"` // "open" (default) or "closed"
-	Portal       PortalConfig `yaml:"portal"`
+	Mode string `yaml:"mode"` // "off" (default), "local" or "portal"
+	// PublicURL is where users reach the web app, used in mailed links. Load builds it from WEB_DOMAIN, else
+	// DOMAIN; it is not read from YAML.
+	PublicURL string `yaml:"-"`
+	// RemovedPublicURL catches the old accounts.public_url key so startup can say it is no longer read.
+	RemovedPublicURL string       `yaml:"public_url"`
+	Registration     string       `yaml:"registration"` // "open" (default) or "closed"
+	Portal           PortalConfig `yaml:"portal"`
 	// Mail is the top-level mail block; Load copies it in, since account mail is sent through it.
 	Mail MailConfig `yaml:"-"`
 	// MovedSMTP catches the old accounts.smtp block so startup can say where it went.
@@ -121,7 +125,7 @@ func (a AccountsConfig) resolve(smtpPassword, portalSecret string, needSecret bo
 	r.PublicURL = u
 	local := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"
 	if u.Scheme == "http" && !local {
-		return ResolvedAccounts{}, fmt.Errorf("accounts.public_url must be https unless the host is localhost or 127.0.0.1")
+		return ResolvedAccounts{}, fmt.Errorf("DOMAIN: the public address must be https unless the host is localhost or 127.0.0.1")
 	}
 	r.CookieSecure = !(u.Scheme == "http" && local)
 
@@ -156,14 +160,14 @@ func (a AccountsConfig) resolve(smtpPassword, portalSecret string, needSecret bo
 
 func parsePublicURL(s, mode string) (*url.URL, error) {
 	if s == "" {
-		return nil, fmt.Errorf("accounts.public_url: required when accounts.mode is %s", mode)
+		return nil, fmt.Errorf("DOMAIN: required when accounts.mode is %s; set it in the environment to the server's public host (WEB_DOMAIN when the web app is on another host)", mode)
 	}
 	u, err := url.Parse(s)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-		return nil, fmt.Errorf("accounts.public_url must be an absolute http or https URL")
+		return nil, fmt.Errorf("DOMAIN: %q is not a usable public address; use a plain host name", s)
 	}
 	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-		return nil, fmt.Errorf("accounts.public_url must have no path, query, fragment or credentials")
+		return nil, fmt.Errorf("DOMAIN: the public address must have no path, query, fragment or credentials")
 	}
 	u.Path = ""
 	return u, nil

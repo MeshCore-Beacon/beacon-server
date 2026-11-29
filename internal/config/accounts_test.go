@@ -61,12 +61,12 @@ func TestAccountsRejects(t *testing.T) {
 	}{
 		"unknown mode":         {func(c *AccountsConfig) { c.Mode = "oauth" }, "accounts.mode"},
 		"unknown registration": {func(c *AccountsConfig) { c.Registration = "maybe" }, "accounts.registration"},
-		"no public url":        {func(c *AccountsConfig) { c.PublicURL = "" }, "accounts.public_url"},
-		"relative url":         {func(c *AccountsConfig) { c.PublicURL = "beacon.example.org" }, "accounts.public_url"},
-		"ftp url":              {func(c *AccountsConfig) { c.PublicURL = "ftp://beacon.example.org" }, "accounts.public_url"},
-		"path":                 {func(c *AccountsConfig) { c.PublicURL = "https://beacon.example.org/app" }, "accounts.public_url"},
-		"query":                {func(c *AccountsConfig) { c.PublicURL = "https://beacon.example.org/?a=b" }, "accounts.public_url"},
-		"http remote":          {func(c *AccountsConfig) { c.PublicURL = "http://beacon.example.org" }, "accounts.public_url"},
+		"no public url":        {func(c *AccountsConfig) { c.PublicURL = "" }, "DOMAIN"},
+		"relative url":         {func(c *AccountsConfig) { c.PublicURL = "beacon.example.org" }, "DOMAIN"},
+		"ftp url":              {func(c *AccountsConfig) { c.PublicURL = "ftp://beacon.example.org" }, "DOMAIN"},
+		"path":                 {func(c *AccountsConfig) { c.PublicURL = "https://beacon.example.org/app" }, "DOMAIN"},
+		"query":                {func(c *AccountsConfig) { c.PublicURL = "https://beacon.example.org/?a=b" }, "DOMAIN"},
+		"http remote":          {func(c *AccountsConfig) { c.PublicURL = "http://beacon.example.org" }, "DOMAIN"},
 		"no smtp host":         {func(c *AccountsConfig) { c.Mail.Host = "" }, "mail.host"},
 		"no smtp from":         {func(c *AccountsConfig) { c.Mail.From = "" }, "mail.from"},
 		"bad smtp from":        {func(c *AccountsConfig) { c.Mail.From = "not an address" }, "mail.from"},
@@ -155,13 +155,13 @@ func TestAlertsEmailNeedsSMTPHost(t *testing.T) {
 
 // The mail block is top-level; Load hands it to accounts.
 func TestAccountsMailFromTopLevelBlock(t *testing.T) {
+	t.Setenv("DOMAIN", "beacon.example.org")
 	cfg, err := loadText(t, `mail:
   host: smtp.example.org
   port: 2525
   from: "Beacon <no-reply@example.org>"
 accounts:
   mode: local
-  public_url: https://beacon.example.org
 `)
 	if err != nil {
 		t.Fatal(err)

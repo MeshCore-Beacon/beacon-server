@@ -462,6 +462,9 @@ func main() {
 		slog.Error("invalid accounts configuration", "component", "startup", "error", err)
 		os.Exit(1)
 	}
+	if cfg.Accounts.RemovedPublicURL != "" {
+		slog.Warn("accounts.public_url is no longer read and can be removed: the public address comes from DOMAIN (WEB_DOMAIN when the web app is on another host)", "component", "startup")
+	}
 	// The web's wordmark variable also names the instance in mail; the server container gets the same .env.
 	resolvedAccounts.InstanceName = config.InstanceName(os.Getenv("VITE_APP_NAME"))
 	accountsHost := ""

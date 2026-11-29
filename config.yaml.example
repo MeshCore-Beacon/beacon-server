@@ -471,9 +471,10 @@ cache:
 
 # User accounts: sign-in for the web app and the mobile app. Off by default; with it off
 # no account route is served. Mode local sends mail through the mail block above.
+# Mailed links use the server's public address: DOMAIN from the environment (WEB_DOMAIN when the
+# web app is on another host). Accounts need it set.
 #accounts:
 #  mode: off                   # off, or local for sign-up with username, email and password
-#  public_url: ""              # https URL of the web app, no path; used in mailed links
 #  registration: open          # open: anyone can sign up. closed: no new sign-ups, existing users still sign in
 
 # Alerts on Atlas radios (gone quiet, low battery, reboots and more). Both channels need accounts;

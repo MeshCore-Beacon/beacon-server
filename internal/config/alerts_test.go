@@ -103,12 +103,12 @@ func TestAlertsOldDeliveryKeyRefused(t *testing.T) {
 		!strings.Contains(err.Error(), "alerts.push.enabled") {
 		t.Fatalf("%v", err)
 	}
+	t.Setenv("DOMAIN", "beacon.example.org")
 	cfg, err := loadText(t, `mail:
   host: smtp.example.org
   from: "Beacon <no-reply@example.org>"
 accounts:
   mode: local
-  public_url: https://beacon.example.org
 alerts:
   email:
     enabled: true
