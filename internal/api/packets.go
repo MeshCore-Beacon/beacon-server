@@ -143,21 +143,24 @@ type PacketTransportCodes struct {
 
 // Packet is the full packet representation including all observations and resolved paths.
 type Packet struct {
-	PacketHash       string                    `json:"packetHash"`
-	Header           PacketHeader              `json:"header"`
-	TransportCodes   *PacketTransportCodes     `json:"transportCodes,omitempty"`
-	OriginPubkey     *string                   `json:"originPubkey,omitempty"` // hex-encoded; nil when not extractable from payload
-	ParsedPayload    json.RawMessage           `json:"parsedPayload,omitempty"`
-	RawPayload       string                    `json:"rawPayload"`            // hex-encoded payload bytes (excludes header and path)
-	Decrypted        bool                      `json:"decrypted"`             // true if group text was successfully decrypted
-	ChannelHash      *string                   `json:"channelHash,omitempty"` // hex-encoded single byte; non-nil for group_text/group_data
-	Scope            *string                   `json:"scope,omitempty"`       // matched transport scope name e.g. "#bc"
-	FirstHeardAt     int64                     `json:"firstHeardAt"`          // epoch ms
-	LastHeardAt      int64                     `json:"lastHeardAt"`           // epoch ms
-	FirstToLastMs    int64                     `json:"firstToLastMs"`         // ms between first and last observation
-	ObservationCount int32                     `json:"observationCount"`
-	ResolvedRoute    []ResolvedHop             `json:"resolvedRoute,omitempty"` // trace packets only: resolved intended route
-	Observations     []PacketObservationDetail `json:"observations"`
+	PacketHash       string                `json:"packetHash"`
+	Header           PacketHeader          `json:"header"`
+	TransportCodes   *PacketTransportCodes `json:"transportCodes,omitempty"`
+	OriginPubkey     *string               `json:"originPubkey,omitempty"` // hex-encoded; nil when not extractable from payload
+	ParsedPayload    json.RawMessage       `json:"parsedPayload,omitempty"`
+	RawPayload       string                `json:"rawPayload"`            // hex-encoded payload bytes (excludes header and path)
+	Decrypted        bool                  `json:"decrypted"`             // true if group text was successfully decrypted
+	ChannelHash      *string               `json:"channelHash,omitempty"` // hex-encoded single byte; non-nil for group_text/group_data
+	Scope            *string               `json:"scope,omitempty"`       // matched transport scope name e.g. "#bc"
+	FirstHeardAt     int64                 `json:"firstHeardAt"`          // epoch ms
+	LastHeardAt      int64                 `json:"lastHeardAt"`           // epoch ms
+	FirstToLastMs    int64                 `json:"firstToLastMs"`         // ms between first and last observation
+	ObservationCount int32                 `json:"observationCount"`
+	// Brokers are the MQTT brokers the packet arrived through, sorted by name. Empty for a packet stored before
+	// the server recorded them. A broker reached after the first can take one presence flush to show.
+	Brokers       []string                  `json:"brokers"`
+	ResolvedRoute []ResolvedHop             `json:"resolvedRoute,omitempty"` // trace packets only: resolved intended route
+	Observations  []PacketObservationDetail `json:"observations"`
 }
 
 // AdvertObservation extends PacketObservationSummary with node identity fields

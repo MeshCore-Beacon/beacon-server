@@ -1423,7 +1423,7 @@ func (q *Queries) GetObserverActivityRaw(ctx context.Context, arg GetObserverAct
 const getObserverBrokers = `-- name: GetObserverBrokers :many
 SELECT broker_name, last_seen, last_packet_at
 FROM observer_brokers
-WHERE observer_id = $1
+WHERE observer_id = $1 AND last_seen > NOW() - INTERVAL '30 days'
 ORDER BY last_seen DESC
 `
 
@@ -1433,6 +1433,7 @@ type GetObserverBrokersRow struct {
 	LastPacketAt pgtype.Timestamptz `json:"last_packet_at"`
 }
 
+// A broker the observer has not been seen on for 30 days is no longer listed.
 func (q *Queries) GetObserverBrokers(ctx context.Context, observerID uuid.UUID) ([]GetObserverBrokersRow, error) {
 	rows, err := q.db.Query(ctx, getObserverBrokers, observerID)
 	if err != nil {
@@ -1715,7 +1716,7 @@ func (q *Queries) GetObserverTelemetrySince(ctx context.Context, arg GetObserver
 }
 
 const getPacketByHash = `-- name: GetPacketByHash :one
-SELECT p.packet_hash, p.payload_type, p.payload_version, p.route_type, p.transport_codes_present, p.region_code, p.sub_region_code, p.scope_id, p.origin_pubkey, p.raw_payload, p.raw_header, p.parsed_payload, p.decrypted, p.channel_hash, p.trace_tag, p.first_heard_at, p.last_heard_at, p.observation_count, ts.name AS scope_name,
+SELECT p.packet_hash, p.payload_type, p.payload_version, p.route_type, p.transport_codes_present, p.region_code, p.sub_region_code, p.scope_id, p.origin_pubkey, p.raw_payload, p.raw_header, p.parsed_payload, p.decrypted, p.channel_hash, p.trace_tag, p.first_heard_at, p.last_heard_at, p.observation_count, p.brokers, ts.name AS scope_name,
     cm.sender_name AS cm_sender_name,
     cm.content AS cm_content,
     cm.sent_at AS cm_sent_at
@@ -1744,6 +1745,7 @@ type GetPacketByHashRow struct {
 	FirstHeardAt          pgtype.Timestamptz `json:"first_heard_at"`
 	LastHeardAt           pgtype.Timestamptz `json:"last_heard_at"`
 	ObservationCount      int64              `json:"observation_count"`
+	Brokers               []string           `json:"brokers"`
 	ScopeName             *string            `json:"scope_name"`
 	CmSenderName          *string            `json:"cm_sender_name"`
 	CmContent             *string            `json:"cm_content"`
@@ -1772,6 +1774,7 @@ func (q *Queries) GetPacketByHash(ctx context.Context, packetHash []byte) (GetPa
 		&i.FirstHeardAt,
 		&i.LastHeardAt,
 		&i.ObservationCount,
+		&i.Brokers,
 		&i.ScopeName,
 		&i.CmSenderName,
 		&i.CmContent,
@@ -4859,6 +4862,33 @@ func (q *Queries) ListObserverAdverts(ctx context.Context, arg ListObserverAdver
 	return items, nil
 }
 
+const listObserverBrokerNames = `-- name: ListObserverBrokerNames :many
+SELECT DISTINCT broker_name FROM observer_brokers
+WHERE last_seen > NOW() - INTERVAL '30 days'
+ORDER BY broker_name
+`
+
+// The brokers any observer was seen on in the last 30 days, for the observers filter.
+func (q *Queries) ListObserverBrokerNames(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listObserverBrokerNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var broker_name string
+		if err := rows.Scan(&broker_name); err != nil {
+			return nil, err
+		}
+		items = append(items, broker_name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listObservers = `-- name: ListObservers :many
 SELECT
   o.id,
@@ -4882,7 +4912,7 @@ LEFT JOIN transport_scopes ts ON ts.id = os.scope_id
 WHERE
   (COALESCE(cardinality($1::bpchar[]), 0) = 0 OR o.last_iata = ANY($1::bpchar[]))
   AND ($2 = '' OR o.observer_type = $2)
-  AND ($3 = '' OR ob.broker_name = $3)
+  AND ($3 = '' OR (ob.broker_name = $3 AND ob.last_seen > NOW() - INTERVAL '30 days'))
   AND ($4 = '' OR CASE
     WHEN GREATEST(COALESCE(o.last_status_at, o.last_seen), o.last_seen) > NOW() - INTERVAL '5 minutes' THEN 'online'
     ELSE 'offline'
@@ -7819,10 +7849,13 @@ func (q *Queries) TouchObservers(ctx context.Context, arg TouchObserversParams) 
 
 const touchPackets = `-- name: TouchPackets :exec
 UPDATE packets p SET
-  last_heard_at = GREATEST(p.last_heard_at, v.heard)
+  last_heard_at = GREATEST(p.last_heard_at, v.heard),
+  brokers = CASE WHEN v.brokers = '' OR string_to_array(v.brokers, ',') <@ p.brokers THEN p.brokers
+                 ELSE (SELECT (array_agg(DISTINCT b ORDER BY b))[1:32] FROM unnest(p.brokers || string_to_array(v.brokers, ',')) b) END
 FROM (
   SELECT unnest($1::bytea[]) AS packet_hash,
-         unnest($2::timestamptz[]) AS heard
+         unnest($2::timestamptz[]) AS heard,
+         unnest($3::text[]) AS brokers
 ) v
 WHERE p.packet_hash = v.packet_hash
 `
@@ -7830,10 +7863,13 @@ WHERE p.packet_hash = v.packet_hash
 type TouchPacketsParams struct {
 	Column1 [][]byte             `json:"column_1"`
 	Column2 []pgtype.Timestamptz `json:"column_2"`
+	Column3 []string             `json:"column_3"`
 }
 
+// brokers holds, per packet, the comma-joined names of brokers that delivered it since the last flush, ” for
+// none. They are merged into the stored set, never written over it, so two flushes cannot lose each other's names.
 func (q *Queries) TouchPackets(ctx context.Context, arg TouchPacketsParams) error {
-	_, err := q.db.Exec(ctx, touchPackets, arg.Column1, arg.Column2)
+	_, err := q.db.Exec(ctx, touchPackets, arg.Column1, arg.Column2, arg.Column3)
 	return err
 }
 
@@ -8446,12 +8482,17 @@ INSERT INTO packets (
   scope_id,
   trace_tag,
   first_heard_at,
-  last_heard_at
+  last_heard_at,
+  brokers
 ) VALUES (
-  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW()
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW(),
+  CASE WHEN $15::text = '' THEN '{}'::text[] ELSE ARRAY[$15::text] END
 )
 ON CONFLICT (packet_hash) DO UPDATE SET
-  last_heard_at = NOW()
+  last_heard_at = NOW(),
+  -- At most 32 names a packet; a rebroadcaster forwards from a few dozen brokers.
+  brokers = CASE WHEN $15::text = '' OR $15::text = ANY(packets.brokers) OR cardinality(packets.brokers) >= 32
+                 THEN packets.brokers ELSE array_append(packets.brokers, $15::text) END
 RETURNING packet_hash, payload_type, payload_version, route_type, transport_codes_present, region_code, sub_region_code, origin_pubkey, raw_payload, raw_header, parsed_payload, decrypted, channel_hash, first_heard_at, last_heard_at, trace_tag, scope_id, (xmax = 0)
 AS inserted
 ), trace AS (
@@ -8488,6 +8529,7 @@ type UpsertPacketParams struct {
 	ChannelHash           []byte `json:"channel_hash"`
 	ScopeID               *int32 `json:"scope_id"`
 	TraceTag              []byte `json:"trace_tag"`
+	Broker                string `json:"broker"`
 }
 
 type UpsertPacketRow struct {
@@ -8530,6 +8572,7 @@ func (q *Queries) UpsertPacket(ctx context.Context, arg UpsertPacketParams) (Ups
 		arg.ChannelHash,
 		arg.ScopeID,
 		arg.TraceTag,
+		arg.Broker,
 	)
 	var i UpsertPacketRow
 	err := row.Scan(

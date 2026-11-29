@@ -176,7 +176,7 @@ func New(h *hub.Hub, reader api.Reader, workers []*ingest.Worker, opts Options) 
 			}
 			r.Mount("/packets", handlers.PacketsRouter(reader))
 			r.Mount("/nodes", handlers.NodesRouter(reader, opts.PollingEnabled))
-			r.Mount("/brokers", handlers.BrokersRouter(workers))
+			r.Mount("/brokers", handlers.BrokersRouter(workers, reader))
 			r.Mount("/observers", handlers.ObserversRouter(reader))
 			r.Mount("/channels", handlers.ChannelsRouter(reader))
 			r.Mount("/messages", handlers.MessagesRouter(reader))

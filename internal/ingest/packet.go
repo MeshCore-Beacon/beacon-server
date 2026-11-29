@@ -36,6 +36,8 @@ type UpsertPacketParams struct {
 	ChannelHash    []byte
 	ScopeID        *int32
 	TraceTag       []byte
+	// Broker is the broker this delivery arrived through, added to the packet's set of brokers.
+	Broker string
 }
 
 // TraceHearing is one hearing of a TRACE packet. The packet's own contribution to its tag
@@ -335,7 +337,7 @@ func (w *Worker) handlePacket(ctx context.Context, iata, pubkeyHex string, raw [
 		w.log.Error(fmt.Sprintf("db: upsert observer failed with packet from %s/%s", iata, pubkeyHex), "error", err)
 		return
 	}
-	err = w.db.UpsertObserverBroker(ctx, id, w.cfg.BrokerName, true)
+	err = w.db.UpsertObserverBroker(ctx, id, w.brokerName(ctx), true)
 	if err != nil {
 		w.log.Error(fmt.Sprintf("db: update observer broker failed with packet from %s/%s", iata, pubkeyHex), "error", err)
 		return
@@ -732,6 +734,7 @@ func (w *Worker) handlePacket(ctx context.Context, iata, pubkeyHex string, raw [
 		ChannelHash:    channelHash,
 		ScopeID:        scopeID,
 		TraceTag:       traceTag,
+		Broker:         w.brokerName(ctx),
 	}
 	isNew, err := w.db.UpsertPacket(ctx, pParams)
 	if err != nil {
@@ -779,7 +782,7 @@ func (w *Worker) handlePacket(ctx context.Context, iata, pubkeyHex string, raw [
 		SpreadFactor:      radio.SF,
 		BandwidthKHz:      radio.BWKHz,
 		CodingRate:        radio.CR,
-		SourceBroker:      w.cfg.BrokerName,
+		SourceBroker:      w.brokerName(ctx),
 		PayloadType:       int16(packet.PayloadType()),
 		AirtimeMs:         airtimeMs,
 	}
@@ -911,7 +914,7 @@ func (w *Worker) handlePacket(ctx context.Context, iata, pubkeyHex string, raw [
 		evt.Observation.HeardAt = heardAt.UnixMilli()
 		evt.Observation.RSSI = oParams.RSSI
 		evt.Observation.SNR = oParams.SNR
-		evt.Observation.SourceBroker = w.cfg.BrokerName
+		evt.Observation.SourceBroker = w.brokerName(ctx)
 		evt.Observation.PathBytes = hex.EncodeToString(packet.Path)
 		evt.Observation.PathLength.Raw = fmt.Sprintf("%02x", packet.PathLength)
 		evt.Observation.PathLength.HashSize = packet.PathHashSize()

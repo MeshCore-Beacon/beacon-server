@@ -3480,6 +3480,21 @@ func (mr *MockQuerierMockRecorder) ListObserverAdverts(ctx, arg any) *gomock.Cal
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListObserverAdverts", reflect.TypeOf((*MockQuerier)(nil).ListObserverAdverts), ctx, arg)
 }
 
+// ListObserverBrokerNames mocks base method.
+func (m *MockQuerier) ListObserverBrokerNames(ctx context.Context) ([]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListObserverBrokerNames", ctx)
+	ret0, _ := ret[0].([]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListObserverBrokerNames indicates an expected call of ListObserverBrokerNames.
+func (mr *MockQuerierMockRecorder) ListObserverBrokerNames(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListObserverBrokerNames", reflect.TypeOf((*MockQuerier)(nil).ListObserverBrokerNames), ctx)
+}
+
 // ListObserverDirectory mocks base method.
 func (m *MockQuerier) ListObserverDirectory(ctx context.Context, arg db.ListObserverDirectoryParams) (string, error) {
 	m.ctrl.T.Helper()

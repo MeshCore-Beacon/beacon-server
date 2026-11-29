@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -426,6 +427,7 @@ func main() {
 			BrokerName:          "mqtt1",
 			LocalBorders:        localBorders,
 			URL:                 getEnv("MQTT_BROKER_1_URL"),
+			Rebroadcast:         envTrue("MQTT_BROKER_1_REBROADCAST"),
 			Username:            getEnv("MQTT_BROKER_1_USERNAME"),
 			Password:            getEnv("MQTT_BROKER_1_PASSWORD"),
 			TelemetryResolution: resolved.TelemetryResolution,
@@ -438,11 +440,17 @@ func main() {
 		scopes,
 	)
 
+	if envTrue("MQTT_BROKER_1_REBROADCAST") || envTrue("MQTT_BROKER_2_REBROADCAST") {
+		slog.Info("mqtt: rebroadcaster connection, MQTT 5 with source properties", "component", "startup",
+			"broker1", envTrue("MQTT_BROKER_1_REBROADCAST"), "broker2", envTrue("MQTT_BROKER_2_REBROADCAST"))
+	}
+
 	broker2 := ingest.New(
 		ingest.Config{
 			BrokerName:          "mqtt2",
 			LocalBorders:        localBorders,
 			URL:                 getEnv("MQTT_BROKER_2_URL"),
+			Rebroadcast:         envTrue("MQTT_BROKER_2_REBROADCAST"),
 			Username:            getEnv("MQTT_BROKER_2_USERNAME"),
 			Password:            getEnv("MQTT_BROKER_2_PASSWORD"),
 			TelemetryResolution: resolved.TelemetryResolution,
@@ -870,6 +878,20 @@ func getEnv(key string) string {
 		slog.Warn(fmt.Sprintf("warning: %s is not set", key), "component", "startup")
 	}
 	return v
+}
+
+// envTrue reads an on/off variable; unset is off, and a value that is neither stops startup.
+func envTrue(key string) bool {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return false
+	}
+	on, err := strconv.ParseBool(v)
+	if err != nil {
+		slog.Error(fmt.Sprintf("%s must be true or false", key), "component", "startup")
+		os.Exit(1)
+	}
+	return on
 }
 
 // planguardWiring builds the daily read-only plan check on the maintenance pool, behind planguard.daily_check.

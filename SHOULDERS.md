@@ -8,6 +8,7 @@ projects that make this possible:
 - [meshcore-go](https://github.com/meshcore-go/meshcore-go): MeshCore packet
   decoding
 - [paho.mqtt.golang](https://github.com/eclipse/paho.mqtt.golang): MQTT client
+- [paho.golang](https://github.com/eclipse/paho.golang): MQTT 5 client, for brokers that rebroadcast with source properties
 - [pgx](https://github.com/jackc/pgx): PostgreSQL driver and connection pool
 - [prometheus/client_golang](https://github.com/prometheus/client_golang): Prometheus metrics on the admin listener
 - [sqlc](https://sqlc.dev): Type-safe SQL code generation

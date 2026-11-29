@@ -624,3 +624,15 @@ func (s *Store) DeleteOldTelemetry(ctx context.Context, cutoff time.Time) error 
 func (s *Store) DeleteOldObservers(ctx context.Context, cutoff time.Time) ([]uuid.UUID, error) {
 	return s.q.DeleteOldObservers(ctx, pgtype.Timestamptz{Time: cutoff, Valid: true})
 }
+
+// ListObserverBrokerNames returns the brokers any observer was seen on in the last 30 days, by name.
+func (s *Store) ListObserverBrokerNames(ctx context.Context) ([]string, error) {
+	names, err := s.q.ListObserverBrokerNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if names == nil {
+		names = []string{}
+	}
+	return names, nil
+}

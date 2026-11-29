@@ -268,6 +268,7 @@ type Querier interface {
 	// fills the middle from its in-memory counts when it has them. Signal aggregates skip rows whose RSSI and SNR
 	// are both zero or missing.
 	GetObserverActivityRaw(ctx context.Context, arg GetObserverActivityRawParams) ([]GetObserverActivityRawRow, error)
+	// A broker the observer has not been seen on for 30 days is no longer listed.
 	GetObserverBrokers(ctx context.Context, observerID uuid.UUID) ([]GetObserverBrokersRow, error)
 	GetObserverByID(ctx context.Context, id uuid.UUID) (Observer, error)
 	GetObserverByPubkey(ctx context.Context, publicKey []byte) (Observer, error)
@@ -516,6 +517,8 @@ type Querier interface {
 	// (0 starts at the beginning). Reads idx_observations_adverts; needs payload_type on every observation.
 	// Keep missing-origin adverts; the generated key field expects a string, not NULL.
 	ListObserverAdverts(ctx context.Context, arg ListObserverAdvertsParams) ([]ListObserverAdvertsRow, error)
+	// The brokers any observer was seen on in the last 30 days, for the observers filter.
+	ListObserverBrokerNames(ctx context.Context) ([]string, error)
 	// Copyright 2026 Beacon Contributors
 	// SPDX-License-Identifier: AGPL-3.0-or-later
 	// $13..$18 are the ingest process's live counts (obscount): for an hour from $13 on, the whole
@@ -897,6 +900,8 @@ type Querier interface {
 	// Batched flush of coalesced presence bumps. GREATEST keeps a late flush
 	// from regressing a newer write-through (e.g. a status update).
 	TouchObservers(ctx context.Context, arg TouchObserversParams) error
+	// brokers holds, per packet, the comma-joined names of brokers that delivered it since the last flush, '' for
+	// none. They are merged into the stored set, never written over it, so two flushes cannot lose each other's names.
 	TouchPackets(ctx context.Context, arg TouchPacketsParams) error
 	TouchPollingOtherState(ctx context.Context, arg TouchPollingOtherStateParams) error
 	TouchUserLogin(ctx context.Context, arg TouchUserLoginParams) (int64, error)

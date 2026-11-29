@@ -498,6 +498,7 @@ type Packet struct {
 	FirstHeardAt          pgtype.Timestamptz `json:"first_heard_at"`
 	LastHeardAt           pgtype.Timestamptz `json:"last_heard_at"`
 	ObservationCount      int64              `json:"observation_count"`
+	Brokers               []string           `json:"brokers"`
 }
 
 type PacketObservation struct {

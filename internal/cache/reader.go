@@ -17,6 +17,7 @@ import (
 
 const (
 	keyIATAs                    = "beacon:iatas"
+	keyObserverBrokerNames      = "beacon:observer_broker_names"
 	keyIATAPrefix               = "beacon:iata:"
 	keyIATABorderPrefix         = "beacon:iata:border:"
 	keyRegions                  = "beacon:regions:detail" // renamed when items gained detail, so no old summary list is read
@@ -128,6 +129,13 @@ func (cr *CachedReader) InvalidateNodeDetails(ctx context.Context) {
 func (cr *CachedReader) InvalidateObserver(ctx context.Context, observerID uuid.UUID) {
 	id := observerID.String()
 	cr.c.del(ctx, keyObserverPrefix+id, keyObserverScopesPrefix+id)
+}
+
+// ListObserverBrokerNames implements [api.Reader].
+func (cr *CachedReader) ListObserverBrokerNames(ctx context.Context) ([]string, error) {
+	return getOrSet(ctx, cr.c, keyObserverBrokerNames, cr.ttl.Observers, func(ctx context.Context) ([]string, error) {
+		return cr.inner.ListObserverBrokerNames(ctx)
+	})
 }
 
 // ListIATAs implements [api.Reader].

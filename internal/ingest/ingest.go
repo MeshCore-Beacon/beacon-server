@@ -68,6 +68,10 @@ type Config struct {
 	// URL is the full broker WebSocket URL, e.g. "wss://mqtt1.meshcore.ca/mqtt"
 	URL string
 
+	// Rebroadcast marks a broker that forwards from other brokers and names each message's source in MQTT 5 user
+	// properties. The worker then connects with MQTT 5 and records messages under the source's name.
+	Rebroadcast bool
+
 	Username string
 	Password string
 
@@ -240,6 +244,8 @@ type Worker struct {
 	keys             ChannelKeyStore
 	scopes           ScopeStore
 	client           atomic.Pointer[mqtt.Client] // read by /brokers while Start sets it
+	v5up             atomic.Bool                 // the MQTT 5 connection is up and subscribed
+	sources          sourceNames
 	capabilities     capabilityCache
 	onNodeUpsert     func(ctx context.Context, nodeID uuid.UUID)
 	onObserverUpsert func(ctx context.Context, observerID uuid.UUID)
@@ -274,7 +280,7 @@ func (w *Worker) Start(ctx context.Context) {
 	if w.cfg.URL == "" {
 		return
 	}
-	queue := newMessageQueue(8, 2048, 32<<20, func(ctx context.Context, msg mqtt.Message) {
+	queue := newMessageQueue(8, 2048, 32<<20, func(ctx context.Context, msg message) {
 		w.handleMessageContext(ctx, msg)
 	})
 	reportDrops := func() {
@@ -291,6 +297,11 @@ func (w *Worker) Start(ctx context.Context) {
 		reportDrops()
 		w.log.Info("stopped")
 	}()
+
+	if w.cfg.Rebroadcast {
+		w.runV5(ctx, queue, reportDrops)
+		return
+	}
 
 	// Isolate workers across deployments; Paho reuses this ID on reconnect.
 	// Keep it alphanumeric and within MQTT 3.1's 23-character client ID limit.
@@ -345,6 +356,9 @@ func (w *Worker) BrokerName() string {
 }
 
 func (w *Worker) IsConnected() bool {
+	if w.cfg.Rebroadcast {
+		return w.v5up.Load()
+	}
 	c := w.client.Load()
 	if c == nil {
 		return false
@@ -401,7 +415,7 @@ func (w *Worker) handleMessage(msg mqtt.Message) {
 	w.handleMessageContext(context.Background(), msg)
 }
 
-func (w *Worker) handleMessageContext(parent context.Context, msg mqtt.Message) {
+func (w *Worker) handleMessageContext(parent context.Context, msg message) {
 	// Topic shape: meshcore/{IATA}/{pubkey}/{subtopic}
 	parts := strings.SplitN(msg.Topic(), "/", 4)
 	if len(parts) != 4 || parts[0] != "meshcore" {
@@ -432,6 +446,9 @@ func (w *Worker) handleMessageContext(parent context.Context, msg mqtt.Message) 
 
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
+	if s, ok := msg.(sourced); ok {
+		ctx = withSource(ctx, s.Source())
+	}
 
 	// "internal" is intentionally not handled (Role 2 access).
 	switch subtopic {

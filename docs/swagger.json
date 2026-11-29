@@ -2313,6 +2313,35 @@
                 }
             }
         },
+        "/brokers/sources": {
+            "get": {
+                "description": "Broker names any observer was seen on in the last 30 days, by name. Use them as the broker filter of the observer lists.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Brokers"
+                ],
+                "summary": "List the brokers observers were seen on",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/internal_api_handlers.BrokerSource"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api_handlers.APIError"
+                        }
+                    }
+                }
+            }
+        },
         "/channels": {
             "get": {
                 "produces": [
@@ -10177,6 +10206,13 @@
         "github_com_MeshCore-Beacon_beacon-server_internal_api.Packet": {
             "type": "object",
             "properties": {
+                "brokers": {
+                    "description": "Brokers are the MQTT brokers the packet arrived through, sorted by name. Empty for a packet stored before\nthe server recorded them. A broker reached after the first can take one presence flush to show.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "channelHash": {
                     "description": "hex-encoded single byte; non-nil for group_text/group_data",
                     "type": "string"
@@ -12068,6 +12104,14 @@
                 },
                 "reasonCode": {
                     "description": "ReasonCode is a stable snake_case code for the reason behind the message, when the error has one\n(422 kind_unavailable); omitted otherwise.",
+                    "type": "string"
+                }
+            }
+        },
+        "internal_api_handlers.BrokerSource": {
+            "type": "object",
+            "properties": {
+                "name": {
                     "type": "string"
                 }
             }
