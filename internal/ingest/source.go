@@ -57,8 +57,9 @@ func (w *Worker) brokerName(ctx context.Context) string {
 	return w.cfg.BrokerName
 }
 
-// validSourceBroker accepts 1 to 64 characters of a-z, 0-9, underscore or hyphen.
-func validSourceBroker(s string) bool {
+// ValidBrokerName accepts 1 to 64 characters of a-z, 0-9, underscore or hyphen: the shape of a broker name, whether
+// a rebroadcaster sends it or the operator gives a connection one.
+func ValidBrokerName(s string) bool {
 	if len(s) < 1 || len(s) > 64 {
 		return false
 	}
@@ -121,7 +122,7 @@ func (w *Worker) sourceFrom(get func(yield func(key, value string) bool)) Source
 		case propSourceBroker:
 			if !haveBroker {
 				haveBroker = true
-				if validSourceBroker(value) {
+				if ValidBrokerName(value) {
 					ok, full := w.sources.accept(value)
 					if ok {
 						s.Broker = value

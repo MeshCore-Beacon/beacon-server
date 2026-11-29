@@ -422,9 +422,14 @@ func main() {
 	}
 
 	uptimes := ingest.NewUptimeTracker() // one for both brokers: each delivers the same status
+	broker1Name, broker2Name, err := brokerNames(os.Getenv("MQTT_BROKER_1_NAME"), os.Getenv("MQTT_BROKER_2_NAME"))
+	if err != nil {
+		slog.Error("invalid broker name", "component", "startup", "error", err)
+		os.Exit(1)
+	}
 	broker1 := ingest.New(
 		ingest.Config{
-			BrokerName:          "mqtt1",
+			BrokerName:          broker1Name,
 			LocalBorders:        localBorders,
 			URL:                 getEnv("MQTT_BROKER_1_URL"),
 			Rebroadcast:         envTrue("MQTT_BROKER_1_REBROADCAST"),
@@ -447,7 +452,7 @@ func main() {
 
 	broker2 := ingest.New(
 		ingest.Config{
-			BrokerName:          "mqtt2",
+			BrokerName:          broker2Name,
 			LocalBorders:        localBorders,
 			URL:                 getEnv("MQTT_BROKER_2_URL"),
 			Rebroadcast:         envTrue("MQTT_BROKER_2_REBROADCAST"),
