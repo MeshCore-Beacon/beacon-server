@@ -13,7 +13,7 @@ import (
 func ip(v int) *int { return &v }
 
 var (
-	polledRepeater = Caps{NodeType: 2, Polled: true, Battery: true, Noise: true, Uptime: true}
+	polledRepeater = Caps{NodeType: 2, Polled: true, NodePolled: true, Battery: true, Noise: true, Uptime: true}
 	plainRepeater  = Caps{NodeType: 2}
 	companion      = Caps{NodeType: 1}
 	observerCaps   = Caps{Observer: true, Polled: true, Battery: true, Noise: true, Uptime: true}
@@ -21,7 +21,7 @@ var (
 
 func TestAvailability(t *testing.T) {
 	av, un, _ := Availability(polledRepeater)
-	if want := []string{"gone_quiet", "back_online", "clock", "battery_low", "battery_falling", "rebooted", "noise_high"}; !slices.Equal(av, want) {
+	if want := []string{"gone_quiet", "back_online", "telemetry_stopped", "clock", "battery_low", "battery_falling", "rebooted", "noise_high"}; !slices.Equal(av, want) {
 		t.Fatalf("polled repeater: %v", av)
 	}
 	if un["temperature"] != "This repeater does not report a temperature." || len(un) != 1 {
@@ -32,14 +32,14 @@ func TestAvailability(t *testing.T) {
 	if want := []string{"gone_quiet", "back_online", "clock"}; !slices.Equal(av, want) {
 		t.Fatalf("unpolled repeater: %v", av)
 	}
-	for _, k := range []string{"battery_low", "battery_falling", "rebooted", "temperature", "noise_high"} {
+	for _, k := range []string{"telemetry_stopped", "battery_low", "battery_falling", "rebooted", "temperature", "noise_high"} {
 		if un[k] == "" {
 			t.Errorf("no reason for %s", k)
 		}
 	}
 
 	av, un, _ = Availability(companion)
-	if want := []string{"gone_quiet", "back_online"}; !slices.Equal(av, want) || un["clock"] == "" || un["battery_low"] == "" {
+	if want := []string{"gone_quiet", "back_online"}; !slices.Equal(av, want) || un["clock"] == "" || un["battery_low"] == "" || un["telemetry_stopped"] != "Only repeaters report telemetry." {
 		t.Fatalf("companion: %v %v", av, un)
 	}
 
@@ -49,6 +49,22 @@ func TestAvailability(t *testing.T) {
 	}
 	if un["temperature"] == "" || un["clock"] == "" {
 		t.Fatalf("%v", un)
+	}
+	if av, _, _ := Availability(Caps{NodeType: 3, Polled: true, NodePolled: true}); !slices.Contains(av, "telemetry_stopped") {
+		t.Fatalf("room server: %v", av)
+	}
+	// telemetry_stopped is for repeaters only and not mentioned for an observer with no node row.
+	if _, ok := un["telemetry_stopped"]; ok {
+		t.Fatal("telemetry_stopped listed for an observer")
+	}
+	// An observer that also adverts as a repeater has it only when the node side has readings.
+	both := Caps{Observer: true, HasNode: true, NodeType: 2, Polled: true}
+	if _, un, codes := Availability(both); un["telemetry_stopped"] == "" || codes["telemetry_stopped"] != CodeNotPolled {
+		t.Fatalf("observer and node without node readings: %v", un)
+	}
+	both.NodePolled = true
+	if av, _, _ := Availability(both); !slices.Contains(av, "telemetry_stopped") {
+		t.Fatalf("observer and node with node readings: %v", av)
 	}
 	// observer_offline is for observers only and not mentioned for nodes.
 	if _, ok := un["observer_offline"]; ok || slices.Contains(av, "observer_offline") != true {
@@ -79,7 +95,7 @@ func TestAvailabilityCodes(t *testing.T) {
 		}
 	}
 	check("polled", polledRepeater, map[string]string{"temperature": CodeNoData})
-	check("plain", plainRepeater, map[string]string{"battery_low": CodeNotPolled, "noise_high": CodeNotPolled, "temperature": CodeNotPolled})
+	check("plain", plainRepeater, map[string]string{"telemetry_stopped": CodeNotPolled, "battery_low": CodeNotPolled, "noise_high": CodeNotPolled, "temperature": CodeNotPolled})
 	check("companion", companion, map[string]string{"battery_low": CodeRepeatersOnly, "clock": CodeClockRepeatersOnly})
 	check("observer", observerCaps, map[string]string{"temperature": CodeObserverNoData, "clock": CodeObserverNoClock})
 	// Every code the server can emit is in the list clients are told about.
@@ -126,7 +142,12 @@ func TestValidateRule(t *testing.T) {
 	}
 	cases := []tc{
 		on("gone quiet 24", plainRepeater, "gone_quiet", ip(24), nil),
-		{name: "gone quiet 6 not polled", caps: plainRepeater, kind: "gone_quiet", th: ip(6), enabled: true, wantInvalid: true},
+		on("gone quiet 3 not polled", plainRepeater, "gone_quiet", ip(3), nil),
+		on("telemetry stopped 3", polledRepeater, "telemetry_stopped", ip(3), nil),
+		{name: "telemetry stopped 7", caps: polledRepeater, kind: "telemetry_stopped", th: ip(7), enabled: true, wantInvalid: true},
+		{name: "telemetry stopped none", caps: polledRepeater, kind: "telemetry_stopped", enabled: true, wantInvalid: true},
+		{name: "telemetry stopped not polled", caps: plainRepeater, kind: "telemetry_stopped", th: ip(12), enabled: true, wantNotAvail: true},
+		{name: "telemetry stopped off, not polled", caps: plainRepeater, kind: "telemetry_stopped", th: ip(12)},
 		on("gone quiet 6 polled", polledRepeater, "gone_quiet", ip(6), nil),
 		on("gone quiet 3 observer", observerCaps, "gone_quiet", ip(3), nil),
 		{name: "gone quiet 7", caps: polledRepeater, kind: "gone_quiet", th: ip(7), enabled: true, wantInvalid: true},
@@ -203,7 +224,13 @@ func TestCapsOfAnObserverThatIsAlsoANode(t *testing.T) {
 	for kind, want := range map[string]string{
 		KindObserverOff: TargetObserver, KindClock: TargetNode, KindTemperature: TargetNode, KindBatteryLow: TargetObserver,
 		KindNoiseHigh: TargetObserver, KindRebooted: TargetObserver, KindGoneQuiet: TargetNode,
+		KindTelemetryStop: TargetNode,
 	} {
+		if kind == KindTelemetryStop { // the node's own readings, even when the observer row was asked for
+			if got := c.Source(kind, TargetObserver); got != TargetNode {
+				t.Errorf("%s asked as an observer reads from %s", kind, got)
+			}
+		}
 		if got := c.Source(kind, TargetNode); got != want {
 			t.Errorf("%s reads from %s, want %s", kind, got, want)
 		}

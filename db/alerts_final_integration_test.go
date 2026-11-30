@@ -4,6 +4,7 @@
 package db
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +81,91 @@ func TestAlertClockBreachBetweenPassesPostgres(t *testing.T) {
 	}
 	if n := len(outbox(t, ctx, s)); n != 1 {
 		t.Fatalf("the breach was announced again: %d notices", n)
+	}
+}
+
+// A repeater nobody is assigned to, read by a poller this server does not manage: its trusted readings offer the
+// telemetry kinds and their rules are judged. When the readings stop, telemetry_stopped fires and keeps firing.
+func TestAlertTelemetryWithoutAssignmentPostgres(t *testing.T) {
+	ctx, pool, s := userStore(t)
+	svc := alertSvc(s)
+	u := newUser(t, ctx, s, "alice")
+	rep, silent := atlasKey(1), atlasKey(2)
+	insertNode(t, ctx, s, rep, 2, "Hilltop")
+	insertNode(t, ctx, s, silent, 2, "Valley")
+	insertReading(t, ctx, s, rep, time.Now().Add(-4*time.Hour), 3000, nil)
+	insertReading(t, ctx, s, rep, time.Now().Add(-5*time.Hour), 3000, nil)
+	pinAtlas(t, ctx, s, u, 0, api.StoredPin{Kind: "node", Key: rep}, api.StoredPin{Kind: "node", Key: silent})
+	ov, err := svc.Overview(ctx, u.ID)
+	if err != nil || len(ov.Targets) != 2 {
+		t.Fatalf("%+v %v", ov, err)
+	}
+	if got := ov.Targets[0]; !got.Caps.Polled || !slices.Contains(got.Available, "battery_low") || !slices.Contains(got.Available, "telemetry_stopped") {
+		t.Fatalf("a repeater with readings and no assignment: %+v", got)
+	}
+	if got := ov.Targets[1]; got.Caps.Polled || got.UnavailableCodes["battery_low"] != alerts.CodeNotPolled || got.UnavailableCodes["telemetry_stopped"] != alerts.CodeNotPolled {
+		t.Fatalf("a repeater with no readings: %+v", got)
+	}
+	// Any repeater takes the short gone_quiet windows.
+	if _, err := svc.PutRule(ctx, u.ID, alerts.RuleInput{TargetKind: "node", PublicKey: silent, Kind: "gone_quiet", Threshold: ipp(3), Enabled: true}); err != nil {
+		t.Fatalf("gone_quiet 3 on an unpolled repeater: %v", err)
+	}
+	for kind, th := range map[string]int{"battery_low": 3500, "telemetry_stopped": 6} {
+		if _, err := svc.PutRule(ctx, u.ID, alerts.RuleInput{TargetKind: "node", PublicKey: rep, Kind: kind, Threshold: ipp(th), Enabled: true}); err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+	}
+	task := alerts.NewTask(AlertEval{s}, time.Now)
+	run := func() {
+		t.Helper()
+		if err := task.Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run()
+	if got := ruleStateOf(t, ctx, pool, "battery_low"); got != "firing" {
+		t.Fatalf("battery_low without an assignment: %s", got)
+	}
+	if got := ruleStateOf(t, ctx, pool, "telemetry_stopped"); got != "ok" {
+		t.Fatalf("telemetry_stopped with a reading 4 hours old and a 6 hour limit: %s", got)
+	}
+	// The rule was set now, with the last reading 4 hours old: the clock starts at the rule, not in the past.
+	if _, err := pool.Exec(ctx, `UPDATE user_alert_rules SET cursor_at = now() - interval '3 hours' WHERE kind = 'telemetry_stopped'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE repeater_readings SET sampled_at = sampled_at - interval '3 hours' WHERE target_public_key = $1`, rep); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if got := ruleStateOf(t, ctx, pool, "telemetry_stopped"); got != "ok" {
+		t.Fatalf("telemetry_stopped 3 hours after it was set: %s", got)
+	}
+	// A month on there is no current source, so the battery rule is inactive, and the stopped rule fires.
+	if _, err := pool.Exec(ctx, `UPDATE user_alert_rules SET cursor_at = cursor_at - interval '30 days' WHERE kind = 'telemetry_stopped'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE repeater_readings SET sampled_at = sampled_at - interval '30 days', received_at = received_at - interval '30 days' WHERE target_public_key = $1`, rep); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if got := ruleStateOf(t, ctx, pool, "telemetry_stopped"); got != "firing" {
+		t.Fatalf("telemetry_stopped a month after the last reading: %s", got)
+	}
+	if got := ruleStateOf(t, ctx, pool, "battery_low"); got != "inactive" {
+		t.Fatalf("battery_low with no current source: %s", got)
+	}
+	// Retention deletes the readings; the rule remembers when the last one was and keeps firing.
+	if _, err := pool.Exec(ctx, `DELETE FROM repeater_readings WHERE target_public_key = $1`, rep); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if got := ruleStateOf(t, ctx, pool, "telemetry_stopped"); got != "firing" {
+		t.Fatalf("telemetry_stopped after retention deleted the readings: %s", got)
+	}
+	insertReading(t, ctx, s, rep, time.Now().Add(-time.Minute), 4000, nil)
+	run()
+	if got := ruleStateOf(t, ctx, pool, "telemetry_stopped"); got != "ok" {
+		t.Fatalf("telemetry_stopped after a new reading: %s", got)
 	}
 }
 

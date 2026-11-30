@@ -66,6 +66,8 @@ type Data struct {
 	LastHeard time.Time
 	// StatusAt is the observer's last status report.
 	StatusAt time.Time
+	// LastReading is the repeater's newest trusted reading still stored, of any age; zero when there is none.
+	LastReading time.Time
 	// Readings are the newest first.
 	Readings []Reading
 	// Uptimes are the uptime readings a reboot rule judges, newest first: the one before its cursor (the baseline)
@@ -133,6 +135,20 @@ func Evaluate(r Rule, d Data) Outcome {
 		}
 		quiet := d.Now.Sub(d.StatusAt)
 		out = set(r.Threshold != nil && quiet >= time.Duration(*r.Threshold)*time.Minute, int64(quiet/time.Minute))
+	case KindTelemetryStop:
+		// The clock runs from the newest reading or from when the rule was set, whichever is later. The cursor keeps
+		// that time, so the rule still fires after retention has deleted the last reading.
+		if !d.Exists {
+			return inactive()
+		}
+		if d.LastReading.After(o.Cursor) {
+			o.Cursor = d.LastReading
+		}
+		if o.Cursor.IsZero() {
+			return inactive()
+		}
+		quiet := d.Now.Sub(o.Cursor)
+		out = set(r.Threshold != nil && quiet >= time.Duration(*r.Threshold)*time.Hour, int64(quiet/time.Hour))
 	case KindBatteryLow:
 		if !d.Exists || !d.Polled {
 			return inactive()

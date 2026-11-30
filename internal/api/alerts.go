@@ -3,12 +3,12 @@
 
 package api
 
-// AlertRule is one stored rule. Thresholds are in the kind's own unit: hours (gone_quiet), millivolts (battery_low),
+// AlertRule is one stored rule. Thresholds are in the kind's own unit: hours (gone_quiet, telemetry_stopped), millivolts (battery_low),
 // millivolts per day (battery_falling), tenths of a degree C (temperature, low and high), dBm (noise_high), seconds
 // (clock), minutes (observer_offline); null for back_online and rebooted. Times are epoch milliseconds.
 type AlertRule struct {
 	ID             string `json:"id"`
-	Kind           string `json:"kind" enums:"gone_quiet,back_online,clock,battery_low,battery_falling,rebooted,temperature,noise_high,observer_offline"`
+	Kind           string `json:"kind" enums:"gone_quiet,back_online,telemetry_stopped,clock,battery_low,battery_falling,rebooted,temperature,noise_high,observer_offline"`
 	Threshold      *int   `json:"threshold" example:"3500"`
 	ThresholdHigh  *int   `json:"thresholdHigh"`
 	Enabled        bool   `json:"enabled"`
@@ -24,9 +24,9 @@ type AlertTarget struct {
 	Kind      string  `json:"kind" enums:"node,observer"`
 	PublicKey string  `json:"publicKey"`
 	Name      string  `json:"name" example:"Hilltop"`
-	// Polled: the radio has a current source: a repeater is assigned to an observer that polls it, an observer has sent
-	// status telemetry in the last day. Old readings alone do not count. It is what offers the telemetry kinds and the 3 and 6 hour
-	// gone_quiet thresholds for a repeater (observers always have those).
+	// Polled: the radio has a current source: a repeater is assigned to an observer that polls it or has a trusted
+	// reading from the last 36 hours, an observer has sent status telemetry in the last day. Older readings alone do
+	// not count. It is what offers the telemetry kinds.
 	Polled    bool     `json:"polled"`
 	Available []string `json:"available"`
 	// Unavailable maps a kind to the English reason this radio cannot have it.

@@ -19,6 +19,8 @@ func Sentence(kind, name string, value int64, detail, tempUnit string) string {
 		return fmt.Sprintf("%s has not been heard for %s.", name, plural(value, "hour"))
 	case KindBackOnline:
 		return fmt.Sprintf("%s is back online.", name)
+	case KindTelemetryStop:
+		return fmt.Sprintf("%s has sent no telemetry for %s.", name, plural(value, "hour"))
 	case KindBatteryLow:
 		return fmt.Sprintf("%s battery is low: %.2f V.", name, float64(value)/1000)
 	case KindBatteryFalling:

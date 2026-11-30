@@ -8022,6 +8022,7 @@ const docTemplate = `{
                     "enum": [
                         "gone_quiet",
                         "back_online",
+                        "telemetry_stopped",
                         "clock",
                         "battery_low",
                         "battery_falling",
@@ -8083,7 +8084,7 @@ const docTemplate = `{
                     "example": "Hilltop"
                 },
                 "polled": {
-                    "description": "Polled: the radio has a current source: a repeater is assigned to an observer that polls it, an observer has sent\nstatus telemetry in the last day. Old readings alone do not count. It is what offers the telemetry kinds and the 3 and 6 hour\ngone_quiet thresholds for a repeater (observers always have those).",
+                    "description": "Polled: the radio has a current source: a repeater is assigned to an observer that polls it or has a trusted\nreading from the last 36 hours, an observer has sent status telemetry in the last day. Older readings alone do\nnot count. It is what offers the telemetry kinds.",
                     "type": "boolean"
                 },
                 "publicKey": {
