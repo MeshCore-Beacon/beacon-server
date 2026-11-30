@@ -157,6 +157,7 @@ func (a AlertEval) LoadTargets(ctx context.Context, rules []alerts.RuleRow, now 
 		for _, n := range nodes {
 			td := alerts.TargetData{Name: n.Name}
 			td.Exists, td.Polled, td.LastHeard, td.LastReading = true, n.Polled, tsTime(n.LastSeen), tsTime(n.LastReadingAt)
+			td.PollingOff = a.pollingOff.Load()
 			out[alerts.TargetID(alerts.TargetNode, n.PublicKey)] = td
 		}
 		reads, err := a.q.AlertNodeReadings(ctx, sqlc.AlertNodeReadingsParams{Keys: nodeKeys, Since: since})

@@ -185,12 +185,20 @@ func TestAlertTelemetryStopsWhenPollingIsOffPostgres(t *testing.T) {
 		VALUES ($1, 'node', $2, 'battery_low', 3500, now() - interval '3 days')`, u.ID, rep); err != nil {
 		t.Fatal(err)
 	}
+	// Set two days ago with a 1 hour limit: firing while polling is on.
+	if _, err := pool.Exec(ctx, `INSERT INTO user_alert_rules (user_id, target_kind, target_public_key, kind, threshold, cursor_at)
+		VALUES ($1, 'node', $2, 'telemetry_stopped', 3, now() - interval '2 days')`, u.ID, rep); err != nil {
+		t.Fatal(err)
+	}
 	task := alerts.NewTask(AlertEval{s}, time.Now)
 	if err := task.Run(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got := ruleStateOf(t, ctx, pool, "battery_low"); got != "firing" {
 		t.Fatalf("with polling on: %s", got)
+	}
+	if got := ruleStateOf(t, ctx, pool, "telemetry_stopped"); got != "ok" {
+		t.Fatalf("telemetry_stopped with a reading 10 minutes old: %s", got)
 	}
 	s.SetPollingEnabled(false)
 	ov, err := svc.Overview(ctx, u.ID)
@@ -205,6 +213,10 @@ func TestAlertTelemetryStopsWhenPollingIsOffPostgres(t *testing.T) {
 	}
 	if got := ruleStateOf(t, ctx, pool, "battery_low"); got != "inactive" {
 		t.Fatalf("rule with polling off: %s", got)
+	}
+	// The stopped rule would otherwise fire for every repeater once its hours passed.
+	if got := ruleStateOf(t, ctx, pool, "telemetry_stopped"); got != "inactive" {
+		t.Fatalf("telemetry_stopped with polling off: %s", got)
 	}
 }
 

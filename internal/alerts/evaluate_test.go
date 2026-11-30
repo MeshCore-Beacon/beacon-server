@@ -90,6 +90,9 @@ func TestEvaluateTelemetryStopped(t *testing.T) {
 		{"last reading deleted", rule(StateFiring, 9*time.Hour), Data{Exists: true}, StateFiring, false, 0},
 		{"deleted before it fired", rule(StateOK, 9*time.Hour), Data{Exists: true}, StateFiring, true, 9},
 		{"node gone", rule(StateOK, 9*time.Hour), Data{LastReading: ago(time.Hour)}, StateInactive, false, 0},
+		// Polling switched off for the whole server: no reading can arrive, so nothing is said.
+		{"polling off", rule(StateOK, 9*time.Hour), Data{Exists: true, PollingOff: true, LastReading: ago(8 * time.Hour)}, StateInactive, false, 0},
+		{"polling off while firing", rule(StateFiring, 9*time.Hour), Data{Exists: true, PollingOff: true}, StateInactive, false, 0},
 	})
 	// The newest reading moves the cursor, and nothing moves it back.
 	if got := Evaluate(rule(StateOK, 48*time.Hour), Data{Now: now, Exists: true, LastReading: ago(time.Hour)}); !got.Cursor.Equal(ago(time.Hour)) {

@@ -66,6 +66,8 @@ type Data struct {
 	LastHeard time.Time
 	// StatusAt is the observer's last status report.
 	StatusAt time.Time
+	// PollingOff: this server has polling switched off, so no reading can arrive.
+	PollingOff bool
 	// LastReading is the repeater's newest trusted reading still stored, of any age; zero when there is none.
 	LastReading time.Time
 	// Readings are the newest first.
@@ -137,8 +139,9 @@ func Evaluate(r Rule, d Data) Outcome {
 		out = set(r.Threshold != nil && quiet >= time.Duration(*r.Threshold)*time.Minute, int64(quiet/time.Minute))
 	case KindTelemetryStop:
 		// The clock runs from the newest reading or from when the rule was set, whichever is later. The cursor keeps
-		// that time, so the rule still fires after retention has deleted the last reading.
-		if !d.Exists {
+		// that time, so the rule still fires after retention has deleted the last reading. With polling switched
+		// off nothing can arrive, and saying so about every repeater would only be noise.
+		if !d.Exists || d.PollingOff {
 			return inactive()
 		}
 		if d.LastReading.After(o.Cursor) {
