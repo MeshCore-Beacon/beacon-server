@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -365,6 +366,13 @@ func storeReading(ctx context.Context, q *sqlc.Queries, r polling.Reading, obser
 	}
 	if foreign != nil {
 		params.ForeignSource, params.EvidenceSince, params.ApprovedOnly = true, ts(foreign.evidenceSince), foreign.approvedOnly
+	}
+	if len(r.Sensors) > 0 {
+		b, err := json.Marshal(r.Sensors)
+		if err != nil {
+			return false, err
+		}
+		params.Sensors = b
 	}
 	n, err := q.InsertRepeaterReading(ctx, params)
 	return n > 0, err
@@ -855,7 +863,12 @@ func (l *PollingElectionLock) Close(ctx context.Context) {
 }
 
 func nodeReading(r sqlc.ListNodeReadingsRow) api.NodeReading {
+	var sensors []api.NodeSensor
+	if len(r.Sensors) > 0 {
+		_ = json.Unmarshal(r.Sensors, &sensors) // written by this server; a row it cannot read has no sensors
+	}
 	return api.NodeReading{
+		Sensors:   sensors,
 		SampledAt: r.SampledAt.Time, Method: r.Method, Trusted: r.Trusted, Foreign: r.ForeignSource,
 		BatteryMV: r.BatteryMv, TemperatureC: r.TemperatureC, NoiseFloorDB: r.NoiseFloor, LastRSSIDB: r.LastRssi,
 		LastSNRDB: r.LastSnr, UptimeSeconds: r.UptimeSecs, QueueLength: r.TxQueue,
@@ -929,7 +942,7 @@ func (s *Store) GetNodePolling(ctx context.Context, nodeID uuid.UUID) (*api.Node
 	}
 	for _, f := range foreign {
 		o := api.NodePollingForeign{ObserverID: f.ObserverID, Name: f.Name, Signed: f.Signed,
-			Claimed: f.Claimed, LatestReadingAt: epochMs(f.LatestReadingAt)}
+			Claimed: f.Claimed, Local: f.IsLocal, LatestReadingAt: epochMs(f.LatestReadingAt)}
 		if f.PollHost != "" {
 			h := f.PollHost
 			o.PollHost = &h

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -1410,6 +1411,41 @@ func trustedIndexValid(t *testing.T, ctx context.Context, pool *pgxpool.Pool) bo
 		t.Fatal(err)
 	}
 	return valid
+}
+
+// A reading's sensor channels are decoded when it is stored and read back with it; the position in the same LPP is
+// not among them.
+func TestReadingSensorsPostgres(t *testing.T) {
+	ctx, pool, s := pollStore(t)
+	obs, target := pollKey(1), pollKey(0xA)
+	oid := pollObserver(t, ctx, s, obs)
+	nodeID := uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO nodes (id, public_key, node_type, name) VALUES ($1, $2, 2, 'rep')`, nodeID, target); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	// 3.94 V on channel 1, a position, then 45.5 % and 1013.2 hPa on channel 2 and 8.70 V at 0.122 A on channel 3.
+	lpp, _ := hex.DecodeString("0174018a" + "018806f7c8f4b2e0002710" + "02685b" + "02732794" + "03740366" + "0375007a")
+	mv := 3940
+	plain := polling.Reading{Version: 2, Observer: obs, Target: target, Method: "status", SampledAt: now.Add(-2 * time.Hour), BatteryMV: &mv}
+	withLPP := polling.Reading{Version: 2, Observer: obs, Target: target, Method: "telemetry", SampledAt: now.Add(-time.Hour), BatteryMV: &mv,
+		LPP: lpp, Sensors: polling.DecodeSensors(lpp)}
+	for _, r := range []polling.Reading{plain, withLPP} {
+		if ok, err := s.InsertRepeaterReading(ctx, r, oid, r.SampledAt); err != nil || !ok {
+			t.Fatalf("insert: %v %v", ok, err)
+		}
+	}
+	got, _, _, err := s.GetNodeReadings(ctx, nodeID, now.Add(-24*time.Hour), time.Time{}, true)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%d readings, %v", len(got), err)
+	}
+	if got[0].Sensors != nil {
+		t.Fatalf("a reading without sensor channels: %+v", got[0].Sensors)
+	}
+	b, _ := json.Marshal(got[1].Sensors)
+	if want := `[{"channel":2,"humidityPct":45.5,"pressureHpa":1013.2},{"channel":3,"voltageV":8.7,"currentA":0.122,"powerW":1.061}]`; string(b) != want {
+		t.Fatalf("sensors %s", b)
+	}
 }
 
 func TestNodeReadingsPostgres(t *testing.T) {

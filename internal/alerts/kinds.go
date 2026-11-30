@@ -15,6 +15,7 @@ import (
 const (
 	KindGoneQuiet      = "gone_quiet"
 	KindBackOnline     = "back_online"
+	KindTelemetryStop  = "telemetry_stopped"
 	KindClock          = "clock"
 	KindBatteryLow     = "battery_low"
 	KindBatteryFalling = "battery_falling"
@@ -27,7 +28,7 @@ const (
 )
 
 // Kinds is every stored rule kind in display order.
-var Kinds = []string{KindGoneQuiet, KindBackOnline, KindClock, KindBatteryLow, KindBatteryFalling, KindRebooted,
+var Kinds = []string{KindGoneQuiet, KindBackOnline, KindTelemetryStop, KindClock, KindBatteryLow, KindBatteryFalling, KindRebooted,
 	KindTemperature, KindNoiseHigh, KindObserverOff}
 
 // Target kinds.
@@ -45,6 +46,10 @@ const (
 // whether the radio is polled.
 const DataWindow = 14 * 24 * 3600
 
+// NodeFresh is how recent a repeater's newest trusted reading must be for it to count as a current source when no
+// observer holds it as a polling assignment. Pollers may take a reading only once a day.
+const NodeFresh = 36 * time.Hour
+
 // ObserverFresh is how recent an observer's status telemetry must be for it to count as a current source.
 const ObserverFresh = 24 * time.Hour
 
@@ -56,9 +61,12 @@ type Caps struct {
 	Observer bool
 	HasNode  bool
 	NodeType int16 // nodes only
-	// Polled: the radio has a current source: a polling assignment (nodes) or fresh status telemetry (observers).
-	// The data flags below only count while it does, so readings from before the source went do not offer a kind.
-	Polled                              bool
+	// Polled: the radio has a current source: a polling assignment or a trusted reading within NodeFresh (nodes), or fresh
+	// status telemetry (observers). The data flags below only count while it does, so readings from before the
+	// source went do not offer a kind.
+	Polled bool
+	// NodePolled: the node row is the one with the source (a radio that is also an observer can be Polled without).
+	NodePolled                          bool
 	Battery, Temperature, Noise, Uptime bool
 	ObsBattery, ObsNoise, ObsUptime     bool
 }
@@ -79,7 +87,7 @@ func (c Caps) Source(kind, requested string) string {
 	switch kind {
 	case KindObserverOff:
 		return TargetObserver
-	case KindClock, KindTemperature:
+	case KindClock, KindTemperature, KindTelemetryStop:
 		return TargetNode
 	case KindBatteryLow, KindBatteryFalling:
 		return pickSource(c.ObsBattery)
@@ -102,7 +110,7 @@ func pickSource(observerHasIt bool) string {
 const (
 	CodeObserverNoData     = "observer_no_data"     // an observer does not report this value
 	CodeRepeatersOnly      = "repeaters_only"       // only repeaters report this value
-	CodeNotPolled          = "not_polled"           // Beacon is not polling this repeater
+	CodeNotPolled          = "not_polled"           // no telemetry is arriving for this repeater
 	CodeNoData             = "no_data"              // a polled repeater does not report this value
 	CodeObserverNoClock    = "observer_no_clock"    // observers have no clock drift value
 	CodeClockRepeatersOnly = "clock_repeaters_only" // only repeaters and room servers report a clock
@@ -152,13 +160,23 @@ func kindStatus(c Caps, kind string) (ok bool, code, why string, relevant bool) 
 		case !c.repeaterLike():
 			return false, CodeRepeatersOnly, "Only repeaters report " + what + ".", true
 		case !c.Polled:
-			return false, CodeNotPolled, "Beacon is not polling this repeater. Request telemetry for it first.", true
+			return false, CodeNotPolled, notPolledText, true
 		default:
 			return false, CodeNoData, "This repeater does not report " + what + ".", true
 		}
 	}
 	switch kind {
 	case KindGoneQuiet, KindBackOnline:
+		return true, "", "", true
+	case KindTelemetryStop:
+		switch {
+		case !c.isNode():
+			return false, "", "", false
+		case c.NodeType != nodeTypeRepeater && c.NodeType != nodeTypeRoomServer:
+			return false, CodeRepeatersOnly, "Only repeaters report telemetry.", true
+		case !c.NodePolled:
+			return false, CodeNotPolled, notPolledText, true
+		}
 		return true, "", "", true
 	case KindObserverOff:
 		return c.Observer, "", "", c.Observer
@@ -182,9 +200,10 @@ func kindStatus(c Caps, kind string) (ok bool, code, why string, relevant bool) 
 	return false, "", "", false
 }
 
+const notPolledText = "No telemetry is arriving for this repeater. Request telemetry for it first."
+
 var (
-	goneQuietHours     = []int{12, 24, 48}
-	goneQuietFastHours = []int{3, 6, 12, 24, 48}
+	quietHours         = []int{3, 6, 12, 24, 48} // gone_quiet and telemetry_stopped
 	fallingPerDay      = []int{100, 200, 300}
 	clockSeconds       = []int{300, 3600, 86400}
 	observerOffMinutes = []int{30, 60, 180, 360}
@@ -247,14 +266,10 @@ func ValidateRule(c Caps, kind string, th, high *int, enabled, hasGoneQuiet bool
 	switch kind {
 	case KindBackOnline, KindRebooted:
 		err = none()
-	case KindGoneQuiet:
+	case KindGoneQuiet, KindTelemetryStop:
 		var v int
 		if v, err = single(); err == nil {
-			set := goneQuietHours
-			if !enabled || c.Observer || c.Polled {
-				set = goneQuietFastHours
-			}
-			err = oneOf(v, set, "Hours")
+			err = oneOf(v, quietHours, "Hours")
 		}
 	case KindBatteryLow:
 		var v int

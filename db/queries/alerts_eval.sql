@@ -25,10 +25,19 @@ ORDER BY r.id
 LIMIT sqlc.arg(row_limit);
 
 -- name: AlertNodesData :many
--- polled is the same test as the overview's (AlertNodeCaps): a current polling assignment while polling is on.
-SELECT public_key, COALESCE(name, '')::text AS name, last_seen, last_advert_at, device_clock_drift_seconds, prev_clock_drift_seconds,
-       (sqlc.arg(polling_enabled)::boolean AND EXISTS (SELECT 1 FROM polling_assignments a WHERE a.target_public_key = nodes.public_key))::boolean AS polled
-FROM nodes WHERE public_key = ANY(sqlc.arg(keys)::bytea[]);
+-- polled is the same test as the overview's (AlertNodeCaps): while polling is on, a polling assignment or a trusted
+-- reading since fresh_since. last_reading_at is the newest trusted reading of any age.
+SELECT n.public_key, COALESCE(n.name, '')::text AS name, n.last_seen, n.last_advert_at, n.device_clock_drift_seconds, n.prev_clock_drift_seconds,
+       (sqlc.arg(polling_enabled)::boolean AND (COALESCE(l.sampled_at >= sqlc.arg(fresh_since)::timestamptz, false)
+           OR EXISTS (SELECT 1 FROM polling_assignments a WHERE a.target_public_key = n.public_key)))::boolean AS polled,
+       l.sampled_at AS last_reading_at
+FROM nodes n
+LEFT JOIN LATERAL (
+    SELECT r.sampled_at FROM repeater_readings r
+    WHERE r.target_public_key = n.public_key AND r.trusted
+    ORDER BY r.sampled_at DESC LIMIT 1
+) l ON true
+WHERE n.public_key = ANY(sqlc.arg(keys)::bytea[]);
 
 -- name: AlertObserversData :many
 -- polled is the same test as the overview's (AlertObserverCaps): status telemetry within fresh_since.

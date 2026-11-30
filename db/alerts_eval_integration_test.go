@@ -686,8 +686,8 @@ func ruleStateOf(t *testing.T, ctx context.Context, pool interface {
 	return st
 }
 
-// Readings from days ago do not make a radio polled: it needs a polling assignment (a repeater) or fresh status
-// telemetry (an observer). The overview's flag and the evaluation use the same answer.
+// Readings from days ago do not make a radio polled: it needs a polling assignment or a fresh reading (a repeater)
+// or fresh status telemetry (an observer). The overview's flag and the evaluation use the same answer.
 func TestAlertPolledNeedsACurrentSourcePostgres(t *testing.T) {
 	ctx, pool, s := userStore(t)
 	svc := alertSvc(s)

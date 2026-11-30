@@ -309,6 +309,8 @@ func TestSentences(t *testing.T) {
 		{KindGoneQuiet, "", 1, "N has not been heard for 1 hour."},
 		{KindGoneQuiet, "", 30, "N has not been heard for 30 hours."},
 		{KindBackOnline, "", 0, "N is back online."},
+		{KindTelemetryStop, "", 1, "N has sent no telemetry for 1 hour."},
+		{KindTelemetryStop, "", 12, "N has sent no telemetry for 12 hours."},
 		{KindBatteryFalling, "", 250, "N battery is falling by about 0.25 V a day."},
 		{KindTemperature, "", -25, "N temperature is -2.5 C, outside your limits."},
 		{KindNoiseHigh, "", -80, "N noise floor is high: -80 dBm."},
