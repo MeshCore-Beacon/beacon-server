@@ -929,7 +929,7 @@ func (s *Store) GetNodePolling(ctx context.Context, nodeID uuid.UUID) (*api.Node
 	}
 	for _, f := range foreign {
 		o := api.NodePollingForeign{ObserverID: f.ObserverID, Name: f.Name, Signed: f.Signed,
-			Claimed: f.Claimed, LatestReadingAt: epochMs(f.LatestReadingAt)}
+			Claimed: f.Claimed, Local: f.IsLocal, LatestReadingAt: epochMs(f.LatestReadingAt)}
 		if f.PollHost != "" {
 			h := f.PollHost
 			o.PollHost = &h

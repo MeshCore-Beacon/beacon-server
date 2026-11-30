@@ -9580,12 +9580,16 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "claimed": {
-                    "description": "Claimed is true when it has a live claim naming the node; false for one that only sends readings.",
+                    "description": "Claimed is true when it has a live claim naming the node; false when its claim is stale or does not name it.",
                     "type": "boolean"
                 },
                 "latestReadingAt": {
                     "description": "its newest reading of the node, epoch ms",
                     "type": "integer"
+                },
+                "local": {
+                    "description": "Local is true when it has no stored claim at all and only sends readings, as the firmware's local mode does.",
+                    "type": "boolean"
                 },
                 "name": {
                     "type": "string"

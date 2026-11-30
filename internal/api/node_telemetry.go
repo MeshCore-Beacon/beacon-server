@@ -317,8 +317,10 @@ type NodePollingForeign struct {
 	PollHost *string `json:"pollHost"`
 	// Signed is true when its claim carried a signature that checked out.
 	Signed bool `json:"signed"`
-	// Claimed is true when it has a live claim naming the node; false for one that only sends readings.
-	Claimed         bool   `json:"claimed"`
+	// Claimed is true when it has a live claim naming the node; false when its claim is stale or does not name it.
+	Claimed bool `json:"claimed"`
+	// Local is true when it has no stored claim at all and only sends readings, as the firmware's local mode does.
+	Local           bool   `json:"local"`
 	LatestReadingAt *int64 `json:"latestReadingAt"` // its newest reading of the node, epoch ms
 }
 

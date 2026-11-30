@@ -150,7 +150,8 @@ func TestPollingForeignClaimsPostgres(t *testing.T) {
 	}
 	for _, f := range view.Foreign {
 		claimed := f.ObserverID == pollObserver(t, ctx, s, foreign.pub)
-		if f.Claimed != claimed || f.LatestReadingAt == nil || f.PollHost != nil || f.Signed {
+		// The one with no claim at all is local; a claim, even one naming other repeaters, is not.
+		if f.Claimed != claimed || f.Local == claimed || f.LatestReadingAt == nil || f.PollHost != nil || f.Signed {
 			t.Errorf("foreign reporter: %+v", f)
 		}
 	}
@@ -420,7 +421,8 @@ func TestPollingForeignClaimedIsPerTargetPostgres(t *testing.T) {
 	w.claimVia(d, foreignOtherBroker, 2, reqNode(pollKey(0xA2), false, "ok"))
 	for node, want := range map[uuid.UUID]bool{a: false, b: true} {
 		v, err := s.GetNodePolling(ctx, node)
-		if err != nil || len(v.Foreign) != 1 || v.Foreign[0].Claimed != want {
+		// It has a claim, so it is never local, whichever repeaters the claim names.
+		if err != nil || len(v.Foreign) != 1 || v.Foreign[0].Claimed != want || v.Foreign[0].Local {
 			t.Fatalf("claimed want %v: %+v %v", want, v.Foreign, err)
 		}
 	}

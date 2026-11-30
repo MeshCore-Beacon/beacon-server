@@ -716,6 +716,9 @@ SELECT o.id AS observer_id,
        (fc.observer_public_key IS NOT NULL AND EXISTS (
            SELECT 1 FROM polling_foreign_targets ft
            WHERE ft.observer_public_key = k.observer_public_key AND ft.target_public_key = $1))::boolean AS claimed,
+       -- local is about the observer: no stored claim of either kind, live or not.
+       (NOT EXISTS (SELECT 1 FROM polling_foreign_claims a WHERE a.observer_public_key = k.observer_public_key)
+        AND NOT EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = k.observer_public_key))::boolean AS is_local,
        (SELECT r.sampled_at FROM repeater_readings r
         WHERE r.target_public_key = $1 AND r.observer_public_key = k.observer_public_key
         ORDER BY r.sampled_at DESC LIMIT 1)::timestamptz AS latest_reading_at
@@ -737,6 +740,7 @@ type ListForeignReportersRow struct {
 	PollHost        string             `json:"poll_host"`
 	Signed          bool               `json:"signed"`
 	Claimed         bool               `json:"claimed"`
+	IsLocal         bool               `json:"is_local"`
 	LatestReadingAt pgtype.Timestamptz `json:"latest_reading_at"`
 }
 
@@ -757,6 +761,7 @@ func (q *Queries) ListForeignReporters(ctx context.Context, arg ListForeignRepor
 			&i.PollHost,
 			&i.Signed,
 			&i.Claimed,
+			&i.IsLocal,
 			&i.LatestReadingAt,
 		); err != nil {
 			return nil, err
