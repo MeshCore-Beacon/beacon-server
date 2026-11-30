@@ -5,6 +5,7 @@ package api
 
 import (
 	"math"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
@@ -39,6 +40,32 @@ type NodeReading struct {
 	PacketsReceived *int64
 	PacketsSent     *int64
 	ReceiveErrors   *int64
+	// Sensors are the reading's sensor channels, ascending by channel.
+	Sensors []NodeSensor
+}
+
+// NodeSensor is what one sensor channel of a repeater reported: one stored reading's values, or their averages over
+// a bucket. Channel 1 is the repeater's own board; added sensors take 2 and up in the order the firmware found them.
+// The firmware sends no sensor names, so a channel is told by what it carries. A field is omitted when the channel
+// did not carry it. A position is never among them.
+type NodeSensor struct {
+	Channel      int      `json:"channel" example:"2"`
+	TemperatureC *float64 `json:"temperatureC,omitempty" example:"21.4"`
+	HumidityPct  *float64 `json:"humidityPct,omitempty" example:"45.5"`
+	PressureHpa  *float64 `json:"pressureHpa,omitempty" example:"1013.2"`
+	// GasOhms is a gas sensor's raw resistance. IAQ is its air quality index (0 to 500) when the firmware computes
+	// one instead, with IAQAccuracy 0 to 3 (3 is calibrated); in a bucket the accuracy is the lowest seen.
+	GasOhms     *float64 `json:"gasOhms,omitempty" example:"50000"`
+	IAQ         *float64 `json:"iaq,omitempty" example:"50"`
+	IAQAccuracy *int     `json:"iaqAccuracy,omitempty" example:"3"`
+	VoltageV    *float64 `json:"voltageV,omitempty" example:"8.7"`
+	CurrentA    *float64 `json:"currentA,omitempty" example:"0.122"`
+	// PowerW is voltage times current when the channel carried both, which keeps the decimals the firmware's whole
+	// watts lose.
+	PowerW        *float64 `json:"powerW,omitempty" example:"1.061"`
+	DistanceM     *float64 `json:"distanceM,omitempty"`
+	Percent       *float64 `json:"percent,omitempty"`
+	LuminosityLux *float64 `json:"luminosityLux,omitempty"`
 }
 
 // NodeTelemetryPoint is one bucket of a node's readings. Counters are increments within the
@@ -62,6 +89,9 @@ type NodeTelemetryPoint struct {
 	// Seconds of elapsed time the counter increments cover; divide an increment by it for a rate.
 	// Omitted, along with the counters, when no increment in the bucket could be placed in time.
 	CounterSpanSecs *int64 `json:"counterSpanSecs,omitempty"`
+	// Sensors are the averages of each sensor channel over the bucket, ascending by channel. Omitted when no
+	// reading in the bucket carried a sensor channel.
+	Sensors []NodeSensor `json:"sensors,omitempty"`
 }
 
 // NodeTelemetry is the telemetry response for a polled node.
@@ -199,6 +229,73 @@ type nodeBucket struct {
 	inc                        [5]int64
 	carried                    [5]int // contributing pairs that had the counter
 	spanMS                     int64
+	sensors                    map[int]*sensorBucket
+}
+
+// sensorFields are a sensor channel's averaged values, in the order of sensorBucket.m.
+var sensorFields = [...]struct {
+	get func(*NodeSensor) **float64
+	// decimals the average is rounded to
+	decimals int
+}{
+	{func(s *NodeSensor) **float64 { return &s.TemperatureC }, 1},
+	{func(s *NodeSensor) **float64 { return &s.HumidityPct }, 1},
+	{func(s *NodeSensor) **float64 { return &s.PressureHpa }, 1},
+	{func(s *NodeSensor) **float64 { return &s.GasOhms }, 0},
+	{func(s *NodeSensor) **float64 { return &s.IAQ }, 0},
+	{func(s *NodeSensor) **float64 { return &s.VoltageV }, 2},
+	{func(s *NodeSensor) **float64 { return &s.CurrentA }, 3},
+	{func(s *NodeSensor) **float64 { return &s.PowerW }, 3},
+	{func(s *NodeSensor) **float64 { return &s.DistanceM }, 3},
+	{func(s *NodeSensor) **float64 { return &s.Percent }, 0},
+	{func(s *NodeSensor) **float64 { return &s.LuminosityLux }, 0},
+}
+
+type sensorBucket struct {
+	m        [len(sensorFields)]mean
+	accuracy *int
+}
+
+func (b *nodeBucket) addSensors(sensors []NodeSensor) {
+	for i := range sensors {
+		s := &sensors[i]
+		if b.sensors == nil {
+			b.sensors = map[int]*sensorBucket{}
+		}
+		sb := b.sensors[s.Channel]
+		if sb == nil {
+			sb = &sensorBucket{}
+			b.sensors[s.Channel] = sb
+		}
+		for f, field := range sensorFields {
+			sb.m[f].add(*field.get(s))
+		}
+		if a := s.IAQAccuracy; a != nil && (sb.accuracy == nil || *a < *sb.accuracy) {
+			sb.accuracy = a
+		}
+	}
+}
+
+func (b *nodeBucket) sensorPoints() []NodeSensor {
+	if len(b.sensors) == 0 {
+		return nil
+	}
+	out := make([]NodeSensor, 0, len(b.sensors))
+	for ch, sb := range b.sensors {
+		s := NodeSensor{Channel: ch}
+		for f, field := range sensorFields {
+			if m := sb.m[f]; m.n > 0 {
+				scale := math.Pow10(field.decimals)
+				*field.get(&s) = ptr(math.Round(m.sum/float64(m.n)*scale) / scale)
+			}
+		}
+		if s.IAQ != nil {
+			s.IAQAccuracy = sb.accuracy
+		}
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Channel < out[j].Channel })
+	return out
 }
 
 func (b *nodeBucket) addPair(p counterPair) {
@@ -248,6 +345,7 @@ func BucketNodeReadings(readings []NodeReading, since time.Time, size time.Durat
 		cur.rssi.add(i32f(r.LastRSSIDB))
 		cur.snr.add(f64(r.LastSNRDB))
 		cur.qlen.add(i32f(r.QueueLength))
+		cur.addSensors(r.Sensors)
 		if r.UptimeSeconds != nil && (cur.uptime == nil || *r.UptimeSeconds > *cur.uptime) {
 			cur.uptime = r.UptimeSeconds
 		}
@@ -255,7 +353,7 @@ func BucketNodeReadings(readings []NodeReading, since time.Time, size time.Durat
 
 	out := make([]NodeTelemetryPoint, 0, len(buckets))
 	for _, cur := range buckets {
-		p := NodeTelemetryPoint{T: cur.start.UnixMilli(), Readings: cur.readings, UptimeSeconds: cur.uptime}
+		p := NodeTelemetryPoint{T: cur.start.UnixMilli(), Readings: cur.readings, UptimeSeconds: cur.uptime, Sensors: cur.sensorPoints()}
 		p.BatteryMV = roundedMean32(cur.battery)
 		p.NoiseFloorDB = roundedMean32(cur.noise)
 		p.LastRSSIDB = roundedMean32(cur.rssi)

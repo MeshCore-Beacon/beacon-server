@@ -25,9 +25,11 @@ var atlasTiles = map[string]bool{
 	"snr": true, "rssi": true, "noise": true, "queue": true, "errors": true,
 }
 
+// The last six read the repeater's sensor channels (NodeTelemetryPoint.Sensors).
 var atlasTelemetryTiles = map[string]bool{
 	"battery": true, "noise": true, "uptime": true, "airtime": true,
 	"temperature": true, "packets": true, "signal": true, "errors": true,
+	"humidity": true, "pressure": true, "gas": true, "power": true, "current": true, "sensorVoltage": true,
 }
 
 // AtlasPin is one pin as a client reads it. A node pin carries publicKey, id and observerId; an observer pin
@@ -42,7 +44,7 @@ type AtlasPin struct {
 	Tiles             []string `json:"tiles,omitempty"`
 	View              string   `json:"view,omitempty" enums:"heard,observer,telemetry,poller"`
 	// TelemetryTiles are the four tiles of a node pin's Telemetry view; absent means the client's default.
-	TelemetryTiles []string `json:"telemetryTiles,omitempty" enums:"battery,noise,uptime,airtime,temperature,packets,signal,errors"`
+	TelemetryTiles []string `json:"telemetryTiles,omitempty" enums:"battery,noise,uptime,airtime,temperature,packets,signal,errors,humidity,pressure,gas,power,current,sensorVoltage"`
 }
 
 // MarshalJSON leaves out the fields that do not belong to the pin's kind.
@@ -93,8 +95,8 @@ type AtlasPinInput struct {
 	Name              string   `json:"name"`
 	Tiles             []string `json:"tiles"`
 	View              *string  `json:"view" enums:"heard,observer,telemetry,poller"`
-	// TelemetryTiles is four distinct ids from battery, noise, uptime, airtime, temperature, packets, signal, errors.
-	// Node pins only.
+	// TelemetryTiles is four distinct ids from battery, noise, uptime, airtime, temperature, packets, signal, errors,
+	// humidity, pressure, gas, power, current, sensorVoltage. Node pins only.
 	TelemetryTiles []string `json:"telemetryTiles"`
 }
 

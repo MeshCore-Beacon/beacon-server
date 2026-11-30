@@ -8288,7 +8288,13 @@
                             "temperature",
                             "packets",
                             "signal",
-                            "errors"
+                            "errors",
+                            "humidity",
+                            "pressure",
+                            "gas",
+                            "power",
+                            "current",
+                            "sensorVoltage"
                         ]
                     }
                 },
@@ -8332,7 +8338,7 @@
                     "type": "string"
                 },
                 "telemetryTiles": {
-                    "description": "TelemetryTiles is four distinct ids from battery, noise, uptime, airtime, temperature, packets, signal, errors.\nNode pins only.",
+                    "description": "TelemetryTiles is four distinct ids from battery, noise, uptime, airtime, temperature, packets, signal, errors,\nhumidity, pressure, gas, power, current, sensorVoltage. Node pins only.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -8851,6 +8857,11 @@
                     "description": "Registration is true when new sign-ups are open; only meaningful when accounts is \"local\".",
                     "type": "boolean",
                     "example": false
+                },
+                "sensors": {
+                    "description": "Sensors is true when node telemetry points carry sensors and telemetryTiles takes the sensor tiles (humidity,\npressure, gas, power, current, sensorVoltage). Always true on this version.",
+                    "type": "boolean",
+                    "example": true
                 },
                 "telemetryRequests": {
                     "type": "boolean",
@@ -9620,6 +9631,62 @@
                 }
             }
         },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.NodeSensor": {
+            "type": "object",
+            "properties": {
+                "channel": {
+                    "type": "integer",
+                    "example": 2
+                },
+                "currentA": {
+                    "type": "number",
+                    "example": 0.122
+                },
+                "distanceM": {
+                    "type": "number"
+                },
+                "gasOhms": {
+                    "description": "GasOhms is a gas sensor's raw resistance. IAQ is its air quality index (0 to 500) when the firmware computes\none instead, with IAQAccuracy 0 to 3 (3 is calibrated); in a bucket the accuracy is the lowest seen.",
+                    "type": "number",
+                    "example": 50000
+                },
+                "humidityPct": {
+                    "type": "number",
+                    "example": 45.5
+                },
+                "iaq": {
+                    "type": "number",
+                    "example": 50
+                },
+                "iaqAccuracy": {
+                    "type": "integer",
+                    "example": 3
+                },
+                "luminosityLux": {
+                    "type": "number"
+                },
+                "percent": {
+                    "type": "number"
+                },
+                "powerW": {
+                    "description": "PowerW is voltage times current when the channel carried both, which keeps the decimals the firmware's whole\nwatts lose.",
+                    "type": "number",
+                    "example": 1.061
+                },
+                "pressureHpa": {
+                    "type": "number",
+                    "example": 1013.2
+                },
+                "temperatureC": {
+                    "type": "number",
+                    "example": 21.4
+                },
+                "voltageV": {
+                    "type": "number",
+                    "example": 8.7
+                }
+            }
+        },
         "github_com_MeshCore-Beacon_beacon-server_internal_api.NodeSummary": {
             "type": "object",
             "properties": {
@@ -9780,6 +9847,13 @@
                 },
                 "receiveErrors": {
                     "type": "integer"
+                },
+                "sensors": {
+                    "description": "Sensors are the averages of each sensor channel over the bucket, ascending by channel. Omitted when no\nreading in the bucket carried a sensor channel.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodeSensor"
+                    }
                 },
                 "t": {
                     "description": "epoch ms, bucket start",

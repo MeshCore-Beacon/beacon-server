@@ -175,7 +175,7 @@ INSERT INTO repeater_readings (
     battery_mv, temperature_c, poll_snr, poll_rssi, signed,
     uptime_secs, packets_recv, packets_sent, recv_flood, recv_direct, sent_flood, sent_direct,
     tx_air_secs, rx_air_secs, recv_errors, noise_floor, last_rssi, tx_queue, flood_dups, direct_dups, err_events, last_snr,
-    lpp, packet_hash, client, foreign_source, trusted)
+    lpp, sensors, packet_hash, client, foreign_source, trusted)
 SELECT
     sqlc.arg(target_public_key), sqlc.arg(observer_public_key),
     sqlc.arg(observer_id), sqlc.arg(sampled_at), sqlc.arg(received_at), sqlc.arg(method), sqlc.arg(tag),
@@ -184,7 +184,7 @@ SELECT
     sqlc.narg(sent_flood), sqlc.narg(sent_direct), sqlc.narg(tx_air_secs), sqlc.narg(rx_air_secs), sqlc.narg(recv_errors),
     sqlc.narg(noise_floor), sqlc.narg(last_rssi), sqlc.narg(tx_queue), sqlc.narg(flood_dups), sqlc.narg(direct_dups),
     sqlc.narg(err_events), sqlc.narg(last_snr),
-    sqlc.narg(lpp), sqlc.narg(packet_hash), sqlc.arg(client),
+    sqlc.narg(lpp), sqlc.narg(sensors)::jsonb, sqlc.narg(packet_hash), sqlc.arg(client),
     -- A reading with no claim behind it is foreign unless this server gave the observer the target: a requested
     -- target is assigned before the device's claim names it.
     (sqlc.arg(foreign_source)::boolean AND NOT EXISTS (
@@ -544,7 +544,7 @@ SELECT public_key FROM nodes WHERE id = $1;
 -- name: ListNodeReadings :many
 -- Readings of one target in [since, until) ascending; until is open when NULL. Untrusted ones only when asked for.
 SELECT sampled_at, method, trusted, foreign_source, battery_mv, temperature_c, noise_floor, last_rssi, last_snr, uptime_secs, tx_queue,
-       tx_air_secs, rx_air_secs, packets_recv, packets_sent, recv_errors
+       tx_air_secs, rx_air_secs, packets_recv, packets_sent, recv_errors, sensors
 FROM repeater_readings
 WHERE target_public_key = @target_public_key
   AND sampled_at >= @since::timestamptz
@@ -562,7 +562,7 @@ WHERE target_public_key = @target_public_key
 -- name: LatestNodeStatusReadingBefore :many
 -- The newest status reading before since: the baseline for the first counter increments in range.
 SELECT sampled_at, method, trusted, foreign_source, battery_mv, temperature_c, noise_floor, last_rssi, last_snr, uptime_secs, tx_queue,
-       tx_air_secs, rx_air_secs, packets_recv, packets_sent, recv_errors
+       tx_air_secs, rx_air_secs, packets_recv, packets_sent, recv_errors, sensors
 FROM repeater_readings
 WHERE target_public_key = @target_public_key
   AND sampled_at < @since::timestamptz

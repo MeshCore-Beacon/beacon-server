@@ -409,7 +409,7 @@ INSERT INTO repeater_readings (
     battery_mv, temperature_c, poll_snr, poll_rssi, signed,
     uptime_secs, packets_recv, packets_sent, recv_flood, recv_direct, sent_flood, sent_direct,
     tx_air_secs, rx_air_secs, recv_errors, noise_floor, last_rssi, tx_queue, flood_dups, direct_dups, err_events, last_snr,
-    lpp, packet_hash, client, foreign_source, trusted)
+    lpp, sensors, packet_hash, client, foreign_source, trusted)
 SELECT
     $1, $2,
     $3, $4, $5, $6, $7,
@@ -418,20 +418,20 @@ SELECT
     $18, $19, $20, $21, $22,
     $23, $24, $25, $26, $27,
     $28, $29,
-    $30, $31, $32,
+    $30, $31::jsonb, $32, $33,
     -- A reading with no claim behind it is foreign unless this server gave the observer the target: a requested
     -- target is assigned before the device's claim names it.
-    ($33::boolean AND NOT EXISTS (
+    ($34::boolean AND NOT EXISTS (
         SELECT 1 FROM polling_assignments t
         WHERE t.target_public_key = $1 AND t.observer_public_key = $2)),
     -- Same rule as latest_ts in PollingOwnerRows, frozen at insert time. A foreign observer holds no assignment, so
     -- its reading is trusted on the same evidence an election would have counted: zero-hop adverts of the target it
     -- heard since evidence_since, missing signal left out.
     -- With polling.authority approved only an approved observer's readings count, foreign or not.
-    CASE WHEN $33::boolean AND NOT EXISTS (
+    CASE WHEN $34::boolean AND NOT EXISTS (
         SELECT 1 FROM polling_assignments t
         WHERE t.target_public_key = $1 AND t.observer_public_key = $2
-    ) THEN (NOT $34::boolean OR EXISTS (
+    ) THEN (NOT $35::boolean OR EXISTS (
         SELECT 1 FROM polling_observers po
         WHERE po.observer_public_key = $2 AND po.approved
     )) AND EXISTS (
@@ -439,7 +439,7 @@ SELECT
         JOIN packet_observations o ON o.packet_hash = p.packet_hash
         WHERE p.origin_pubkey = $1 AND p.payload_type = 4
           AND o.observer_id = $3::uuid AND o.hop_count = 0 AND o.snr IS NOT NULL
-          AND p.first_heard_at >= $35::timestamptz AND NOT (o.snr = 0 AND o.rssi = 0)
+          AND p.first_heard_at >= $36::timestamptz AND NOT (o.snr = 0 AND o.rssi = 0)
     ) ELSE EXISTS (
         SELECT 1 FROM polling_assignments t
         WHERE t.target_public_key = $1 AND t.observer_public_key = $2
@@ -448,11 +448,11 @@ SELECT
 WHERE NOT EXISTS (
     SELECT 1 FROM repeater_readings x
     WHERE x.target_public_key = $1 AND x.observer_public_key = $2
-      AND x.method = $6 AND x.received_at > $36
+      AND x.method = $6 AND x.received_at > $37
 ) AND (
     SELECT count(*) FROM repeater_readings b
-    WHERE b.observer_public_key = $2 AND b.received_at > $37
-) < $38::bigint
+    WHERE b.observer_public_key = $2 AND b.received_at > $38
+) < $39::bigint
 ON CONFLICT (target_public_key, observer_public_key, tag, method) DO NOTHING
 `
 
@@ -487,6 +487,7 @@ type InsertRepeaterReadingParams struct {
 	ErrEvents         *int32             `json:"err_events"`
 	LastSnr           *float32           `json:"last_snr"`
 	Lpp               []byte             `json:"lpp"`
+	Sensors           []byte             `json:"sensors"`
 	PacketHash        []byte             `json:"packet_hash"`
 	Client            string             `json:"client"`
 	ForeignSource     bool               `json:"foreign_source"`
@@ -531,6 +532,7 @@ func (q *Queries) InsertRepeaterReading(ctx context.Context, arg InsertRepeaterR
 		arg.ErrEvents,
 		arg.LastSnr,
 		arg.Lpp,
+		arg.Sensors,
 		arg.PacketHash,
 		arg.Client,
 		arg.ForeignSource,
@@ -627,7 +629,7 @@ func (q *Queries) LatestNodeReadings(ctx context.Context, arg LatestNodeReadings
 
 const latestNodeStatusReadingBefore = `-- name: LatestNodeStatusReadingBefore :many
 SELECT sampled_at, method, trusted, foreign_source, battery_mv, temperature_c, noise_floor, last_rssi, last_snr, uptime_secs, tx_queue,
-       tx_air_secs, rx_air_secs, packets_recv, packets_sent, recv_errors
+       tx_air_secs, rx_air_secs, packets_recv, packets_sent, recv_errors, sensors
 FROM repeater_readings
 WHERE target_public_key = $1
   AND sampled_at < $2::timestamptz
@@ -660,6 +662,7 @@ type LatestNodeStatusReadingBeforeRow struct {
 	PacketsRecv   *int64             `json:"packets_recv"`
 	PacketsSent   *int64             `json:"packets_sent"`
 	RecvErrors    *int64             `json:"recv_errors"`
+	Sensors       []byte             `json:"sensors"`
 }
 
 // The newest status reading before since: the baseline for the first counter increments in range.
@@ -689,6 +692,7 @@ func (q *Queries) LatestNodeStatusReadingBefore(ctx context.Context, arg LatestN
 			&i.PacketsRecv,
 			&i.PacketsSent,
 			&i.RecvErrors,
+			&i.Sensors,
 		); err != nil {
 			return nil, err
 		}
@@ -776,7 +780,7 @@ func (q *Queries) ListForeignReporters(ctx context.Context, arg ListForeignRepor
 
 const listNodeReadings = `-- name: ListNodeReadings :many
 SELECT sampled_at, method, trusted, foreign_source, battery_mv, temperature_c, noise_floor, last_rssi, last_snr, uptime_secs, tx_queue,
-       tx_air_secs, rx_air_secs, packets_recv, packets_sent, recv_errors
+       tx_air_secs, rx_air_secs, packets_recv, packets_sent, recv_errors, sensors
 FROM repeater_readings
 WHERE target_public_key = $1
   AND sampled_at >= $2::timestamptz
@@ -809,6 +813,7 @@ type ListNodeReadingsRow struct {
 	PacketsRecv   *int64             `json:"packets_recv"`
 	PacketsSent   *int64             `json:"packets_sent"`
 	RecvErrors    *int64             `json:"recv_errors"`
+	Sensors       []byte             `json:"sensors"`
 }
 
 // Readings of one target in [since, until) ascending; until is open when NULL. Untrusted ones only when asked for.
@@ -843,6 +848,7 @@ func (q *Queries) ListNodeReadings(ctx context.Context, arg ListNodeReadingsPara
 			&i.PacketsRecv,
 			&i.PacketsSent,
 			&i.RecvErrors,
+			&i.Sensors,
 		); err != nil {
 			return nil, err
 		}
