@@ -428,9 +428,9 @@ cache:
 # can raise it, never lower it. Strict X.Y.Z (no v, no suffix); anything else
 # prevents startup. Default: empty, the built-in floor only.
 #mobile:
-#  min_app_version: "2.3.0"   # BEACON Mobile; built-in floor: 2.3.0
+#  min_app_version: "2.3.4"   # BEACON Mobile; built-in floor: 2.3.4
 #web:
-#  min_web_version: "2.3.0"   # Beacon Web; built-in floor: 2.3.0
+#  min_web_version: "2.3.4"   # Beacon Web; built-in floor: 2.3.4
 
 # Repeater polling: observers ask nearby repeaters for battery, temperature and counters, and
 # Beacon picks which observer polls which repeater and stores the readings. Off by default.

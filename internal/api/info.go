@@ -11,8 +11,8 @@ import (
 // Client floors this server code needs. Bump the matching one when a release breaks older
 // clients; config can raise them, never lower them. Empty means no requirement.
 const (
-	MinAppVersion = "2.3.0" // BEACON Mobile: alert push through the push server
-	MinWebVersion = "2.3.0" // Beacon Web: alert channel switches
+	MinAppVersion = "2.3.4" // BEACON Mobile: sensor tiles and the telemetry_stopped alert
+	MinWebVersion = "2.3.4" // Beacon Web: sensor tiles and the telemetry_stopped alert
 	// BEACON Mobile: the first release that sends a /ws ticket, required while websocket.require_origin is on
 	TicketAppVersion = "2.1.1"
 )
@@ -72,6 +72,9 @@ type InfoFeatures struct {
 	// AtlasTelemetry is true when the server accepts the telemetry view and telemetryTiles on Atlas pins and the 72h
 	// node telemetry range. Always true on this version.
 	AtlasTelemetry bool `json:"atlasTelemetry" example:"true"`
+	// Sensors is true when node telemetry points carry sensors and telemetryTiles takes the sensor tiles (humidity,
+	// pressure, gas, power, current, sensorVoltage). Always true on this version.
+	Sensors bool `json:"sensors" example:"true"`
 	// AtlasPoller is true when the server accepts the poller view on Atlas pins. Always true on this version.
 	AtlasPoller bool `json:"atlasPoller" example:"true"`
 	// Atlas7d is true when the server accepts the 7d Atlas range. Always true on this version.

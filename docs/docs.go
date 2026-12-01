@@ -8022,6 +8022,7 @@ const docTemplate = `{
                     "enum": [
                         "gone_quiet",
                         "back_online",
+                        "telemetry_stopped",
                         "clock",
                         "battery_low",
                         "battery_falling",
@@ -8083,7 +8084,7 @@ const docTemplate = `{
                     "example": "Hilltop"
                 },
                 "polled": {
-                    "description": "Polled: the radio has a current source: a repeater is assigned to an observer that polls it, an observer has sent\nstatus telemetry in the last day. Old readings alone do not count. It is what offers the telemetry kinds and the 3 and 6 hour\ngone_quiet thresholds for a repeater (observers always have those).",
+                    "description": "Polled: the radio has a current source: a repeater is assigned to an observer that polls it or has a trusted\nreading from the last 36 hours, an observer has sent status telemetry in the last day. Older readings alone do\nnot count. It is what offers the telemetry kinds.",
                     "type": "boolean"
                 },
                 "publicKey": {
@@ -8289,7 +8290,13 @@ const docTemplate = `{
                             "temperature",
                             "packets",
                             "signal",
-                            "errors"
+                            "errors",
+                            "humidity",
+                            "pressure",
+                            "gas",
+                            "power",
+                            "current",
+                            "sensorVoltage"
                         ]
                     }
                 },
@@ -8333,7 +8340,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "telemetryTiles": {
-                    "description": "TelemetryTiles is four distinct ids from battery, noise, uptime, airtime, temperature, packets, signal, errors.\nNode pins only.",
+                    "description": "TelemetryTiles is four distinct ids from battery, noise, uptime, airtime, temperature, packets, signal, errors,\nhumidity, pressure, gas, power, current, sensorVoltage. Node pins only.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -8852,6 +8859,11 @@ const docTemplate = `{
                     "description": "Registration is true when new sign-ups are open; only meaningful when accounts is \"local\".",
                     "type": "boolean",
                     "example": false
+                },
+                "sensors": {
+                    "description": "Sensors is true when node telemetry points carry sensors and telemetryTiles takes the sensor tiles (humidity,\npressure, gas, power, current, sensorVoltage). Always true on this version.",
+                    "type": "boolean",
+                    "example": true
                 },
                 "telemetryRequests": {
                     "type": "boolean",
@@ -9580,12 +9592,16 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "claimed": {
-                    "description": "Claimed is true when it has a live claim naming the node; false for one that only sends readings.",
+                    "description": "Claimed is true when it has a live claim naming the node; false when its claim is stale or does not name it.",
                     "type": "boolean"
                 },
                 "latestReadingAt": {
                     "description": "its newest reading of the node, epoch ms",
                     "type": "integer"
+                },
+                "local": {
+                    "description": "Local is true when it has no stored claim at all and only sends readings, as the firmware's local mode does.",
+                    "type": "boolean"
                 },
                 "name": {
                     "type": "string"
@@ -9614,6 +9630,62 @@ const docTemplate = `{
                 },
                 "rank": {
                     "type": "integer"
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.NodeSensor": {
+            "type": "object",
+            "properties": {
+                "channel": {
+                    "type": "integer",
+                    "example": 2
+                },
+                "currentA": {
+                    "type": "number",
+                    "example": 0.122
+                },
+                "distanceM": {
+                    "type": "number"
+                },
+                "gasOhms": {
+                    "description": "GasOhms is a gas sensor's raw resistance. IAQ is its air quality index (0 to 500) when the firmware computes\none instead, with IAQAccuracy 0 to 3 (3 is calibrated); in a bucket the accuracy is the lowest seen.",
+                    "type": "number",
+                    "example": 50000
+                },
+                "humidityPct": {
+                    "type": "number",
+                    "example": 45.5
+                },
+                "iaq": {
+                    "type": "number",
+                    "example": 50
+                },
+                "iaqAccuracy": {
+                    "type": "integer",
+                    "example": 3
+                },
+                "luminosityLux": {
+                    "type": "number"
+                },
+                "percent": {
+                    "type": "number"
+                },
+                "powerW": {
+                    "description": "PowerW is voltage times current when the channel carried both, which keeps the decimals the firmware's whole\nwatts lose.",
+                    "type": "number",
+                    "example": 1.061
+                },
+                "pressureHpa": {
+                    "type": "number",
+                    "example": 1013.2
+                },
+                "temperatureC": {
+                    "type": "number",
+                    "example": 21.4
+                },
+                "voltageV": {
+                    "type": "number",
+                    "example": 8.7
                 }
             }
         },
@@ -9777,6 +9849,13 @@ const docTemplate = `{
                 },
                 "receiveErrors": {
                     "type": "integer"
+                },
+                "sensors": {
+                    "description": "Sensors are the averages of each sensor channel over the bucket, ascending by channel. Omitted when no\nreading in the bucket carried a sensor channel.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodeSensor"
+                    }
                 },
                 "t": {
                     "description": "epoch ms, bucket start",
@@ -12285,7 +12364,7 @@ const docTemplate = `{
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
-	Version:          "2.3.3",
+	Version:          "2.3.4",
 	Host:             "localhost:8080",
 	BasePath:         "/api/v1",
 	Schemes:          []string{"http", "https"},

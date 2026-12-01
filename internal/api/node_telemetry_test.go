@@ -461,3 +461,51 @@ func TestForeignShare(t *testing.T) {
 		}
 	}
 }
+
+func TestBucketNodeReadingsSensors(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	n := func(v int) *int { return &v }
+	rs := []NodeReading{
+		{SampledAt: at(1), Sensors: []NodeSensor{
+			{Channel: 2, TemperatureC: f(20), HumidityPct: f(40), PressureHpa: f(1010), IAQ: f(50), IAQAccuracy: n(3)},
+			{Channel: 3, VoltageV: f(8.70), CurrentA: f(0.122), PowerW: f(1.061)},
+		}},
+		{SampledAt: at(2), Sensors: []NodeSensor{
+			{Channel: 3, VoltageV: f(8.60), CurrentA: f(0.100), PowerW: f(0.863)},
+			{Channel: 2, TemperatureC: f(21), HumidityPct: f(45.5), PressureHpa: f(1012.5), IAQ: f(61), IAQAccuracy: n(1)},
+		}},
+		{SampledAt: at(3), BatteryMV: ptr(int32(4000))}, // a status reading with no sensor channels
+		{SampledAt: at(7), Sensors: []NodeSensor{{Channel: 2, GasOhms: f(50000.4)}}},
+		{SampledAt: at(13), BatteryMV: ptr(int32(4000))},
+	}
+	got := BucketNodeReadings(rs, nodeBase, 6*time.Hour)
+	if len(got) != 3 {
+		t.Fatalf("points = %d", len(got))
+	}
+	b, _ := json.Marshal(got[0].Sensors)
+	want := `[{"channel":2,"temperatureC":20.5,"humidityPct":42.8,"pressureHpa":1011.3,"iaq":56,"iaqAccuracy":1},` +
+		`{"channel":3,"voltageV":8.65,"currentA":0.111,"powerW":0.962}]`
+	if string(b) != want {
+		t.Errorf("first bucket\n got %s\nwant %s", b, want)
+	}
+	if b, _ := json.Marshal(got[1].Sensors); string(b) != `[{"channel":2,"gasOhms":50000}]` {
+		t.Errorf("second bucket %s", b)
+	}
+	// A bucket with no sensor channels leaves the field out altogether.
+	if b, _ := json.Marshal(got[2]); strings.Contains(string(b), "sensors") {
+		t.Errorf("third bucket %s", b)
+	}
+}
+
+// What a client reads of a reading never includes its raw LPP bytes, which can hold a position.
+func TestNodeTelemetryPointHasNoRawLPP(t *testing.T) {
+	f := 1.0
+	p := NodeTelemetryPoint{Sensors: []NodeSensor{{Channel: 2, TemperatureC: &f, HumidityPct: &f, PressureHpa: &f, GasOhms: &f, IAQ: &f,
+		VoltageV: &f, CurrentA: &f, PowerW: &f, DistanceM: &f, Percent: &f, LuminosityLux: &f}}}
+	b, _ := json.Marshal(p)
+	for _, word := range []string{"lpp", "lat", "lon", "lng", "alt", "gps"} {
+		if strings.Contains(strings.ToLower(string(b)), word) {
+			t.Fatalf("%q in %s", word, b)
+		}
+	}
+}

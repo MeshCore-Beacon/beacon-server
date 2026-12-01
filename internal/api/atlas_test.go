@@ -42,6 +42,8 @@ func TestValidateAtlasPut(t *testing.T) {
 		{"poller view", PutAtlasRequest{Range: "24h", Pins: []AtlasPinInput{{Kind: "node", PublicKey: key(1), View: str("poller")}}}, ""},
 		{"telemetry tiles", PutAtlasRequest{Range: "24h", Pins: []AtlasPinInput{{Kind: "node", PublicKey: key(1), TelemetryTiles: ttiles}}}, ""},
 		{"telemetry tiles with tiles", PutAtlasRequest{Range: "24h", Pins: []AtlasPinInput{{Kind: "node", PublicKey: key(1), Tiles: tiles, TelemetryTiles: ttiles, View: str("telemetry")}}}, ""},
+		{"sensor tiles", PutAtlasRequest{Range: "24h", Pins: []AtlasPinInput{{Kind: "node", PublicKey: key(1), TelemetryTiles: []string{"humidity", "pressure", "gas", "power"}}}}, ""},
+		{"more sensor tiles", PutAtlasRequest{Range: "24h", Pins: []AtlasPinInput{{Kind: "node", PublicKey: key(1), TelemetryTiles: []string{"current", "sensorVoltage", "battery", "noise"}}}}, ""},
 		{"three telemetry tiles", PutAtlasRequest{Range: "24h", Pins: []AtlasPinInput{{Kind: "node", PublicKey: key(1), TelemetryTiles: ttiles[:3]}}}, "telemetryTiles"},
 		{"empty telemetry tiles", PutAtlasRequest{Range: "24h", Pins: []AtlasPinInput{{Kind: "node", PublicKey: key(1), TelemetryTiles: []string{}}}}, "telemetryTiles"},
 		{"repeated telemetry tile", PutAtlasRequest{Range: "24h", Pins: []AtlasPinInput{{Kind: "node", PublicKey: key(1), TelemetryTiles: []string{"battery", "battery", "noise", "uptime"}}}}, "telemetryTiles"},

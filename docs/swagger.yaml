@@ -217,6 +217,7 @@ definitions:
         enum:
         - gone_quiet
         - back_online
+        - telemetry_stopped
         - clock
         - battery_low
         - battery_falling
@@ -265,9 +266,9 @@ definitions:
         type: string
       polled:
         description: |-
-          Polled: the radio has a current source: a repeater is assigned to an observer that polls it, an observer has sent
-          status telemetry in the last day. Old readings alone do not count. It is what offers the telemetry kinds and the 3 and 6 hour
-          gone_quiet thresholds for a repeater (observers always have those).
+          Polled: the radio has a current source: a repeater is assigned to an observer that polls it or has a trusted
+          reading from the last 36 hours, an observer has sent status telemetry in the last day. Older readings alone do
+          not count. It is what offers the telemetry kinds.
         type: boolean
       publicKey:
         type: string
@@ -417,6 +418,12 @@ definitions:
           - packets
           - signal
           - errors
+          - humidity
+          - pressure
+          - gas
+          - power
+          - current
+          - sensorVoltage
           type: string
         type: array
       tiles:
@@ -448,8 +455,8 @@ definitions:
         type: string
       telemetryTiles:
         description: |-
-          TelemetryTiles is four distinct ids from battery, noise, uptime, airtime, temperature, packets, signal, errors.
-          Node pins only.
+          TelemetryTiles is four distinct ids from battery, noise, uptime, airtime, temperature, packets, signal, errors,
+          humidity, pressure, gas, power, current, sensorVoltage. Node pins only.
         items:
           type: string
         type: array
@@ -816,6 +823,12 @@ definitions:
         description: Registration is true when new sign-ups are open; only meaningful
           when accounts is "local".
         example: false
+        type: boolean
+      sensors:
+        description: |-
+          Sensors is true when node telemetry points carry sensors and telemetryTiles takes the sensor tiles (humidity,
+          pressure, gas, power, current, sensorVoltage). Always true on this version.
+        example: true
         type: boolean
       telemetryRequests:
         example: false
@@ -1357,11 +1370,15 @@ definitions:
     properties:
       claimed:
         description: Claimed is true when it has a live claim naming the node; false
-          for one that only sends readings.
+          when its claim is stale or does not name it.
         type: boolean
       latestReadingAt:
         description: its newest reading of the node, epoch ms
         type: integer
+      local:
+        description: Local is true when it has no stored claim at all and only sends
+          readings, as the firmware's local mode does.
+        type: boolean
       name:
         type: string
       observerId:
@@ -1383,6 +1400,51 @@ definitions:
         type: string
       rank:
         type: integer
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.NodeSensor:
+    properties:
+      channel:
+        example: 2
+        type: integer
+      currentA:
+        example: 0.122
+        type: number
+      distanceM:
+        type: number
+      gasOhms:
+        description: |-
+          GasOhms is a gas sensor's raw resistance. IAQ is its air quality index (0 to 500) when the firmware computes
+          one instead, with IAQAccuracy 0 to 3 (3 is calibrated); in a bucket the accuracy is the lowest seen.
+        example: 50000
+        type: number
+      humidityPct:
+        example: 45.5
+        type: number
+      iaq:
+        example: 50
+        type: number
+      iaqAccuracy:
+        example: 3
+        type: integer
+      luminosityLux:
+        type: number
+      percent:
+        type: number
+      powerW:
+        description: |-
+          PowerW is voltage times current when the channel carried both, which keeps the decimals the firmware's whole
+          watts lose.
+        example: 1.061
+        type: number
+      pressureHpa:
+        example: 1013.2
+        type: number
+      temperatureC:
+        example: 21.4
+        type: number
+      voltageV:
+        example: 8.7
+        type: number
     type: object
   github_com_MeshCore-Beacon_beacon-server_internal_api.NodeSummary:
     properties:
@@ -1512,6 +1574,13 @@ definitions:
         type: integer
       receiveErrors:
         type: integer
+      sensors:
+        description: |-
+          Sensors are the averages of each sensor channel over the bucket, ascending by channel. Omitted when no
+          reading in the bucket carried a sensor channel.
+        items:
+          $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodeSensor'
+        type: array
       t:
         description: epoch ms, bucket start
         type: integer
@@ -3234,7 +3303,7 @@ info:
     name: AGPL-3-or-later
   termsOfService: https://github.com/MeshCore-Beacon/beacon-server
   title: MeshCore Beacon API
-  version: 2.3.3
+  version: 2.3.4
 paths:
   /admin/accounts:
     get:

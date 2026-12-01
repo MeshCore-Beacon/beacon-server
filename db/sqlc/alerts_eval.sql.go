@@ -210,14 +210,23 @@ func (q *Queries) AlertNodeUptimes(ctx context.Context, arg AlertNodeUptimesPara
 }
 
 const alertNodesData = `-- name: AlertNodesData :many
-SELECT public_key, COALESCE(name, '')::text AS name, last_seen, last_advert_at, device_clock_drift_seconds, prev_clock_drift_seconds,
-       ($1::boolean AND EXISTS (SELECT 1 FROM polling_assignments a WHERE a.target_public_key = nodes.public_key))::boolean AS polled
-FROM nodes WHERE public_key = ANY($2::bytea[])
+SELECT n.public_key, COALESCE(n.name, '')::text AS name, n.last_seen, n.last_advert_at, n.device_clock_drift_seconds, n.prev_clock_drift_seconds,
+       ($1::boolean AND (COALESCE(l.sampled_at >= $2::timestamptz, false)
+           OR EXISTS (SELECT 1 FROM polling_assignments a WHERE a.target_public_key = n.public_key)))::boolean AS polled,
+       l.sampled_at AS last_reading_at
+FROM nodes n
+LEFT JOIN LATERAL (
+    SELECT r.sampled_at FROM repeater_readings r
+    WHERE r.target_public_key = n.public_key AND r.trusted
+    ORDER BY r.sampled_at DESC LIMIT 1
+) l ON true
+WHERE n.public_key = ANY($3::bytea[])
 `
 
 type AlertNodesDataParams struct {
-	PollingEnabled bool     `json:"polling_enabled"`
-	Keys           [][]byte `json:"keys"`
+	PollingEnabled bool               `json:"polling_enabled"`
+	FreshSince     pgtype.Timestamptz `json:"fresh_since"`
+	Keys           [][]byte           `json:"keys"`
 }
 
 type AlertNodesDataRow struct {
@@ -228,11 +237,13 @@ type AlertNodesDataRow struct {
 	DeviceClockDriftSeconds *int64             `json:"device_clock_drift_seconds"`
 	PrevClockDriftSeconds   *int64             `json:"prev_clock_drift_seconds"`
 	Polled                  bool               `json:"polled"`
+	LastReadingAt           pgtype.Timestamptz `json:"last_reading_at"`
 }
 
-// polled is the same test as the overview's (AlertNodeCaps): a current polling assignment while polling is on.
+// polled is the same test as the overview's (AlertNodeCaps): while polling is on, a polling assignment or a trusted
+// reading since fresh_since. last_reading_at is the newest trusted reading of any age.
 func (q *Queries) AlertNodesData(ctx context.Context, arg AlertNodesDataParams) ([]AlertNodesDataRow, error) {
-	rows, err := q.db.Query(ctx, alertNodesData, arg.PollingEnabled, arg.Keys)
+	rows, err := q.db.Query(ctx, alertNodesData, arg.PollingEnabled, arg.FreshSince, arg.Keys)
 	if err != nil {
 		return nil, err
 	}
@@ -248,6 +259,7 @@ func (q *Queries) AlertNodesData(ctx context.Context, arg AlertNodesDataParams) 
 			&i.DeviceClockDriftSeconds,
 			&i.PrevClockDriftSeconds,
 			&i.Polled,
+			&i.LastReadingAt,
 		); err != nil {
 			return nil, err
 		}

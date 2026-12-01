@@ -49,8 +49,9 @@ type radioCaps struct {
 func loadRadioCaps(ctx context.Context, q sqlc.Querier, keys [][]byte, now time.Time, pollingOn bool) (radioCaps, error) {
 	since := ts(now.Add(-alerts.DataWindow * time.Second))
 	fresh := ts(now.Add(-alerts.ObserverFresh))
+	nodeFresh := ts(now.Add(-alerts.NodeFresh))
 	rc := radioCaps{node: map[string]sqlc.AlertNodeCapsRow{}, observer: map[string]sqlc.AlertObserverCapsRow{}}
-	nodes, err := q.AlertNodeCaps(ctx, sqlc.AlertNodeCapsParams{Since: since, Keys: keys, PollingEnabled: pollingOn})
+	nodes, err := q.AlertNodeCaps(ctx, sqlc.AlertNodeCapsParams{Since: since, FreshSince: nodeFresh, Keys: keys, PollingEnabled: pollingOn})
 	if err != nil {
 		return rc, err
 	}
@@ -74,11 +75,11 @@ func (rc radioCaps) pick(key, want string) (id uuid.UUID, kind string, c alerts.
 	n, isNode := rc.node[key]
 	o, isObs := rc.observer[key]
 	// What a radio reports only counts while it has a current source (the same test the evaluation applies).
-	nodeCaps := alerts.Caps{HasNode: true, NodeType: n.NodeType, Polled: n.Polled, Battery: n.Polled && n.HasBattery,
+	nodeCaps := alerts.Caps{HasNode: true, NodeType: n.NodeType, Polled: n.Polled, NodePolled: n.Polled, Battery: n.Polled && n.HasBattery,
 		Temperature: n.Polled && n.HasTemperature, Noise: n.Polled && n.HasNoise, Uptime: n.Polled && n.HasUptime}
 	obsCaps := alerts.Caps{Observer: true, Polled: o.Polled, Battery: o.Polled && o.HasBattery, Noise: o.Polled && o.HasNoise, Uptime: o.Polled && o.HasUptime}
 	if isNode && isObs {
-		c = alerts.Caps{Observer: true, HasNode: true, NodeType: n.NodeType, Polled: n.Polled || o.Polled,
+		c = alerts.Caps{Observer: true, HasNode: true, NodeType: n.NodeType, Polled: n.Polled || o.Polled, NodePolled: n.Polled,
 			Battery: nodeCaps.Battery || obsCaps.Battery, Temperature: nodeCaps.Temperature, Noise: nodeCaps.Noise || obsCaps.Noise,
 			Uptime: nodeCaps.Uptime || obsCaps.Uptime, ObsBattery: obsCaps.Battery, ObsNoise: obsCaps.Noise, ObsUptime: obsCaps.Uptime}
 		if want == alerts.TargetObserver {

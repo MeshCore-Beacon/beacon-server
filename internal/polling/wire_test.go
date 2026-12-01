@@ -335,7 +335,7 @@ func TestDecodeLPP(t *testing.T) {
 		{"empty", "", nil, nil},
 		{"stops at channel 0", "000001740" + "18a", nil, nil},
 		{"truncated voltage", "017401", nil, nil},
-		{"skips other record then reads", "0268006401" + "74018a", ip(3940), nil},
+		{"skips a one byte humidity then reads", "026864" + "0174018a", ip(3940), nil},
 		{"first temperature wins even if out of range", "0167fd00" + "016700a5", nil, nil},
 		{"unknown type stops walk", "01fa00" + "01" + "74018a", nil, nil},
 	}

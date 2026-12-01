@@ -71,6 +71,38 @@ func TestEvaluateGoneQuiet(t *testing.T) {
 
 func (d Data) withNow() Data { d.Now = now; return d }
 
+func TestEvaluateTelemetryStopped(t *testing.T) {
+	th := 6
+	rule := func(st State, set time.Duration) Rule {
+		return Rule{Kind: KindTelemetryStop, Threshold: &th, State: st, Cursor: ago(set)}
+	}
+	read := func(d time.Duration) Data { return Data{Exists: true, LastReading: ago(d)} }
+	run(t, []step{
+		{"readings arriving", rule(StateUnknown, 48*time.Hour), read(time.Hour), StateOK, false, 0},
+		{"stopped at the threshold", rule(StateOK, 48*time.Hour), read(6 * time.Hour), StateFiring, true, 6},
+		{"still stopped, said once", rule(StateFiring, 48*time.Hour), read(9 * time.Hour), StateFiring, false, 0},
+		{"stopped for a month", rule(StateFiring, 60*24*time.Hour), read(30 * 24 * time.Hour), StateFiring, false, 0},
+		{"a reading clears it", rule(StateFiring, 48*time.Hour), read(time.Minute), StateOK, false, 0},
+		// Set an hour ago on a repeater silent for a day: no alert about the past, the clock starts at the rule.
+		{"set after the readings stopped", rule(StateUnknown, time.Hour), read(24 * time.Hour), StateOK, false, 0},
+		{"and fires once the rule is that old", rule(StateOK, 7*time.Hour), read(24 * time.Hour), StateFiring, true, 7},
+		// Retention deleted the last reading: the cursor still holds its time.
+		{"last reading deleted", rule(StateFiring, 9*time.Hour), Data{Exists: true}, StateFiring, false, 0},
+		{"deleted before it fired", rule(StateOK, 9*time.Hour), Data{Exists: true}, StateFiring, true, 9},
+		{"node gone", rule(StateOK, 9*time.Hour), Data{LastReading: ago(time.Hour)}, StateInactive, false, 0},
+		// Polling switched off for the whole server: no reading can arrive, so nothing is said.
+		{"polling off", rule(StateOK, 9*time.Hour), Data{Exists: true, PollingOff: true, LastReading: ago(8 * time.Hour)}, StateInactive, false, 0},
+		{"polling off while firing", rule(StateFiring, 9*time.Hour), Data{Exists: true, PollingOff: true}, StateInactive, false, 0},
+	})
+	// The newest reading moves the cursor, and nothing moves it back.
+	if got := Evaluate(rule(StateOK, 48*time.Hour), Data{Now: now, Exists: true, LastReading: ago(time.Hour)}); !got.Cursor.Equal(ago(time.Hour)) {
+		t.Fatalf("cursor %v", got.Cursor)
+	}
+	if got := Evaluate(rule(StateOK, time.Hour), Data{Now: now, Exists: true, LastReading: ago(5 * time.Hour)}); !got.Cursor.Equal(ago(time.Hour)) {
+		t.Fatalf("cursor went back: %v", got.Cursor)
+	}
+}
+
 func TestEvaluateObserverOffline(t *testing.T) {
 	r := func(st State) Rule { return Rule{Kind: KindObserverOff, Threshold: ip(60), State: st} }
 	d := func(quiet time.Duration) Data { return Data{Exists: true, StatusAt: ago(quiet)} }

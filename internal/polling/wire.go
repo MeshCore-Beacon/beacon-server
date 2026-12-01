@@ -75,9 +75,11 @@ type Reading struct {
 	// PollRSSI is the signal strength of the repeater's reply, in dBm; nil when the firmware does not send it.
 	PollRSSI *int
 	// Signed is true when the message carried a signature by the observer's key and it checked out.
-	Signed     bool
-	Stats      Stats
-	LPP        []byte
+	Signed bool
+	Stats  Stats
+	LPP    []byte
+	// Sensors is what the LPP's sensor channels carried; nil when it carried none.
+	Sensors    []Sensor
 	PacketHash []byte
 }
 
@@ -411,6 +413,7 @@ func parseReading(rw readingWire, ver int, obs []byte, client string) (Reading, 
 		r.PollRSSI = &rssi
 	}
 	if len(r.LPP) > 0 {
+		r.Sensors = DecodeSensors(r.LPP)
 		mv, c := DecodeLPP(r.LPP)
 		if r.BatteryMV == nil && mv != nil && *mv > 0 {
 			r.BatteryMV = mv
