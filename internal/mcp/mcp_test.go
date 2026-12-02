@@ -703,16 +703,17 @@ func TestWritesRenewTheDeadline(t *testing.T) {
 	}
 }
 
-func TestRateLimiterStopsTrackingNewClientsAtItsCap(t *testing.T) {
+func TestFullRateTableResetsWithoutLockingAnyoneOut(t *testing.T) {
 	l := newRateLimiter()
+	l.windows["key:bot"] = &rateWindow{start: l.now(), used: 7}
 	for i := range maxRateClients {
-		l.windows[fmt.Sprint("c", i)] = &rateWindow{start: l.now()}
+		l.windows[fmt.Sprint("ip:", i)] = &rateWindow{start: l.now()}
 	}
 	l.swept = l.now()
-	if _, ok := l.take("new", 10, 1); ok || len(l.windows) != maxRateClients {
-		t.Errorf("a new client was tracked past the cap (%d)", len(l.windows))
+	if _, ok := l.take("ip:new", 10, 1); !ok {
+		t.Error("a new client was refused because the table was full")
 	}
-	if _, ok := l.take("c1", 10, 1); !ok {
-		t.Error("a known client was refused")
+	if len(l.windows) != 2 || l.windows["key:bot"].used != 7 {
+		t.Errorf("after the reset: %d windows, key window %+v", len(l.windows), l.windows["key:bot"])
 	}
 }

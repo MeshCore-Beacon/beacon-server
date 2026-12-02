@@ -5,6 +5,7 @@ package mcp
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 )
@@ -45,8 +46,14 @@ func (l *rateLimiter) take(client string, perMinute, cost int) (retryAfter int, 
 	w := l.windows[client]
 	if w == nil || now.Sub(w.start) >= time.Minute {
 		if w == nil && len(l.windows) >= maxRateClients {
-			// Too many distinct clients to track in this minute: refuse new ones, never grow without bound.
-			return 60, false
+			// Too many addresses to track. Refusing newcomers would let one sender with a large
+			// address range lock everyone else out, so forget the address windows and start over;
+			// keyed callers keep theirs. The concurrency gate still bounds the work.
+			for k := range l.windows {
+				if !strings.HasPrefix(k, "key:") {
+					delete(l.windows, k)
+				}
+			}
 		}
 		w = &rateWindow{start: now}
 		l.windows[client] = w
