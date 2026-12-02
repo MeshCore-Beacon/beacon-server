@@ -286,7 +286,7 @@ atlas:
 #      requests_per_minute: 600   # optional, counted per key
 #  requests_per_minute: 120       # per client address; a request costs one, each lookup one more
 #  max_concurrent: 16             # requests running at once, all clients
-#  max_concurrent_per_client: 4
+#  max_concurrent_per_client: 8
 #  allowed_origins: []            # extra browser origins, e.g. https://tools.example.org
 #  subscriptions:
 #    enabled: true                # live "this node or observer changed" notices

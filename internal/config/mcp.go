@@ -24,7 +24,8 @@ type MCPConfig struct {
 	RequestsPerMinute int `yaml:"requests_per_minute"`
 	// MaxConcurrent is how many tool calls run at once across all clients; unset is 16.
 	MaxConcurrent int `yaml:"max_concurrent"`
-	// MaxConcurrentPerClient is how many one client may run at once; unset is 4.
+	// MaxConcurrentPerClient is how many one client may run at once; unset is 8, enough for an
+	// assistant that makes several calls in parallel.
 	MaxConcurrentPerClient int                    `yaml:"max_concurrent_per_client"`
 	Subscriptions          MCPSubscriptionsConfig `yaml:"subscriptions"`
 }
@@ -100,7 +101,7 @@ func (m MCPConfig) Resolve() (ResolvedMCP, error) {
 	}
 	def(&r.RequestsPerMinute, 120)
 	def(&r.MaxConcurrent, 16)
-	def(&r.MaxConcurrentPerClient, 4)
+	def(&r.MaxConcurrentPerClient, 8)
 	def(&r.MaxStreams, 64)
 	def(&r.MaxStreamsPerClient, 4)
 	if r.MaxStreamDuration == 0 {

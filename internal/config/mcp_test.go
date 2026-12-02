@@ -14,7 +14,7 @@ func TestMCPResolveDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Enabled || r.Private() || r.RequestsPerMinute != 120 || r.MaxConcurrent != 16 || r.MaxConcurrentPerClient != 4 ||
+	if r.Enabled || r.Private() || r.RequestsPerMinute != 120 || r.MaxConcurrent != 16 || r.MaxConcurrentPerClient != 8 ||
 		!r.Subscriptions || r.Traffic || r.MaxStreams != 64 || r.MaxStreamsPerClient != 4 || r.MaxStreamDuration != 30*time.Minute || r.Debounce != 500*time.Millisecond {
 		t.Errorf("defaults: %+v", r)
 	}
