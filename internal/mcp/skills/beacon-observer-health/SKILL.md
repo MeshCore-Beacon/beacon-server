@@ -14,3 +14,4 @@ description: Check whether a MeshCore observer station is reporting, and spot ou
 - `status` is what the observer last reported. An observer that lost power still shows its last status until it ages out.
 - Observer telemetry comes from the device and can be partial or replayed. Treat single odd values with suspicion.
 - To compare two observers' coverage use `beacon_compare_observers`. A packet one missed does not say why.
+- `beacon_list_observer_adverts` shows which nodes a station hears. `beacon_list_observer_directory` ranks observers by traffic.

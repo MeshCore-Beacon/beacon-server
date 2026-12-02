@@ -5,7 +5,7 @@ description: Read battery, temperature, uptime and sensor readings of polled Mes
 
 # Telemetry
 
-- One node over time: `beacon_get_node_telemetry` with `range` `24h`, `72h`, `168h` or `720h`.
+- One node over time: `beacon_get_node_telemetry` with `range` `24h`, `72h`, `168h` or `720h`. Add `metric` (for example `humidityPct`) or `sensorChannel` to get just that.
 - Every polled node in an area, newest reading only: `beacon_list_latest_telemetry`.
 
 ## Reading it

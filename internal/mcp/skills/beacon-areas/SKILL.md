@@ -13,7 +13,7 @@ Observers are tagged with an IATA airport code. A region is a named group of cod
 
 ## Comparing areas
 
-Call `beacon_get_network_overview` once per area. Compare packets, not observations, and mention how many observers each area has: coverage differs.
+Call `beacon_compare_areas` with the two codes or region slugs. Compare packets, not observations, and mention how many observers each area has: coverage differs.
 
 ## Cautions
 

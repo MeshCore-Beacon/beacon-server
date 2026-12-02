@@ -1,0 +1,204 @@
+// Copyright 2026 Beacon Contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package mcp
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+func TestCompareAreasTellsCodesFromRegions(t *testing.T) {
+	f := newFakeReads()
+	f.json("/iatas", `[{"iata":"YOW"},{"iata":"YUL"}]`)
+	f.json("/regions", `[{"slug":"east-coast"}]`)
+	f.json("/stats/overview", `{"totalPackets":5}`)
+	f.json("/stats/node-types", `[]`)
+	srv := newTestServer(t, testConfig(t, nil), f)
+	env, res := call(t, connect(t, srv.URL, ""), "beacon_compare_areas", map[string]any{"areaA": "yow", "areaB": "east-coast"})
+	if res.IsError || env.Scope["areaA"] != "YOW" || env.Scope["areaB"] != "east-coast" {
+		t.Fatalf("scope %v error %+v", env.Scope, env.Error)
+	}
+	var sawCode, sawRegion bool
+	for _, r := range f.requests {
+		if strings.HasSuffix(r.URL.Path, "/stats/overview") {
+			sawCode = sawCode || r.URL.Query().Get("iatas") == "YOW"
+			sawRegion = sawRegion || r.URL.Query().Get("region") == "east-coast"
+		}
+	}
+	if !sawCode || !sawRegion {
+		t.Errorf("code=%v region=%v", sawCode, sawRegion)
+	}
+	if env, res := call(t, connect(t, srv.URL, ""), "beacon_compare_areas", map[string]any{"areaA": "YOW", "areaB": "nowhere"}); env.Status != "not_found" || res.IsError {
+		t.Errorf("an unknown area: %q", env.Status)
+	}
+	if env, res := call(t, connect(t, srv.URL, ""), "beacon_compare_areas", map[string]any{"areaA": "YOW", "areaB": "a&iatas=YUL"}); !res.IsError || env.Error.Code != codeInvalidArgument {
+		t.Errorf("an area with query characters was accepted")
+	}
+}
+
+func TestCompareNodes(t *testing.T) {
+	f := newFakeReads()
+	for _, id := range []string{nodeA, nodeB} {
+		f.json("/nodes/"+id, `{"id":"`+id+`","name":"n","neighbors":[{"id":"x"}]}`)
+		f.json("/nodes/"+id+"/activity", `{"summary":{"heard":3},"points":[{"t":1}]}`)
+	}
+	srv := newTestServer(t, testConfig(t, nil), f)
+	env, res := call(t, connect(t, srv.URL, ""), "beacon_compare_nodes", map[string]any{"nodeA": nodeA, "nodeB": nodeB, "range": "168h"})
+	if res.IsError {
+		t.Fatalf("%+v", env.Error)
+	}
+	a := env.Data.(map[string]any)["nodeA"].(map[string]any)
+	if a["node"].(map[string]any)["neighbors"] != nil || a["activity"].(map[string]any)["points"] != nil || a["activity"].(map[string]any)["summary"] == nil {
+		t.Errorf("comparison was not trimmed to summaries: %v", a)
+	}
+	if f.count() != 4 {
+		t.Errorf("want 4 reads, got %d", f.count())
+	}
+}
+
+func TestRouteSearchInBothDirections(t *testing.T) {
+	f := newFakeReads()
+	f.json("/routes/search", `[{"id":1}]`)
+	srv := newTestServer(t, testConfig(t, nil), f)
+	cs := connect(t, srv.URL, "")
+	env, res := call(t, cs, "beacon_search_routes", map[string]any{"iata": "YOW", "from": "ab", "to": "cd", "direction": "either"})
+	if res.IsError {
+		t.Fatalf("%+v", env.Error)
+	}
+	data := env.Data.(map[string]any)
+	if len(data["out"].([]any)) != 1 || len(data["in"].([]any)) != 1 || f.count() != 2 {
+		t.Errorf("data %v reads %d", data, f.count())
+	}
+	if q := f.last(t).URL.Query(); q.Get("from") != "cd" || q.Get("to") != "ab" {
+		t.Errorf("the reverse search was not swapped: %v", q)
+	}
+	if _, res := call(t, cs, "beacon_search_routes", map[string]any{"iata": "YOW", "direction": "in"}); !res.IsError {
+		t.Error("direction without from and to was accepted")
+	}
+}
+
+func TestTelemetryCanBeNarrowedToOneSensorField(t *testing.T) {
+	f := newFakeReads()
+	f.json("/nodes/"+nodeA+"/telemetry", `{"range":"24h","points":[
+		{"t":1767225600000,"readings":2,"batteryMv":4100,"sensors":[{"channel":1,"temperatureC":20.5},{"channel":2,"humidityPct":45.5,"temperatureC":18}]},
+		{"t":1767229200000,"readings":1,"batteryMv":4090}]}`)
+	srv := newTestServer(t, testConfig(t, nil), f)
+	cs := connect(t, srv.URL, "")
+	env, _ := call(t, cs, "beacon_get_node_telemetry", map[string]any{"node": nodeA, "metric": "humidityPct", "sensorChannel": 2})
+	points := env.Data.(map[string]any)["points"].([]any)
+	if len(points) != 1 {
+		t.Fatalf("want the one point with humidity on channel 2, got %d", len(points))
+	}
+	p := points[0].(map[string]any)
+	sensors := p["sensors"].([]any)
+	if p["batteryMv"] != nil || len(sensors) != 1 || sensors[0].(map[string]any)["humidityPct"] != 45.5 || sensors[0].(map[string]any)["temperatureC"] != nil {
+		t.Errorf("point %v", p)
+	}
+	env, _ = call(t, cs, "beacon_get_node_telemetry", map[string]any{"node": nodeA, "metric": "batteryMv"})
+	if n := len(env.Data.(map[string]any)["points"].([]any)); n != 2 {
+		t.Errorf("battery: want 2 points, got %d", n)
+	}
+	env, _ = call(t, cs, "beacon_get_node_telemetry", map[string]any{"node": nodeA, "metric": "pressureHpa"})
+	if len(env.Data.(map[string]any)["points"].([]any)) != 0 || !strings.Contains(strings.Join(env.Notes, " "), "not reported") {
+		t.Errorf("a field nobody reported: %v %v", env.Data, env.Notes)
+	}
+	if _, res := call(t, cs, "beacon_get_node_telemetry", map[string]any{"node": nodeA, "metric": "a.b"}); !res.IsError {
+		t.Error("a metric that is not a field name was accepted")
+	}
+}
+
+func TestCatchUpUsesTheBackfillReads(t *testing.T) {
+	f := newFakeReads()
+	f.json("/messages/backfill", `[{"id":9,"content":"hi"}]`)
+	f.json("/packets/backfill", `[{"packetHash":"aa"}]`)
+	srv := newTestServer(t, testConfig(t, nil), f)
+	cs := connect(t, srv.URL, "")
+	if env, res := call(t, cs, "beacon_search_messages", map[string]any{"afterId": 5, "iata": "YOW"}); res.IsError || len(env.Data.([]any)) != 1 {
+		t.Errorf("messages: %+v", env.Error)
+	}
+	if q := f.last(t).URL.Query(); q.Get("afterId") != "5" || q.Get("iatas") != "YOW" {
+		t.Errorf("messages query: %v", q)
+	}
+	if env, res := call(t, cs, "beacon_search_packets", map[string]any{"afterObservationId": 77, "payloadType": "advert"}); res.IsError || len(env.Data.([]any)) != 1 {
+		t.Errorf("packets: %+v", env.Error)
+	}
+	if q := f.last(t).URL.Query(); q.Get("afterObservationId") != "77" || q.Get("payloadTypeName") != "advert" {
+		t.Errorf("packets query: %v", q)
+	}
+	for tool, args := range map[string]map[string]any{
+		"beacon_search_messages": {"afterId": 5, "since": "24h"},
+		"beacon_search_packets":  {"afterObservationId": 5, "hashPrefix": "aabb"},
+	} {
+		if _, res := call(t, cs, tool, args); !res.IsError {
+			t.Errorf("%s accepted catch-up together with a search filter", tool)
+		}
+	}
+}
+
+func TestListTools(t *testing.T) {
+	f := newFakeReads()
+	f.json("/scopes/#bc", `{"name":"#bc"}`)
+	f.json("/scopes", `["#bc","#on"]`)
+	f.json("/brokers", `[{"name":"mqtt1","connected":true}]`)
+	f.json("/brokers/sources", `[{"name":"east"}]`)
+	f.json("/observers/directory", `{"items":[{"id":"`+nodeA+`","displayName":"Hill","observationCount":9}],"hasMore":true,"nextCursor":44,"windowStart":1767225600000,"windowEnd":1767229200000}`)
+	f.json("/observers/"+nodeA+"/adverts", `{"items":[{"nodeName":"n"}],"hasMore":false}`)
+	srv := newTestServer(t, testConfig(t, nil), f)
+	cs := connect(t, srv.URL, "")
+
+	if env, _ := call(t, cs, "beacon_list_scopes", map[string]any{"name": "#bc"}); env.Status != "ok" || env.Data.(map[string]any)["name"] != "#bc" {
+		t.Errorf("scope detail: %q %v", env.Status, env.Data)
+	}
+	if env, _ := call(t, cs, "beacon_list_scopes", map[string]any{"iata": "YOW"}); len(env.Data.([]any)) != 2 {
+		t.Errorf("scope list: %v", env.Data)
+	}
+	if _, res := call(t, cs, "beacon_list_scopes", map[string]any{"name": "../admin"}); !res.IsError {
+		t.Error("a scope name with a slash was accepted")
+	}
+	if env, _ := call(t, cs, "beacon_list_brokers", nil); env.Scope["kind"] != "connections" {
+		t.Errorf("brokers: %v", env.Scope)
+	}
+	call(t, cs, "beacon_list_brokers", map[string]any{"kind": "sources"})
+	if f.last(t).URL.Path != "/api/v1/brokers/sources" {
+		t.Errorf("sources path: %s", f.last(t).URL.Path)
+	}
+	env, _ := call(t, cs, "beacon_list_observer_directory", map[string]any{"sort": "name", "since": "7d"})
+	if env.Page == nil || !env.Page.HasMore || env.Page.NextCursor == "" || env.Scope["windowStart"] != "2026-01-01T00:00:00Z" || len(env.Data.([]any)) != 1 {
+		t.Errorf("directory: page %+v scope %v", env.Page, env.Scope)
+	}
+	// The next page reuses the exact window of the first, whatever the caller's relative since says now.
+	call(t, cs, "beacon_list_observer_directory", map[string]any{"sort": "name", "since": "7d", "cursor": env.Page.NextCursor})
+	if q := f.last(t).URL.Query(); q.Get("cursor") != "44" || q.Get("since") != "1767225600000" || q.Get("until") != "1767229200000" || q.Get("sort") != "name" {
+		t.Errorf("directory second page: %v", q)
+	}
+	if _, res := call(t, cs, "beacon_list_observer_directory", map[string]any{"cursor": "Y3Vyc29yPTQ0"}); !res.IsError { // cursor=44
+		t.Error("a plain cursor without its window was accepted")
+	}
+	if env, _ := call(t, cs, "beacon_list_observer_adverts", map[string]any{"observer": nodeA}); len(env.Data.([]any)) != 1 {
+		t.Errorf("adverts: %v", env.Data)
+	}
+}
+
+func TestCompletionForAnIATAResource(t *testing.T) {
+	f := newFakeReads()
+	f.json("/iatas", `[{"iata":"YOW"},{"iata":"YUL"},{"iata":"SEA"}]`)
+	f.json("/regions", `[{"slug":"yukon"}]`)
+	srv := newTestServer(t, testConfig(t, nil), f)
+	cs := connect(t, srv.URL, "")
+	res, err := cs.Complete(context.Background(), &sdk.CompleteParams{
+		Ref: &sdk.CompleteReference{Type: "ref/resource", URI: "beacon://iatas/{iata}"}, Argument: sdk.CompleteParamsArgument{Name: "iata", Value: "y"},
+	})
+	if err != nil || strings.Join(res.Completion.Values, ",") != "YOW,YUL" {
+		t.Errorf("iata completion: %v %v", res, err)
+	}
+	res, err = cs.Complete(context.Background(), &sdk.CompleteParams{
+		Ref: &sdk.CompleteReference{Type: "ref/resource", URI: "beacon://nodes/{id}"}, Argument: sdk.CompleteParamsArgument{Name: "id", Value: "1"},
+	})
+	if err != nil || len(res.Completion.Values) != 0 {
+		t.Errorf("node id completion should be empty: %v %v", res, err)
+	}
+}

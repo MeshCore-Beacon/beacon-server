@@ -37,7 +37,7 @@ var promptDefs = []promptDef{
 		"Report on the MeshCore mesh in the area {area}.\n1. If you are not sure whether it is an IATA code or a region, call beacon_list_areas.\n2. Call beacon_get_network_overview for the area.\n3. Call beacon_search_observers with status offline, then beacon_get_rankings with metric clock_drift.\n4. Call beacon_list_latest_telemetry and list nodes with a low battery.\nGive totals first, then problems, most serious first."},
 	{"compare_areas", "Compare two areas", "Compare activity in two areas side by side.",
 		[]promptArg{{"areaA", "First IATA code or region slug.", true}, {"areaB", "Second IATA code or region slug.", true}},
-		"Compare the MeshCore mesh in {areaA} and {areaB}.\nCall beacon_get_network_overview once for each, then beacon_get_rankings with metric observers for each.\nPresent the numbers side by side. More observers means more coverage, not more traffic, so keep those apart when you draw conclusions."},
+		"Compare the MeshCore mesh in {areaA} and {areaB}.\nCall beacon_compare_areas with both, then beacon_get_rankings with metric observers for each.\nPresent the numbers side by side. More observers means more coverage, not more traffic, so keep those apart when you draw conclusions."},
 	{"trace_packet", "Follow a packet", "Explain where one packet was heard and how it travelled.",
 		[]promptArg{{"hash", "Packet hash, or its first characters.", true}},
 		"Explain what happened to the MeshCore packet {hash}.\n1. If that is not a full hash, call beacon_search_packets with hashPrefix to find it.\n2. Call beacon_get_packet.\n3. Say what kind of packet it is, when it was first and last heard, and list the observers that heard it with signal and path.\nbrokers are MQTT servers, not radio hops. Hop hashes can match more than one node."},
@@ -93,7 +93,14 @@ const maxCompletions = 10
 // complete suggests values for prompt arguments: area codes, node names and observer names.
 func (s *service) complete(ctx context.Context, req *sdk.CompleteRequest) (*sdk.CompleteResult, error) {
 	out := &sdk.CompleteResult{Completion: sdk.CompletionResultDetails{Values: []string{}}}
-	if req.Params.Ref == nil || req.Params.Ref.Type != "ref/prompt" {
+	if req.Params.Ref == nil {
+		return out, nil
+	}
+	// Resource addresses complete the one part that has a short list of values: the IATA code.
+	if req.Params.Ref.Type == "ref/resource" && (req.Params.Argument.Name != "iata" || !strings.HasPrefix(req.Params.Ref.URI, "beacon://iatas/")) {
+		return out, nil
+	}
+	if req.Params.Ref.Type != "ref/prompt" && req.Params.Ref.Type != "ref/resource" {
 		return out, nil
 	}
 	value := strings.TrimSpace(req.Params.Argument.Value)

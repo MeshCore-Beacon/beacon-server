@@ -368,6 +368,8 @@ var (
 	ageSpec  = regexp.MustCompile(`^(\d{1,5})(m|h|d|w)$`)
 	uuidSpec = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 	hexSpec  = regexp.MustCompile(`^[0-9a-fA-F]+$`)
+	// fieldName is a JSON field name a caller may ask for by name.
+	fieldName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,39}$`)
 )
 
 // parseWhen reads an age (24h, 7d), a date or an ISO 8601 time as epoch milliseconds.
@@ -488,7 +490,7 @@ func (s *service) registerTools() {
 
 func allTools() []*tool {
 	var all []*tool
-	for _, group := range [][]*tool{networkTools(), entityTools(), trafficTools(), apiTools()} {
+	for _, group := range [][]*tool{networkTools(), entityTools(), trafficTools(), moreTools(), apiTools()} {
 		all = append(all, group...)
 	}
 	return all

@@ -235,7 +235,9 @@ func entityTools() []*tool {
 			args: with(nodeArgs,
 				arg{name: "range", kind: "string", enum: []string{"24h", "72h", "168h", "720h"}, desc: "Window. Default 168h."},
 				arg{name: "interval", kind: "string", enum: []string{"1h", "6h", "24h"}, desc: "Bucket size. Defaults to fit the range."},
-				arg{name: "includeUntrusted", kind: "boolean", desc: "Also include readings from observers with no advert evidence for the node."}),
+				arg{name: "includeUntrusted", kind: "boolean", desc: "Also include readings from observers with no advert evidence for the node."},
+				arg{name: "metric", kind: "string", desc: "Return only this field, e.g. batteryMv, temperatureC or a sensor field such as humidityPct."},
+				arg{name: "sensorChannel", kind: "integer", min: 1, max: 255, desc: "Return only this sensor channel."}),
 			run: func(ctx context.Context, s *service, a args) (*envelope, error) {
 				e, env, err := nodeFor(ctx, s, a)
 				if e == nil {
@@ -247,11 +249,30 @@ func entityTools() []*tool {
 				if v, _ := a.boolean("includeUntrusted"); v {
 					q.Set("include", "untrusted")
 				}
+				metric := a.str("metric")
+				if metric != "" && !fieldName.MatchString(metric) {
+					return nil, errInvalid("metric must be a field name such as batteryMv or humidityPct.")
+				}
 				raw, err := s.get(ctx, "/nodes/"+e.ID+"/telemetry", q)
 				if err != nil {
 					return nil, err
 				}
-				return respondOne(raw, a, entityScope("node", e), "Telemetry history.")
+				env, err = respondOne(raw, a, entityScope("node", e), "Telemetry history.")
+				if err != nil || (metric == "" && !a.has("sensorChannel")) {
+					return env, err
+				}
+				data, found := pickTelemetry(env.Data, metric, a.integer("sensorChannel", 0))
+				env.Data = data
+				if metric != "" {
+					env.Scope["metric"] = metric
+				}
+				if a.has("sensorChannel") {
+					env.Scope["sensorChannel"] = a.integer("sensorChannel", 0)
+				}
+				if !found {
+					env.Notes = append(env.Notes, "No reading in this window carried that field or channel. That means not reported, not zero.")
+				}
+				return env, nil
 			},
 		},
 		{

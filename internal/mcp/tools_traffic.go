@@ -23,11 +23,31 @@ func trafficTools() []*tool {
 				arg{name: "routeType", kind: "string", enum: []string{"transport_flood", "flood", "direct", "transport_direct"}, desc: "Route type."},
 				arg{name: "scope", kind: "string", desc: "Transport scope name, e.g. #bc."},
 				arg{name: "hashPrefix", kind: "string", desc: "Start of a packet hash, 4-16 hex characters."},
+				arg{name: "afterObservationId", kind: "integer", min: 1, desc: "Catch up instead of searching: packets with observations newer than this observation ID. Not with since, until, hashPrefix or cursor."},
 				argSince, argUntil, argLimit, argCursor, argDetail),
 			run: func(ctx context.Context, s *service, a args) (*envelope, error) {
 				q, scope := url.Values{"limit": {strconv.Itoa(a.limit())}}, map[string]any{}
 				if err := area(a, q, scope); err != nil {
 					return nil, err
+				}
+				if a.has("afterObservationId") {
+					for _, n := range []string{"since", "until", "hashPrefix", "cursor"} {
+						if a.has(n) {
+							return nil, errInvalid("afterObservationId cannot be combined with %s.", n)
+						}
+					}
+					q.Set("afterObservationId", strconv.Itoa(a.integer("afterObservationId", 0)))
+					setStr(a, q, "payloadType", "payloadTypeName")
+					setStr(a, q, "scope", "scope")
+					if v := a.str("routeType"); v != "" {
+						q.Set("routeType", routeTypeIDs[v])
+					}
+					scope["afterObservationId"] = a.integer("afterObservationId", 0)
+					raw, err := s.get(ctx, "/packets/backfill", q)
+					if err != nil {
+						return nil, err
+					}
+					return respondList(raw, a, scope, "packet(s)")
 				}
 				if err := window(a, q, scope, 0, false); err != nil {
 					return nil, err
@@ -119,11 +139,27 @@ func trafficTools() []*tool {
 				arg{name: "channelId", kind: "integer", min: 1, desc: "Channel ID from beacon_list_channels."},
 				arg{name: "channelHash", kind: "string", desc: "Single-byte channel hash in hex. Not together with channelId."},
 				arg{name: "scope", kind: "string", desc: "Transport scope name, e.g. #bc."},
+				arg{name: "afterId", kind: "integer", min: 1, desc: "Catch up instead of searching: messages newer than this message ID, oldest first. Takes area and scope only."},
 				argSince, argLimit, argCursor, argDetail),
 			run: func(ctx context.Context, s *service, a args) (*envelope, error) {
 				q, scope := url.Values{"limit": {strconv.Itoa(a.limit())}}, map[string]any{}
 				if err := area(a, q, scope); err != nil {
 					return nil, err
+				}
+				if a.has("afterId") {
+					for _, n := range []string{"channelId", "channelHash", "since", "cursor"} {
+						if a.has(n) {
+							return nil, errInvalid("afterId cannot be combined with %s.", n)
+						}
+					}
+					q.Set("afterId", strconv.Itoa(a.integer("afterId", 0)))
+					setStr(a, q, "scope", "scope")
+					scope["afterId"] = a.integer("afterId", 0)
+					raw, err := s.get(ctx, "/messages/backfill", q)
+					if err != nil {
+						return nil, err
+					}
+					return respondList(raw, a, scope, "message(s)")
 				}
 				if err := window(a, q, scope, 0, false); err != nil {
 					return nil, err
@@ -152,6 +188,7 @@ func trafficTools() []*tool {
 				{name: "from", kind: "string", desc: "Source hop hash prefix, 1-4 bytes in hex (2-8 characters)."},
 				{name: "to", kind: "string", desc: "Destination hop hash prefix, 1-4 bytes in hex."},
 				{name: "crossArea", kind: "boolean", desc: "With from and to: search routes that cross between the given IATA areas."},
+				{name: "direction", kind: "string", enum: []string{"out", "in", "either"}, desc: "With from and to: out (default) is from to to, in is the reverse, either searches both."},
 				{name: "hopCount", kind: "integer", min: 1, max: 64, desc: "Listing only: exact number of hops."},
 				argLimit, argDetail},
 			run: func(ctx context.Context, s *service, a args) (*envelope, error) {
@@ -185,6 +222,44 @@ func trafficTools() []*tool {
 				}
 				if from != "" {
 					scope["from"], scope["to"] = from, to
+				}
+				dir := orDefault(a.str("direction"), "out")
+				if from == "" && a.has("direction") {
+					return nil, errInvalid("direction needs from and to.")
+				}
+				if from != "" && dir != "out" {
+					scope["direction"] = dir
+					fromKey, toKey := "from", "to"
+					if cross {
+						fromKey, toKey = "fromHash", "toHash"
+					}
+					out := map[string]any{}
+					total := 0
+					for _, d := range []string{"out", "in"} {
+						if dir != "either" && dir != d {
+							continue
+						}
+						dq := url.Values{}
+						for k, v := range q {
+							dq[k] = v
+						}
+						if d == "in" {
+							dq.Set(fromKey, to)
+							dq.Set(toKey, from)
+						}
+						raw, err := s.get(ctx, path, dq)
+						if err != nil {
+							return nil, err
+						}
+						sh, err := shape(raw, a.detailed())
+						if err != nil {
+							return nil, err
+						}
+						list, _ := truncateList(sh.value, a.limit())
+						out[d], total = list, total+count(list)
+					}
+					return &envelope{Data: out, Scope: scope, Notes: []string{untrustedNote},
+						Summary: strconv.Itoa(total) + " route(s). out is from to to, in is the reverse."}, nil
 				}
 				raw, err := s.get(ctx, path, q)
 				if err != nil {
