@@ -19,7 +19,8 @@ type MCPConfig struct {
 	// AllowedOrigins are extra browser origins (scheme://host[:port]) that may call /mcp. Requests
 	// without an Origin header, and ones from this server's own web host, are always allowed.
 	AllowedOrigins []string `yaml:"allowed_origins"`
-	// RequestsPerMinute is the budget per client address; unset is 60. A key may set its own.
+	// RequestsPerMinute is the budget per client address; unset is 120. A request costs one and so
+	// does every lookup it makes. A key may set its own.
 	RequestsPerMinute int `yaml:"requests_per_minute"`
 	// MaxConcurrent is how many tool calls run at once across all clients; unset is 16.
 	MaxConcurrent int `yaml:"max_concurrent"`
@@ -97,7 +98,7 @@ func (m MCPConfig) Resolve() (ResolvedMCP, error) {
 			*v = d
 		}
 	}
-	def(&r.RequestsPerMinute, 60)
+	def(&r.RequestsPerMinute, 120)
 	def(&r.MaxConcurrent, 16)
 	def(&r.MaxConcurrentPerClient, 4)
 	def(&r.MaxStreams, 64)

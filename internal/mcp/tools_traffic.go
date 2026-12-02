@@ -141,15 +141,7 @@ func trafficTools() []*tool {
 				if err != nil {
 					return nil, err
 				}
-				env, err := respondList(raw, a, scope, "message(s)")
-				if err != nil {
-					return nil, err
-				}
-				if page := arrayPage(env.Data, a.limit(), "id"); page != nil {
-					env.Page = page
-					env.Summary += "; more are available with page.nextCursor"
-				}
-				return env, nil
+				return respondList(raw, a, scope, "message(s)")
 			},
 		},
 		{
@@ -218,14 +210,18 @@ func trafficTools() []*tool {
 				if a.has("range") && (a.has("since") || a.has("until")) {
 					return nil, errInvalid("Give range, or since and until, not both.")
 				}
-				setStr(a, q, "range", "range")
-				if a.has("since") || a.has("until") {
-					if err := window(a, q, scope, 24*time.Hour, true); err != nil {
+				if a.has("cursor") {
+					// The cursor pins the window of the first page; sending one again is refused.
+					if err := applyCursor(a, q); err != nil {
 						return nil, err
 					}
-				}
-				if err := applyCursor(a, q); err != nil {
-					return nil, err
+				} else {
+					setStr(a, q, "range", "range")
+					if a.has("since") || a.has("until") {
+						if err := window(a, q, scope, 24*time.Hour, true); err != nil {
+							return nil, err
+						}
+					}
 				}
 				raw, err := s.get(ctx, "/routes/"+iata+"/"+key+"/observations", q)
 				if err != nil {

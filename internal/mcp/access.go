@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/httprate"
 
@@ -87,7 +88,7 @@ func (s *service) access(next http.Handler) http.Handler {
 		r.Header.Set(headerAddr, c.addr)
 		// The key has done its job; keep it away from handlers and logs.
 		r.Header.Del("Authorization")
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(&deadlineWriter{ResponseWriter: w, rc: http.NewResponseController(w)}, r)
 	})
 }
 
@@ -139,3 +140,26 @@ func httpError(w http.ResponseWriter, status int, code, message string) {
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte(`{"error":{"code":"` + code + `","message":"` + message + `"}}`))
 }
+
+// writeStall is how long one write to a client may block. The HTTP server has no write timeout, so
+// without this a client that stops reading a stream would hold its writer, and the notices queued
+// behind it, for as long as the connection lasts.
+const writeStall = 30 * time.Second
+
+// deadlineWriter renews the connection's write deadline before every write.
+type deadlineWriter struct {
+	http.ResponseWriter
+	rc *http.ResponseController
+}
+
+func (w *deadlineWriter) Write(p []byte) (int, error) {
+	_ = w.rc.SetWriteDeadline(time.Now().Add(writeStall))
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *deadlineWriter) Flush() {
+	_ = w.rc.SetWriteDeadline(time.Now().Add(writeStall))
+	_ = w.rc.Flush()
+}
+
+func (w *deadlineWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

@@ -91,13 +91,6 @@ func TestMCPCallsTheRealHandlers(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(body, "INTERNAL") || !strings.Contains(body, `"isError":true`) {
 		t.Errorf("a panicking read: %d %s", code, body)
 	}
-	// List parameter limits apply in-process too.
-	big := strings.TrimSuffix(strings.Repeat("AAA,", 60), ",")
-	code, body = mcpCall(t, h, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"beacon_search_nodes","arguments":{"iata":"`+big+`"}}}`)
-	if code != http.StatusOK || !strings.Contains(body, "INVALID_ARGUMENT") {
-		t.Errorf("too many IATA codes: %d %s", code, body)
-	}
-
 	req := httptest.NewRequest(http.MethodGet, "/mcp", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -110,5 +103,17 @@ func TestMCPIsOffByDefault(t *testing.T) {
 	h := New(nil, nil, nil, Options{})
 	if code, _ := mcpCall(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`); code != http.StatusNotFound {
 		t.Errorf("want 404 with MCP off, got %d", code)
+	}
+}
+
+// MCP reads go through the same list-parameter limit as REST, before any handler runs.
+func TestPublicReadsKeepTheListParameterLimit(t *testing.T) {
+	big := strings.TrimSuffix(strings.Repeat("AAA,", 1001), ",")
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/nodes?iatas="+big, nil)
+	rec := httptest.NewRecorder()
+	// A nil reader would panic if the request reached the handler.
+	publicReads(nil, nil, Options{}, api.Info{}).ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "at most 1000 values") {
+		t.Errorf("want 400 from the list limit, got %d %s", rec.Code, rec.Body.String())
 	}
 }

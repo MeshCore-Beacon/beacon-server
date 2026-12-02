@@ -53,14 +53,12 @@ func (s *service) get(ctx context.Context, path string, query url.Values) (json.
 	if b == nil {
 		return nil, &callError{Code: codeInternal, Message: "The server could not run this request."}
 	}
-	first, ok := b.spendRead()
-	if !ok {
+	if !b.spendRead() {
 		return nil, &callError{Code: codeExhausted, Message: "This request needed too many lookups. Ask for less in one call."}
 	}
-	if !first {
-		if wait, ok := s.rate.take(b.caller.client, s.rpmFor(b.caller), 1); !ok {
-			return nil, &callError{Code: codeExhausted, Message: "Request rate limit exceeded. Retry later.", RetryAfter: wait}
-		}
+	// Every read is charged, not only the HTTP request: one request can carry several calls.
+	if wait, ok := s.rate.take(b.caller.client, s.rpmFor(b.caller), 1); !ok {
+		return nil, &callError{Code: codeExhausted, Message: "Request rate limit exceeded. Retry later.", RetryAfter: wait}
 	}
 	target := "/api/v1" + path
 	if enc := query.Encode(); enc != "" {

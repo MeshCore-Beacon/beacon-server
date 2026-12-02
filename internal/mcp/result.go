@@ -50,6 +50,9 @@ var conciseDrop = map[string]bool{
 	"statusMetadata": true, "meshmapper": true, "keyFingerprint": true, "transportCodes": true,
 }
 
+// Cursors go back to the server byte for byte, so shaping must not touch them.
+var opaqueKeys = map[string]bool{"nextPageCursor": true, "pageCursor": true, "nextCursor": true}
+
 const (
 	conciseStringMax  = 400
 	detailedStringMax = 4000
@@ -96,6 +99,9 @@ func (s *shaped) walk(key string, v any, detailed bool) any {
 		}
 		return x
 	case string:
+		if opaqueKeys[key] {
+			return x
+		}
 		if userTextKeys[key] && x != "" {
 			s.userText = true
 		}

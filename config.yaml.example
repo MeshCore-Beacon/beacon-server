@@ -278,13 +278,13 @@ atlas:
 #   - any keys: private, every request needs "Authorization: Bearer <key>"
 #mcp:
 #  enabled: false
-#  # Named callers. A key is at least 32 characters, e.g. from: openssl rand -hex 32
-#  # Keys can also come from BEACON_MCP_KEYS in .env as name:key,name:key.
+#  # Named callers. Put the keys themselves in BEACON_MCP_KEYS in .env (name:key,name:key), each at
+#  # least 32 characters, e.g. from: openssl rand -hex 32. A key written here also works, but this
+#  # file is copied into backups as it is.
 #  keys:
 #    - name: my-bot
-#      key: ""
 #      requests_per_minute: 600   # optional, counted per key
-#  requests_per_minute: 60        # per client address (per key when a key has none of its own)
+#  requests_per_minute: 120       # per client address; a request costs one, each lookup one more
 #  max_concurrent: 16             # requests running at once, all clients
 #  max_concurrent_per_client: 4
 #  allowed_origins: []            # extra browser origins, e.g. https://tools.example.org

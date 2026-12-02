@@ -23,6 +23,8 @@ type rateWindow struct {
 	used  int
 }
 
+const maxRateClients = 100000
+
 func newRateLimiter() *rateLimiter {
 	return &rateLimiter{now: time.Now, windows: map[string]*rateWindow{}}
 }
@@ -32,7 +34,7 @@ func (l *rateLimiter) take(client string, perMinute, cost int) (retryAfter int, 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	if now.Sub(l.swept) > 5*time.Minute {
+	if now.Sub(l.swept) > time.Minute || len(l.windows) >= maxRateClients && now.Sub(l.swept) > 5*time.Second {
 		for k, w := range l.windows {
 			if now.Sub(w.start) > time.Minute {
 				delete(l.windows, k)
@@ -42,6 +44,10 @@ func (l *rateLimiter) take(client string, perMinute, cost int) (retryAfter int, 
 	}
 	w := l.windows[client]
 	if w == nil || now.Sub(w.start) >= time.Minute {
+		if w == nil && len(l.windows) >= maxRateClients {
+			// Too many distinct clients to track in this minute: refuse new ones, never grow without bound.
+			return 60, false
+		}
 		w = &rateWindow{start: now}
 		l.windows[client] = w
 	}
@@ -120,15 +126,13 @@ func budgetFrom(ctx context.Context) *budget {
 	return b
 }
 
-// spendRead counts one REST read; first reports whether it is the call's first, which the request
-// that started the call has already paid for.
-func (b *budget) spendRead() (first, ok bool) {
+// spendRead counts one REST read against the call's allowance.
+func (b *budget) spendRead() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.reads <= 0 {
-		return false, false
+		return false
 	}
-	first = b.reads == callMaxReads
 	b.reads--
-	return first, true
+	return true
 }

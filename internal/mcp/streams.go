@@ -6,9 +6,13 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -43,6 +47,7 @@ type streams struct {
 	client    *hub.Client
 	stop      chan struct{}
 	pending   map[string]struct{}
+	sending   atomic.Bool
 }
 
 func newStreams(s *service) *streams {
@@ -165,16 +170,28 @@ func (st *streams) run(c *hub.Client, stop <-chan struct{}) {
 		case <-c.LaggedCH():
 			// Missed events are not replayed; clients re-read on their own schedule.
 		case <-tick.C:
+			// Sending can wait on a slow client's socket. Do it off this loop, one batch at a time, so
+			// the hub keeps draining; URIs that change meanwhile wait in pending for the next batch.
+			if !st.sending.CompareAndSwap(false, true) {
+				continue
+			}
 			st.mu.Lock()
 			batch := st.pending
 			if len(batch) > 0 {
 				st.pending = map[string]struct{}{}
 			}
 			st.mu.Unlock()
-			for uri := range batch {
-				// A no-op unless some open stream watches this URI.
-				_ = st.s.server.ResourceUpdated(context.Background(), &sdk.ResourceUpdatedNotificationParams{URI: uri})
+			if len(batch) == 0 {
+				st.sending.Store(false)
+				continue
 			}
+			go func() {
+				defer st.sending.Store(false)
+				for uri := range batch {
+					// A no-op unless some open stream watches this URI.
+					_ = st.s.server.ResourceUpdated(context.Background(), &sdk.ResourceUpdatedNotificationParams{URI: uri})
+				}
+			}()
 		}
 	}
 }
@@ -233,7 +250,15 @@ func (s *service) unsubscribe(context.Context, *sdk.UnsubscribeRequest) error { 
 // limitMiddleware gives every read-style method the same concurrency slot and call budget a tool
 // call gets, and routes stream requests through the stream limits.
 func (s *service) limitMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
-	return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+	return func(ctx context.Context, method string, req sdk.Request) (res sdk.Result, err error) {
+		// The SDK runs handlers on its own goroutines, outside the HTTP router's recovery. A panic
+		// here would end the process, so it stops at this line.
+		defer func() {
+			if p := recover(); p != nil {
+				slog.Error("mcp: handler panicked", "component", "mcp", "method", method, "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
+				res, err = nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: codeInternal + ": The server could not answer this request."}
+			}
+		}()
 		switch method {
 		case "subscriptions/listen":
 			return s.streams.listen(ctx, method, req, next)

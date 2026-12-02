@@ -8,7 +8,7 @@ description: Judge whether a MeshCore node is up, quiet or failing, using its la
 1. Call `beacon_diagnose_node` with the node's name, UUID or key.
 2. Compare `lastSeen` with the current time. Repeaters advert on a schedule, so hours of silence matter more for a repeater than for a companion that may simply be switched off.
 3. Read the activity summary. For a longer view call `beacon_get_node_activity` with `range` `168h` and look for the hour the counts dropped.
-4. If the node is polled, check the newest reading's age before trusting battery or temperature.
+4. If the node is polled, `telemetry.latestHour` is the most recent hourly average. Check how old it is before trusting battery or temperature.
 5. Check `clockOutOfSync`. A wrong clock makes a node's own timestamps unreliable.
 
 ## Cautions

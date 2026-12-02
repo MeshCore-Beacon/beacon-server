@@ -5,9 +5,10 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -79,6 +80,33 @@ func entityTools() []*tool {
 				kind := a.str("kind")
 				out := map[string]any{}
 				total := 0
+				if id := a.str("query"); uuidSpec.MatchString(id) {
+					// The other tools fetch a UUID and find out; this one has to check for itself.
+					for label, path := range map[string]string{"nodes": "/nodes/", "observers": "/observers/"} {
+						if kind != "any" && kind != "" && kind+"s" != label {
+							continue
+						}
+						raw, err := s.get(ctx, path+strings.ToLower(id), nil)
+						var ce *callError
+						if errors.As(err, &ce) && ce.Code == codeNotFound {
+							continue
+						}
+						if err != nil {
+							return nil, err
+						}
+						sh, err := shape(raw, false)
+						if err != nil {
+							return nil, err
+						}
+						m, _ := sh.value.(map[string]any)
+						out[label] = []map[string]any{keep(m, "id", "name", "displayName", "nodeTypeName", "iata", "status", "lastSeen")}
+						total++
+					}
+					if total == 0 {
+						return &envelope{Status: "not_found", Scope: scope, Summary: "Nothing has the ID " + quote(id) + "."}, nil
+					}
+					return &envelope{Data: out, Scope: scope, Notes: []string{untrustedNote}, Summary: strconv.Itoa(total) + " match(es)."}, nil
+				}
 				collect := func(label string, e *entity, env *envelope) {
 					list := []map[string]any{}
 					if e != nil {
@@ -409,7 +437,7 @@ func entityTools() []*tool {
 		},
 		{
 			name: "beacon_diagnose_node", title: "Diagnose a node",
-			desc: "A health check for one node in a single call: details, last 24h or 7d of originated activity, polling status and its newest telemetry reading. Use it when asked how a node is doing or why it seems down.",
+			desc: "A health check for one node in a single call: details, last 24h or 7d of originated activity, polling status and its most recent hour of telemetry (an hourly average, not a single reading). Use it when asked how a node is doing or why it seems down.",
 			args: with(areaArgs, argNode, arg{name: "range", kind: "string", enum: []string{"24h", "168h"}, desc: "Activity window. Default 24h."}),
 			run: func(ctx context.Context, s *service, a args) (*envelope, error) {
 				e, env, err := nodeFor(ctx, s, a)
@@ -456,7 +484,7 @@ func entityTools() []*tool {
 	}
 }
 
-// trimDiagnosis keeps a composite answer small: summaries over series, a few neighbors, the newest reading.
+// trimDiagnosis keeps a composite answer small: summaries over series, a few neighbors, the latest telemetry hour.
 func trimDiagnosis(key string, v any) any {
 	m, ok := v.(map[string]any)
 	if !ok {
@@ -472,8 +500,9 @@ func trimDiagnosis(key string, v any) any {
 		delete(m, "points")
 	case "telemetry":
 		if list, ok := m["points"].([]any); ok && len(list) > 0 {
-			m["latestPoint"] = list[len(list)-1]
-			m["pointCount"] = len(list)
+			// Points are hourly buckets: averages over the hour, t is the hour's start.
+			m["latestHour"] = list[len(list)-1]
+			m["hoursWithReadings"] = len(list)
 			delete(m, "points")
 		}
 	}
@@ -484,18 +513,4 @@ func setStr(a args, q url.Values, argName, param string) {
 	if v := a.str(argName); v != "" {
 		q.Set(param, v)
 	}
-}
-
-// arrayPage builds paging for a bare array ordered newest first, where the last row's id is the next cursor.
-func arrayPage(items any, limit int, idKey string) *pageInfo {
-	list, ok := items.([]any)
-	if !ok || len(list) < limit || len(list) == 0 {
-		return nil
-	}
-	last, _ := list[len(list)-1].(map[string]any)
-	id, ok := last[idKey].(json.Number)
-	if !ok {
-		return nil
-	}
-	return &pageInfo{HasMore: true, NextCursor: encodeCursor("cursor", id.String())}
 }

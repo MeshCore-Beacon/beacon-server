@@ -37,6 +37,16 @@ type arg struct {
 	min, max int // integers only; both zero means unbounded
 }
 
+// maxLen bounds a string argument. A cursor wraps a REST cursor of up to 512 bytes in base64.
+func (a arg) maxLen() int {
+	if a.name == "cursor" {
+		return maxCursorLen
+	}
+	return 256
+}
+
+const maxCursorLen = 1024
+
 // tool is one MCP tool: its arguments and the function that answers it.
 type tool struct {
 	name  string
@@ -188,7 +198,7 @@ func (t *tool) parse(raw json.RawMessage) (args, error) {
 			if !ok {
 				return nil, errInvalid("%s must be a string.", name)
 			}
-			if len(s) > 256 {
+			if max := spec.maxLen(); len(s) > max {
 				return nil, errInvalid("%s is too long.", name)
 			}
 			s = strings.TrimSpace(s)
@@ -424,7 +434,7 @@ func applyCursor(a args, q url.Values) error {
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(token)
 	key, value, ok := strings.Cut(string(raw), "=")
-	if err != nil || !ok || value == "" || len(value) > 200 || (key != "cursor" && key != "pageCursor") {
+	if err != nil || !ok || value == "" || len(value) > 700 || (key != "cursor" && key != "pageCursor") {
 		return errInvalid("cursor is not valid. Pass page.nextCursor from the previous call unchanged.")
 	}
 	q.Set(key, value)
@@ -546,6 +556,10 @@ func chosen(t *tool, req *sdk.CallToolRequest) (json.RawMessage, bool) {
 	in := map[string]any{}
 	if len(raw) > 0 && json.Unmarshal(raw, &in) != nil {
 		return raw, true
+	}
+	if in == nil {
+		// "arguments": null decodes to a nil map.
+		in = map[string]any{}
 	}
 	in[target] = id
 	out, err := json.Marshal(in)

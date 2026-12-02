@@ -6,7 +6,9 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -543,12 +545,30 @@ func TestLimits(t *testing.T) {
 	defer cancel()
 	b := budgetFrom(ctx)
 	for i := range callMaxReads {
-		if first, ok := b.spendRead(); !ok || first != (i == 0) {
-			t.Fatalf("read %d: first=%v ok=%v", i, first, ok)
+		if !b.spendRead() {
+			t.Fatalf("read %d was refused", i)
 		}
 	}
-	if _, ok := b.spendRead(); ok {
+	if b.spendRead() {
 		t.Error("the read budget did not run out")
+	}
+}
+
+// One HTTP request can carry several calls, so each read must be charged on its own.
+func TestEveryReadIsCharged(t *testing.T) {
+	f := newFakeReads()
+	f.json("/info", `{}`)
+	srv := newTestServer(t, testConfig(t, func(c *config.MCPConfig) { c.RequestsPerMinute = 4 }), f)
+	one := `{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"beacon_get_server_info","arguments":{}}}`
+	batch := "[" + fmt.Sprintf(one, 1)
+	for i := 2; i <= 10; i++ {
+		batch += "," + fmt.Sprintf(one, i)
+	}
+	post(t, srv.URL, nil, batch+"]")
+	post(t, srv.URL, nil, fmt.Sprintf(one, 11))
+	post(t, srv.URL, nil, fmt.Sprintf(one, 12))
+	if f.count() > 3 {
+		t.Errorf("%d reads were served on a budget of 4 a minute", f.count())
 	}
 }
 
@@ -589,5 +609,110 @@ func TestEmptyReadIsAnEmptyAnswer(t *testing.T) {
 	env, res := call(t, connect(t, srv.URL, ""), "beacon_call_operation", map[string]any{"operation": "iatas.border", "parameters": map[string]any{"iata": "YOW"}})
 	if env.Status != "ok" || res.IsError || env.Data != nil {
 		t.Errorf("empty read: %q %v", env.Status, env.Data)
+	}
+}
+
+// The SDK runs handlers outside the router's recovery, so a panic must stop at the middleware.
+func TestForgedChoiceWithNullArgumentsDoesNotCrash(t *testing.T) {
+	f := newFakeReads()
+	srv := newTestServer(t, testConfig(t, nil), f)
+	resp, body := post(t, srv.URL, nil, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"beacon_get_node","arguments":null,"requestState":"node","inputResponses":{"choice":{"action":"accept","content":{"id":"`+nodeA+`"}}}}}`)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "not_found") {
+		t.Errorf("forged reply: %d %s", resp.StatusCode, body[:min(len(body), 200)])
+	}
+	// The server is still up.
+	if resp, _ := post(t, srv.URL, nil, `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`); resp.StatusCode != http.StatusOK {
+		t.Errorf("after the forged reply: %d", resp.StatusCode)
+	}
+}
+
+func TestHandlerPanicBecomesAnError(t *testing.T) {
+	s := &service{}
+	h := s.limitMiddleware(func(context.Context, string, sdk.Request) (sdk.Result, error) { panic("boom") })
+	res, err := h(context.Background(), "tools/call", nil)
+	if res != nil || err == nil || strings.Contains(err.Error(), "boom") {
+		t.Errorf("panic was not contained: %v %v", res, err)
+	}
+}
+
+func TestLongCursorSurvivesTheRoundTrip(t *testing.T) {
+	long := strings.Repeat("Ab0-", 125) // 500 characters, near the REST maximum
+	f := newFakeReads()
+	f.json("/routes/YOW/"+strings.Repeat("a", 32)+"/observations", `{"items":[{"id":1}],"hasMore":true,"nextPageCursor":"`+long+`","route":{"id":7}}`)
+	srv := newTestServer(t, testConfig(t, nil), f)
+	cs := connect(t, srv.URL, "")
+	args := map[string]any{"iata": "YOW", "pathKey": strings.Repeat("a", 32), "range": "168h"}
+	env, _ := call(t, cs, "beacon_get_route_evidence", args)
+	if env.Page == nil || env.Page.NextCursor == "" {
+		t.Fatalf("no cursor: %+v", env)
+	}
+	if q := f.last(t).URL.Query(); q.Get("range") != "168h" || q.Get("pageCursor") != "" {
+		t.Errorf("first page query: %v", q)
+	}
+	// The second page keeps the caller's arguments; the cursor alone carries the window.
+	args["cursor"] = env.Page.NextCursor
+	env, res := call(t, cs, "beacon_get_route_evidence", args)
+	if res.IsError {
+		t.Fatalf("second page: %+v", env.Error)
+	}
+	q := f.last(t).URL.Query()
+	if q.Get("pageCursor") != long || q.Has("range") || q.Has("since") || q.Has("until") {
+		t.Errorf("second page query: cursor intact=%v %v", q.Get("pageCursor") == long, q)
+	}
+}
+
+func TestFullLastPageOfMessagesHasNoNextPage(t *testing.T) {
+	f := newFakeReads()
+	f.json("/messages", `{"items":[`+strings.TrimSuffix(strings.Repeat(`{"id":5,"content":"hi"},`, 20), ",")+`],"hasMore":false}`)
+	srv := newTestServer(t, testConfig(t, nil), f)
+	env, _ := call(t, connect(t, srv.URL, ""), "beacon_search_messages", nil)
+	if len(env.Data.([]any)) != 20 || env.Page == nil || env.Page.HasMore || env.Page.NextCursor != "" {
+		t.Errorf("page: %+v", env.Page)
+	}
+}
+
+func TestFindEntityChecksThatAnIDExists(t *testing.T) {
+	f := newFakeReads()
+	srv := newTestServer(t, testConfig(t, nil), f)
+	cs := connect(t, srv.URL, "")
+	if env, _ := call(t, cs, "beacon_find_entity", map[string]any{"query": nodeA}); env.Status != "not_found" {
+		t.Errorf("an unknown ID was reported as %q", env.Status)
+	}
+	f.json("/observers/"+nodeA, `{"id":"`+nodeA+`","displayName":"Hill"}`)
+	env, _ := call(t, cs, "beacon_find_entity", map[string]any{"query": nodeA})
+	data, _ := env.Data.(map[string]any)
+	if env.Status != "ok" || data["nodes"] != nil || len(data["observers"].([]any)) != 1 {
+		t.Errorf("known observer ID: %q %v", env.Status, env.Data)
+	}
+}
+
+type deadlineRecorder struct {
+	http.ResponseWriter
+	deadlines int
+}
+
+func (d *deadlineRecorder) SetWriteDeadline(time.Time) error { d.deadlines++; return nil }
+
+func TestWritesRenewTheDeadline(t *testing.T) {
+	rec := &deadlineRecorder{ResponseWriter: httptest.NewRecorder()}
+	w := &deadlineWriter{ResponseWriter: rec, rc: http.NewResponseController(rec)}
+	_, _ = w.Write([]byte("a"))
+	_, _ = w.Write([]byte("b"))
+	if rec.deadlines != 2 {
+		t.Errorf("want a deadline per write, got %d", rec.deadlines)
+	}
+}
+
+func TestRateLimiterStopsTrackingNewClientsAtItsCap(t *testing.T) {
+	l := newRateLimiter()
+	for i := range maxRateClients {
+		l.windows[fmt.Sprint("c", i)] = &rateWindow{start: l.now()}
+	}
+	l.swept = l.now()
+	if _, ok := l.take("new", 10, 1); ok || len(l.windows) != maxRateClients {
+		t.Errorf("a new client was tracked past the cap (%d)", len(l.windows))
+	}
+	if _, ok := l.take("c1", 10, 1); !ok {
+		t.Error("a known client was refused")
 	}
 }
