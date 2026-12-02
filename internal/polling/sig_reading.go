@@ -40,11 +40,13 @@ var signedStatNames = map[string]bool{
 // before. One with it must hold exactly one reading and verify against the observer's key over
 //
 //	corescope-reading/v1|v|origin_id|timestamp|node_id|method|sampled_at|battery_mv|temperature_c x10|snr x10|
-//	  rssi|reply_hops|tag|packet_hash|lpp|stats
+//	  rssi|reply_hops|tag|packet_hash|lpp|stats|requested
 //
 // built from the fields as sent: ids and hex in lowercase, an absent field as the empty string, numbers as
-// integers, and stats as name=value sorted by name with last_snr x100. The shapes are checked first, so no field
-// can carry a separator and the line reads one way only.
+// integers, stats as name=value sorted by name with last_snr x100, and requested as 1 when the reading says
+// "requested": true. The shapes are checked first, so no field can carry a separator and the line reads one way
+// only. Poll firmware before 2026-12-01 signs the line without the requested part; a reading that does not carry
+// the flag is checked against that too.
 func checkReadingSignature(raw []byte, observer []byte) (bool, error) {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(raw, &top) != nil {
@@ -142,10 +144,23 @@ func checkReadingSignature(raw []byte, observer []byte) (bool, error) {
 		stats = strings.Join(pairs, ",")
 	}
 	parts = append(parts, stats)
-	if !ed25519.Verify(ed25519.PublicKey(observer), []byte(strings.Join(parts, "|")), sig) {
-		return bad()
+	requested := ""
+	if rawReq, has := r["requested"]; has {
+		if string(rawReq) != "true" {
+			return bad()
+		}
+		requested = "1"
 	}
-	return true, nil
+	line := strings.Join(parts, "|")
+	key := ed25519.PublicKey(observer)
+	if ed25519.Verify(key, []byte(line+"|"+requested), sig) {
+		return true, nil
+	}
+	// The line of the earlier poll firmware, which has no requested part.
+	if requested == "" && ed25519.Verify(key, []byte(line), sig) {
+		return true, nil
+	}
+	return bad()
 }
 
 // sigString reads a JSON string; null and anything else is not one.
