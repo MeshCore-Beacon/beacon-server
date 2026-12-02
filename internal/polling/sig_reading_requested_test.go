@@ -17,7 +17,22 @@ const (
 
 func TestReadingsSignedWithRequestedPartVerify(t *testing.T) {
 	for name, src := range map[string]string{"requested": firmwareRequestedTelemetry, "local": firmwareLocalStatus} {
-		if rs, err := ParseReadings([]byte(src)); err != nil || len(rs) != 1 || !rs[0].Signed {
+		rs, err := ParseReadings([]byte(src))
+		if err != nil || len(rs) != 1 || !rs[0].Signed {
+			t.Fatalf("%s: %v %+v", name, err, rs)
+		}
+		if got := rs[0].Requested; got == nil || *got != (name == "requested") {
+			t.Errorf("%s: requested %v", name, got)
+		}
+	}
+}
+
+// Firmware older than the flag and unsigned readings do not say, whatever an unsigned one carries.
+func TestRequestedIsUnknownWithoutTheSignedPart(t *testing.T) {
+	unsigned := editReading(t, firmwareRequestedTelemetry, func(top, _ map[string]any) { delete(top, "sig") })
+	for name, raw := range map[string][]byte{"old build": []byte(firmwareTelemetry), "unsigned": unsigned} {
+		rs, err := ParseReadings(raw)
+		if err != nil || len(rs) != 1 || rs[0].Requested != nil {
 			t.Errorf("%s: %v %+v", name, err, rs)
 		}
 	}

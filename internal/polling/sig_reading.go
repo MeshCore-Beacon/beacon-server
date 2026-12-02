@@ -36,8 +36,8 @@ var signedStatNames = map[string]bool{
 	"recv_errors": true, "err_events": true,
 }
 
-// checkReadingSignature reports whether a reading message is signed. One without "sig" is not, and is handled as
-// before. One with it must hold exactly one reading and verify against the observer's key over
+// checkReadingSignature reports whether a reading message is signed, and what it says of requested: nil when it is
+// unsigned or signed by firmware older than the flag. One without "sig" is not signed, and is handled as before. One with it must hold exactly one reading and verify against the observer's key over
 //
 //	corescope-reading/v1|v|origin_id|timestamp|node_id|method|sampled_at|battery_mv|temperature_c x10|snr x10|
 //	  rssi|reply_hops|tag|packet_hash|lpp|stats|requested
@@ -47,18 +47,18 @@ var signedStatNames = map[string]bool{
 // "requested": true. The shapes are checked first, so no field can carry a separator and the line reads one way
 // only. Poll firmware before 2026-12-01 signs the line without the requested part; a reading that does not carry
 // the flag is checked against that too.
-func checkReadingSignature(raw []byte, observer []byte) (bool, error) {
+func checkReadingSignature(raw []byte, observer []byte) (bool, *bool, error) {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(raw, &top) != nil {
-		return false, nil // not an object: the ordinary parse reports it
+		return false, nil, nil // not an object: the ordinary parse reports it
 	}
 	if _, has := top["sig"]; !has {
-		return false, nil
+		return false, nil, nil
 	}
+	bad := func() (bool, *bool, error) { return false, nil, ErrReadingSignature }
 	if hasDuplicateKeys(raw) {
-		return false, ErrReadingSignature
+		return bad()
 	}
-	bad := func() (bool, error) { return false, ErrReadingSignature }
 	sigHex, ok := sigString(top["sig"])
 	sig, err := hex.DecodeString(sigHex)
 	if !ok || err != nil || len(sig) != ed25519.SignatureSize {
@@ -154,11 +154,12 @@ func checkReadingSignature(raw []byte, observer []byte) (bool, error) {
 	line := strings.Join(parts, "|")
 	key := ed25519.PublicKey(observer)
 	if ed25519.Verify(key, []byte(line+"|"+requested), sig) {
-		return true, nil
+		said := requested == "1"
+		return true, &said, nil
 	}
 	// The line of the earlier poll firmware, which has no requested part.
 	if requested == "" && ed25519.Verify(key, []byte(line), sig) {
-		return true, nil
+		return true, nil, nil
 	}
 	return bad()
 }

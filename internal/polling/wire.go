@@ -76,8 +76,11 @@ type Reading struct {
 	PollRSSI *int
 	// Signed is true when the message carried a signature by the observer's key and it checked out.
 	Signed bool
-	Stats  Stats
-	LPP    []byte
+	// Requested is what a signed reading says of its target: polled on a request (true) or as the operator's own
+	// (false). Nil when it does not say: unsigned, or signed by firmware older than the flag.
+	Requested *bool
+	Stats     Stats
+	LPP       []byte
 	// Sensors is what the LPP's sensor channels carried; nil when it carried none.
 	Sensors    []Sensor
 	PacketHash []byte
@@ -350,7 +353,7 @@ func ParseReadings(raw []byte) ([]Reading, error) {
 	if len(w.Readings) == 0 || len(w.Readings) > maxReadings {
 		return nil, errors.New("readings: bad entry count")
 	}
-	signed, err := checkReadingSignature(raw, obs)
+	signed, requested, err := checkReadingSignature(raw, obs)
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +364,7 @@ func ParseReadings(raw []byte) ([]Reading, error) {
 		if err != nil {
 			return nil, err
 		}
-		r.Signed = signed
+		r.Signed, r.Requested = signed, requested
 		out = append(out, r)
 	}
 	return out, nil

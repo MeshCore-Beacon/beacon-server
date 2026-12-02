@@ -482,6 +482,9 @@ type NodePollerTarget struct {
 	LatestReadingRssi *int `json:"latestReadingRssi"`
 	// LatestReadingSigned is true when that reading carried the poller's signature and it checked out.
 	LatestReadingSigned bool `json:"latestReadingSigned"`
+	// LatestReadingRequested is what that reading, when signed, says of the repeater: polled on a request (true) or
+	// as the poller's own (false). Null when it does not say: no reading, unsigned, or firmware older than the flag.
+	LatestReadingRequested *bool `json:"latestReadingRequested"`
 }
 
 // NodePoller is what a node polls as an observer. Claim is null when the node has no polling claim; Targets then

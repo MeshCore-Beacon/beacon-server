@@ -33,7 +33,7 @@ func TestGetNodePoller_Shape(t *testing.T) {
 	at := int64(1795799000000)
 	name, rank := "Ridge", 0
 	claimed, evidence := float32(9.5), float32(8.1)
-	rssi := -87
+	rssi, requested := -87, true
 	keyA, keyB := strings.Repeat("0a", 32), strings.Repeat("0b", 32)
 	sr := stubReader{getNodePoller: func(context.Context, uuid.UUID) (*api.NodePoller, error) {
 		return &api.NodePoller{
@@ -43,7 +43,7 @@ func TestGetNodePoller_Shape(t *testing.T) {
 			Targets: []api.NodePollerTarget{
 				{NodeID: &node, PublicKey: keyA, Name: &name, Role: "poller", Rank: &rank, State: "ok",
 					LastAttempt: &at, LastOk: &at, ClaimedSnr: &claimed, EvidenceSnr: &evidence, EvidenceCount: 14, LatestReadingAt: &at,
-					LatestReadingRssi: &rssi, LatestReadingSigned: true},
+					LatestReadingRssi: &rssi, LatestReadingSigned: true, LatestReadingRequested: &requested},
 				{PublicKey: keyB, Requested: true, Role: "unassigned", State: "login_failed", Misses: 3},
 			},
 		}, nil
@@ -53,10 +53,10 @@ func TestGetNodePoller_Shape(t *testing.T) {
 		`"slots":{"max":8,"used":2,"own":1,"requested":1,"free":3}},"readings24h":212,"foreignReadings24h":0,"targets":[` +
 		`{"nodeId":"` + node.String() + `","publicKey":"` + keyA + `","name":"Ridge","requested":false,"role":"poller","rank":0,` +
 		`"state":"ok","misses":0,"lastAttempt":1795799000000,"lastOk":1795799000000,"claimedSnr":9.5,"evidenceSnr":8.1,` +
-		`"evidenceCount":14,"latestReadingAt":1795799000000,"latestReadingRssi":-87,"latestReadingSigned":true},` +
+		`"evidenceCount":14,"latestReadingAt":1795799000000,"latestReadingRssi":-87,"latestReadingSigned":true,"latestReadingRequested":true},` +
 		`{"nodeId":null,"publicKey":"` + keyB + `","name":null,"requested":true,"role":"unassigned","rank":null,` +
 		`"state":"login_failed","misses":3,"lastAttempt":null,"lastOk":null,"claimedSnr":null,"evidenceSnr":null,` +
-		`"evidenceCount":0,"latestReadingAt":null,"latestReadingRssi":null,"latestReadingSigned":false}]}`
+		`"evidenceCount":0,"latestReadingAt":null,"latestReadingRssi":null,"latestReadingSigned":false,"latestReadingRequested":null}]}`
 	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != want {
 		t.Fatalf("%d %s\nwant %s", w.Code, w.Body, want)
 	}
@@ -87,7 +87,7 @@ func TestGetNodePoller_LocalShape(t *testing.T) {
 	want := `{"claim":null,"readings24h":4,"foreignReadings24h":4,"targets":[` +
 		`{"nodeId":"` + node.String() + `","publicKey":"` + key + `","name":"Ridge","requested":false,"role":"unassigned","rank":null,` +
 		`"state":"","misses":0,"lastAttempt":null,"lastOk":null,"claimedSnr":null,"evidenceSnr":null,` +
-		`"evidenceCount":0,"latestReadingAt":1795799000000,"latestReadingRssi":-91,"latestReadingSigned":false}]}`
+		`"evidenceCount":0,"latestReadingAt":1795799000000,"latestReadingRssi":-91,"latestReadingSigned":false,"latestReadingRequested":null}]}`
 	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != want {
 		t.Fatalf("%d %s\nwant %s", w.Code, w.Body, want)
 	}

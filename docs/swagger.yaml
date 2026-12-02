@@ -1311,6 +1311,11 @@ definitions:
       latestReadingAt:
         description: newest reading this poller delivered, epoch ms
         type: integer
+      latestReadingRequested:
+        description: |-
+          LatestReadingRequested is what that reading, when signed, says of the repeater: polled on a request (true) or
+          as the poller's own (false). Null when it does not say: no reading, unsigned, or firmware older than the flag.
+        type: boolean
       latestReadingRssi:
         description: |-
           LatestReadingRssi is how strongly the poller heard the repeater's reply for that reading, in dBm. Null when

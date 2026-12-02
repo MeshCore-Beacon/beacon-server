@@ -216,6 +216,29 @@ func TestRepeaterReadingDedupPostgres(t *testing.T) {
 	}
 }
 
+// What a signed reading says of requested is stored as said, and as NULL when it does not say.
+func TestRepeaterReadingStoresRequestedPostgres(t *testing.T) {
+	ctx, pool, s := pollStore(t)
+	o := pollKey(1)
+	id := pollObserver(t, ctx, s, o)
+	at := time.Now().UTC().Truncate(time.Second)
+	yes, no := true, false
+	for target, said := range map[byte]*bool{0xA: &yes, 0xB: &no, 0xC: nil} {
+		r := pollReading(o, target, "status", at, nil)
+		r.Signed, r.Requested = said != nil, said
+		if ok, err := s.InsertRepeaterReading(ctx, r, id, at); err != nil || !ok {
+			t.Fatal(target, ok, err)
+		}
+		var got *bool
+		if err := pool.QueryRow(ctx, `SELECT requested FROM repeater_readings WHERE target_public_key = $1`, pollKey(target)).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if (got == nil) != (said == nil) || (got != nil && *got != *said) {
+			t.Errorf("target %x: stored %v, said %v", target, got, said)
+		}
+	}
+}
+
 func TestRepeaterReadingWithoutTagUsesSampledAtPostgres(t *testing.T) {
 	ctx, pool, s := pollStore(t)
 	o := pollKey(1)
@@ -1672,7 +1695,8 @@ func TestNodePollerPostgres(t *testing.T) {
 	oldE := now.Add(-26 * time.Hour)
 	reading(0xE, obs, obsID, oldE, oldE, 5, false)
 	// The newest reading is the one whose reply signal and signature the view reports.
-	if _, err := pool.Exec(ctx, `UPDATE repeater_readings SET poll_rssi = CASE tag WHEN 2 THEN -87 ELSE -50 END, signed = (tag = 2)
+	if _, err := pool.Exec(ctx, `UPDATE repeater_readings SET poll_rssi = CASE tag WHEN 2 THEN -87 ELSE -50 END, signed = (tag = 2),
+		requested = CASE tag WHEN 2 THEN true END
 		WHERE target_public_key = $1 AND observer_public_key = $2 AND tag IN (1, 2)`, pollKey(0xA), obs); err != nil {
 		t.Fatal(err)
 	}
@@ -1718,7 +1742,8 @@ func TestNodePollerPostgres(t *testing.T) {
 		a.LastAttempt == nil || *a.LastAttempt != attempt.UnixMilli() || a.LastOk == nil || *a.LastOk != ok.UnixMilli() ||
 		a.ClaimedSnr == nil || *a.ClaimedSnr != 9.5 || a.EvidenceSnr == nil || *a.EvidenceSnr != 8.25 || a.EvidenceCount != 14 ||
 		a.LatestReadingAt == nil || *a.LatestReadingAt != newestA.UnixMilli() ||
-		a.LatestReadingRssi == nil || *a.LatestReadingRssi != -87 || !a.LatestReadingSigned {
+		a.LatestReadingRssi == nil || *a.LatestReadingRssi != -87 || !a.LatestReadingSigned ||
+		a.LatestReadingRequested == nil || !*a.LatestReadingRequested {
 		t.Errorf("poller row = %+v", a)
 	}
 	if !b.Requested || b.Misses != 2 || b.LastAttempt == nil || b.LastOk != nil || b.ClaimedSnr != nil || b.EvidenceSnr != nil ||
@@ -1729,7 +1754,7 @@ func TestNodePollerPostgres(t *testing.T) {
 		t.Errorf("empty-name row = %+v", d)
 	}
 	if e.NodeID != nil || e.Name != nil || e.Rank != nil || e.EvidenceCount != 0 || e.LatestReadingAt == nil || *e.LatestReadingAt != oldE.UnixMilli() ||
-		e.LatestReadingRssi != nil || e.LatestReadingSigned {
+		e.LatestReadingRssi != nil || e.LatestReadingSigned || e.LatestReadingRequested != nil {
 		t.Errorf("row without a node = %+v", e)
 	}
 

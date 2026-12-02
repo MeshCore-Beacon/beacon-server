@@ -353,7 +353,7 @@ func storeReading(ctx context.Context, q *sqlc.Queries, r polling.Reading, obser
 		SampledAt: ts(r.SampledAt), ReceivedAt: ts(receivedAt),
 		Method: r.Method, Tag: tag,
 		BatteryMv: ptrConv(r.BatteryMV, i32), TemperatureC: ptrConv(r.TemperatureC, f32), PollSnr: ptrConv(r.PollSNR, f32),
-		PollRssi: ptrConv(r.PollRSSI, func(v int) int16 { return int16(v) }), Signed: r.Signed,
+		PollRssi: ptrConv(r.PollRSSI, func(v int) int16 { return int16(v) }), Signed: r.Signed, Requested: r.Requested,
 		UptimeSecs: st.UptimeSecs, PacketsRecv: st.PacketsRecv, PacketsSent: st.PacketsSent,
 		RecvFlood: st.RecvFlood, RecvDirect: st.RecvDirect, SentFlood: st.SentFlood, SentDirect: st.SentDirect,
 		TxAirSecs: st.TxAirSecs, RxAirSecs: st.RxAirSecs, RecvErrors: st.RecvErrors,
@@ -998,7 +998,7 @@ func (s *Store) GetNodePoller(ctx context.Context, nodeID uuid.UUID) (*api.NodeP
 			LastAttempt: epochMs(r.LastAttempt), LastOk: epochMs(r.LastOk),
 			ClaimedSnr: r.ClaimedSnr, EvidenceSnr: r.EvidenceSnr, EvidenceCount: int(r.EvidenceCount),
 			LatestReadingAt: epochMs(r.LatestReadingAt), LatestReadingRssi: ptrConv(r.LatestReadingRssi, func(v int16) int { return int(v) }),
-			LatestReadingSigned: r.LatestReadingSigned,
+			LatestReadingSigned: r.LatestReadingSigned, LatestReadingRequested: r.LatestReadingRequested,
 		}
 		if r.State != nil {
 			t.State = *r.State
@@ -1080,7 +1080,7 @@ func (s *Store) foreignPoller(ctx context.Context, key []byte, out *api.NodePoll
 			continue
 		}
 		t := api.NodePollerTarget{PublicKey: hex.EncodeToString(r.TargetPublicKey), Role: "unassigned", LatestReadingAt: epochMs(r.LatestReadingAt),
-			LatestReadingRssi: ptrConv(r.LatestReadingRssi, func(v int16) int { return int(v) }), LatestReadingSigned: r.LatestReadingSigned}
+			LatestReadingRssi: ptrConv(r.LatestReadingRssi, func(v int16) int { return int(v) }), LatestReadingSigned: r.LatestReadingSigned, LatestReadingRequested: r.LatestReadingRequested}
 		if r.State != nil {
 			t.State = *r.State
 		}
@@ -1123,7 +1123,7 @@ func (s *Store) localPollerTargets(ctx context.Context, key []byte, out *api.Nod
 	}
 	for _, r := range rows {
 		t := api.NodePollerTarget{PublicKey: hex.EncodeToString(r.TargetPublicKey), Role: "unassigned", LatestReadingAt: epochMs(r.LatestReadingAt),
-			LatestReadingRssi: ptrConv(r.LatestReadingRssi, func(v int16) int { return int(v) }), LatestReadingSigned: r.LatestReadingSigned}
+			LatestReadingRssi: ptrConv(r.LatestReadingRssi, func(v int16) int { return int(v) }), LatestReadingSigned: r.LatestReadingSigned, LatestReadingRequested: r.LatestReadingRequested}
 		if r.NodeID.Valid {
 			id := uuid.UUID(r.NodeID.Bytes)
 			t.NodeID = &id
