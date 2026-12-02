@@ -202,3 +202,14 @@ func TestCompletionForAnIATAResource(t *testing.T) {
 		t.Errorf("node id completion should be empty: %v %v", res, err)
 	}
 }
+
+func TestAreaListSaysWhenItIsCut(t *testing.T) {
+	f := newFakeReads()
+	f.json("/iatas", "["+strings.TrimSuffix(strings.Repeat(`{"iata":"AAA"},`, maxAreas+5), ",")+"]")
+	f.json("/regions", `[{"slug":"east"}]`)
+	srv := newTestServer(t, testConfig(t, nil), f)
+	env, res := call(t, connect(t, srv.URL, ""), "beacon_list_areas", nil)
+	if res.IsError || len(env.Data.(map[string]any)["iatas"].([]any)) != maxAreas || len(env.Notes) != 1 || !strings.Contains(env.Notes[0], "1005 iatas") {
+		t.Errorf("status %q notes %v", env.Status, env.Notes)
+	}
+}

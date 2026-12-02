@@ -10,6 +10,9 @@ import (
 	"time"
 )
 
+// maxAreas bounds the area list. A server that imports a full airport catalogue has several hundred.
+const maxAreas = 1000
+
 func networkTools() []*tool {
 	return []*tool{
 		{
@@ -50,6 +53,7 @@ func networkTools() []*tool {
 			args: []arg{argDetail},
 			run: func(ctx context.Context, s *service, a args) (*envelope, error) {
 				out := map[string]any{}
+				var notes []string
 				for key, path := range map[string]string{"iatas": "/iatas", "regions": "/regions"} {
 					raw, err := s.get(ctx, path, nil)
 					if err != nil {
@@ -59,10 +63,13 @@ func networkTools() []*tool {
 					if err != nil {
 						return nil, err
 					}
-					list, _ := truncateList(sh.value, 300)
+					list, page := truncateList(sh.value, maxAreas)
+					if page != nil {
+						notes = append(notes, "Only the first "+strconv.Itoa(maxAreas)+" of "+strconv.Itoa(count(sh.value))+" "+key+" are listed.")
+					}
 					out[key] = list
 				}
-				return &envelope{Data: out, Summary: strconv.Itoa(count(out["iatas"])) + " IATA area(s) and " + strconv.Itoa(count(out["regions"])) + " region(s)."}, nil
+				return &envelope{Data: out, Notes: notes, Summary: strconv.Itoa(count(out["iatas"])) + " IATA area(s) and " + strconv.Itoa(count(out["regions"])) + " region(s)."}, nil
 			},
 		},
 		{
