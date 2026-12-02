@@ -715,15 +715,23 @@ func TestFullRateTableUsesASharedOverflowBudget(t *testing.T) {
 	if _, ok := l.take("ip:known", 10, 1); ok {
 		t.Error("a spent window got a fresh budget when the table filled")
 	}
-	// New addresses are served from one shared budget, then refused; none gets its own window.
+	// New addresses from one network are served from that network's shared budget, then refused;
+	// none gets its own window.
 	served := 0
 	for i := range 10*overflowShare + 5 {
-		if _, ok := l.take(fmt.Sprint("ip:new", i), 10, 1); ok {
+		if _, ok := l.take(fmt.Sprintf("ip:2001:db8:%x::", i), 10, 1); ok {
 			served++
 		}
 	}
 	if served != 10*overflowShare || len(l.windows) != size+1 {
 		t.Errorf("overflow served %d, table grew by %d", served, len(l.windows)-size)
+	}
+	// Another network is not affected by that one running out.
+	if overflowBucket("ip:198.51.100.7") == overflowBucket("ip:2001:db8::1") {
+		t.Skip("the two test networks hash to one bucket")
+	}
+	if _, ok := l.take("ip:198.51.100.7", 10, 1); !ok {
+		t.Error("an address on another network was refused")
 	}
 	// A keyed caller is always tracked on its own.
 	if _, ok := l.take("key:bot", 10, 1); !ok || l.windows["key:bot"] == nil {

@@ -5,6 +5,9 @@ package mcp
 
 import (
 	"context"
+	"hash/fnv"
+	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,10 +29,28 @@ type rateWindow struct {
 
 const (
 	maxRateClients = 100000
-	overflowClient = "overflow"
-	// overflowShare is how many clients' worth of budget untracked addresses share.
-	overflowShare = 20
+	// overflowShare is how many clients' worth of budget one overflow bucket holds.
+	overflowShare   = 20
+	overflowBuckets = 256
 )
+
+// overflowBucket maps a client to one of a fixed number of shared windows by its network: the /16
+// of an IPv4 address, the /32 of an IPv6 one.
+func overflowBucket(client string) string {
+	prefix := client
+	if addr, err := netip.ParseAddr(strings.TrimPrefix(client, "ip:")); err == nil {
+		bits := 32
+		if addr.Unmap().Is4() {
+			bits = 16
+		}
+		if p, err := addr.Unmap().Prefix(bits); err == nil {
+			prefix = p.String()
+		}
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(prefix))
+	return "overflow:" + strconv.Itoa(int(h.Sum32()%overflowBuckets))
+}
 
 func newRateLimiter() *rateLimiter {
 	return &rateLimiter{now: time.Now, windows: map[string]*rateWindow{}}
@@ -52,9 +73,10 @@ func (l *rateLimiter) take(client string, perMinute, cost int) (retryAfter int, 
 	if w == nil || now.Sub(w.start) >= time.Minute {
 		if w == nil && len(l.windows) >= maxRateClients && !strings.HasPrefix(client, "key:") {
 			// Too many addresses to track this minute. Windows already charged stay as they are.
-			// Addresses with no window share one overflow budget until the sweep frees room: a
-			// sender with a large address range cannot lock others out, nor mint itself new budgets.
-			client, perMinute = overflowClient, perMinute*overflowShare
+			// Addresses with no window share an overflow budget with their network neighbours
+			// until the sweep frees room, so a sender with a large address range uses up its own
+			// bucket: it cannot lock others out, nor mint itself new budgets.
+			client, perMinute = overflowBucket(client), perMinute*overflowShare
 			w = l.windows[client]
 		}
 	}
