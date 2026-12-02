@@ -60,6 +60,7 @@ type Config struct {
 	Alerts      AlertsConfig          `yaml:"alerts"`
 	Display     DisplayConfig         `yaml:"display"`
 	Atlas       AtlasConfig           `yaml:"atlas"`
+	MCP         MCPConfig             `yaml:"mcp"`
 }
 
 // ReadModelsConfig switches serving pages from each read model and paces their one-off backfills.
@@ -597,6 +598,9 @@ func Load(path string) (*Config, error) {
 	if value, set := os.LookupEnv("MESHMAPPER_API_KEY"); set {
 		cfg.MeshMapper.APIKey = value
 	}
+	if err := cfg.MCP.applyEnvKeys(os.Getenv("BEACON_MCP_KEYS")); err != nil {
+		return nil, err
+	}
 	cfg.MeshMapper.APIKey = strings.TrimSpace(cfg.MeshMapper.APIKey)
 	if err := cfg.validateAPIKey(); err != nil {
 		return nil, err
@@ -673,6 +677,9 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	if _, err := cfg.Atlas.Resolve(); err != nil {
+		return nil, err
+	}
+	if _, err := cfg.MCP.Resolve(); err != nil {
 		return nil, err
 	}
 	if _, err := cfg.Accounts.Resolve(""); err != nil {

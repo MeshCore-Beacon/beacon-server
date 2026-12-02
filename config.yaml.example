@@ -271,6 +271,31 @@ display:
 atlas:
   limit: 20
 
+# MCP endpoint at /mcp: lets AI assistants read this server's public data through the Model Context
+# Protocol. Read-only; it serves the same data as the public REST API and nothing else.
+# Off by default. Your reverse proxy must forward /mcp to this server (see the deployment docs).
+#   - no keys:  public, anyone can connect
+#   - any keys: private, every request needs "Authorization: Bearer <key>"
+#mcp:
+#  enabled: false
+#  # Named callers. A key is at least 32 characters, e.g. from: openssl rand -hex 32
+#  # Keys can also come from BEACON_MCP_KEYS in .env as name:key,name:key.
+#  keys:
+#    - name: my-bot
+#      key: ""
+#      requests_per_minute: 600   # optional, counted per key
+#  requests_per_minute: 60        # per client address (per key when a key has none of its own)
+#  max_concurrent: 16             # requests running at once, all clients
+#  max_concurrent_per_client: 4
+#  allowed_origins: []            # extra browser origins, e.g. https://tools.example.org
+#  subscriptions:
+#    enabled: true                # live "this node or observer changed" notices
+#    traffic: false               # also packets and channels; busy servers see a lot of these
+#    max_streams: 64
+#    max_streams_per_client: 4
+#    max_duration: 30m
+#    debounce: 500ms
+
 telemetry:
   retention: 744h   # 31 days
   # How often an observer's status is stored as a snapshot (default 15m). Observers report

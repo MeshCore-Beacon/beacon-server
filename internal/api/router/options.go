@@ -68,4 +68,7 @@ type Options struct {
 	MeMounts []handlers.MeMount
 	// APIPlanLayout is reported in the admin config's guards view.
 	APIPlanLayout string
+	// MCP serves /mcp when Enabled. MCPWebURL is the web app's base URL for links in results; empty adds none.
+	MCP       config.ResolvedMCP
+	MCPWebURL string
 }
