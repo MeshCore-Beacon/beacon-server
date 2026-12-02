@@ -703,17 +703,30 @@ func TestWritesRenewTheDeadline(t *testing.T) {
 	}
 }
 
-func TestFullRateTableResetsWithoutLockingAnyoneOut(t *testing.T) {
+func TestFullRateTableUsesASharedOverflowBudget(t *testing.T) {
 	l := newRateLimiter()
-	l.windows["key:bot"] = &rateWindow{start: l.now(), used: 7}
+	l.windows["ip:known"] = &rateWindow{start: l.now(), used: 10}
 	for i := range maxRateClients {
 		l.windows[fmt.Sprint("ip:", i)] = &rateWindow{start: l.now()}
 	}
 	l.swept = l.now()
-	if _, ok := l.take("ip:new", 10, 1); !ok {
-		t.Error("a new client was refused because the table was full")
+	size := len(l.windows)
+	// A charged window is not reset.
+	if _, ok := l.take("ip:known", 10, 1); ok {
+		t.Error("a spent window got a fresh budget when the table filled")
 	}
-	if len(l.windows) != 2 || l.windows["key:bot"].used != 7 {
-		t.Errorf("after the reset: %d windows, key window %+v", len(l.windows), l.windows["key:bot"])
+	// New addresses are served from one shared budget, then refused; none gets its own window.
+	served := 0
+	for i := range 10*overflowShare + 5 {
+		if _, ok := l.take(fmt.Sprint("ip:new", i), 10, 1); ok {
+			served++
+		}
+	}
+	if served != 10*overflowShare || len(l.windows) != size+1 {
+		t.Errorf("overflow served %d, table grew by %d", served, len(l.windows)-size)
+	}
+	// A keyed caller is always tracked on its own.
+	if _, ok := l.take("key:bot", 10, 1); !ok || l.windows["key:bot"] == nil {
+		t.Error("a keyed caller was caught by the overflow")
 	}
 }

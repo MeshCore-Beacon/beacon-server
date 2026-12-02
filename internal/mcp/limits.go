@@ -24,7 +24,12 @@ type rateWindow struct {
 	used  int
 }
 
-const maxRateClients = 100000
+const (
+	maxRateClients = 100000
+	overflowClient = "overflow"
+	// overflowShare is how many clients' worth of budget untracked addresses share.
+	overflowShare = 20
+)
 
 func newRateLimiter() *rateLimiter {
 	return &rateLimiter{now: time.Now, windows: map[string]*rateWindow{}}
@@ -45,16 +50,15 @@ func (l *rateLimiter) take(client string, perMinute, cost int) (retryAfter int, 
 	}
 	w := l.windows[client]
 	if w == nil || now.Sub(w.start) >= time.Minute {
-		if w == nil && len(l.windows) >= maxRateClients {
-			// Too many addresses to track. Refusing newcomers would let one sender with a large
-			// address range lock everyone else out, so forget the address windows and start over;
-			// keyed callers keep theirs. The concurrency gate still bounds the work.
-			for k := range l.windows {
-				if !strings.HasPrefix(k, "key:") {
-					delete(l.windows, k)
-				}
-			}
+		if w == nil && len(l.windows) >= maxRateClients && !strings.HasPrefix(client, "key:") {
+			// Too many addresses to track this minute. Windows already charged stay as they are.
+			// Addresses with no window share one overflow budget until the sweep frees room: a
+			// sender with a large address range cannot lock others out, nor mint itself new budgets.
+			client, perMinute = overflowClient, perMinute*overflowShare
+			w = l.windows[client]
 		}
+	}
+	if w == nil || now.Sub(w.start) >= time.Minute {
 		w = &rateWindow{start: now}
 		l.windows[client] = w
 	}
