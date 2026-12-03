@@ -68,6 +68,7 @@ var Catalog = map[string]string{
 	"regions.list":             "/regions",
 	"regions.get":              "/regions/{regionId}",
 	"routes.list":              "/routes",
+	"routes.carriers":          "/routes/carriers",
 	"routes.cross":             "/routes/cross",
 	"routes.search":            "/routes/search",
 	"routes.evidence":          "/routes/{iata}/{pathKey}/observations",

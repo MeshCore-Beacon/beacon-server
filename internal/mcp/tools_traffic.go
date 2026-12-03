@@ -308,6 +308,71 @@ func trafficTools() []*tool {
 			},
 		},
 		{
+			name: "beacon_list_area_carriers", title: "Relays between two areas",
+			desc: "Which relays carry traffic from one area to another, e.g. across a mountain range: the relays on the paths of flood adverts sent on the from side and heard on the to side, with each one's share of the crossings and place on the path (0 by the sender, 1 by the observer). It shows what carried traffic, not what would work if a relay failed.",
+			args: []arg{
+				{name: "from", kind: "string", required: true, desc: "IATA code the traffic comes from, or up to 10 with commas."},
+				{name: "to", kind: "string", required: true, desc: "IATA code whose observers heard it, or up to 10."},
+				{name: "hours", kind: "integer", min: 1, max: 72, desc: "Hours back, 1-72. Default 24."},
+				{name: "limit", kind: "integer", min: 1, max: 30, desc: "Relays to return, 1-30. Default 15."}},
+			run: func(ctx context.Context, s *service, a args) (*envelope, error) {
+				side := func(name string) (string, error) {
+					var codes []string
+					for _, part := range strings.Split(a.str(name), ",") {
+						if code := strings.ToUpper(strings.TrimSpace(part)); code != "" {
+							if !iataCode.MatchString(code) {
+								return "", errInvalid("%q is not an IATA code.", part)
+							}
+							codes = append(codes, code)
+						}
+					}
+					if len(codes) == 0 || len(codes) > 10 {
+						return "", errInvalid("%s takes 1 to 10 IATA codes.", name)
+					}
+					return strings.Join(codes, ","), nil
+				}
+				from, err := side("from")
+				if err != nil {
+					return nil, err
+				}
+				to, err := side("to")
+				if err != nil {
+					return nil, err
+				}
+				hours := a.integer("hours", 24)
+				q := url.Values{"fromIata": {from}, "toIata": {to}, "hours": {strconv.Itoa(hours)}, "limit": {strconv.Itoa(a.integer("limit", 15))}}
+				raw, err := s.get(ctx, "/routes/carriers", q)
+				if err != nil {
+					return nil, err
+				}
+				sh, err := shape(raw, true)
+				if err != nil {
+					return nil, err
+				}
+				env := &envelope{Data: sh.value, Scope: map[string]any{"from": from, "to": to, "hours": hours}, Notes: []string{untrustedNote,
+					"A relay is named by a short path hash that several relays can share: exact and likely matches name one relay, ambiguous ones list candidates and none of them may be right."}}
+				data, _ := sh.value.(map[string]any)
+				num := func(v any) float64 {
+					n, _ := v.(json.Number)
+					f, _ := n.Float64()
+					return f
+				}
+				packets := num(data["packets"])
+				carriers, _ := data["carriers"].([]any)
+				switch {
+				case packets == 0:
+					env.Summary = "No advert sent on the from side was heard on the to side in the window."
+				case len(carriers) == 0:
+					env.Summary = strconv.Itoa(int(packets)) + " advert(s) crossed, but no relay on their paths could be read."
+				default:
+					top, _ := carriers[0].(map[string]any)
+					share := num(top["share"])
+					env.Summary = strconv.Itoa(int(packets)) + " advert(s) crossed in " + strconv.Itoa(hours) + " hours; the busiest relay was on " + strconv.Itoa(int(share*100+0.5)) + "% of them."
+				}
+				return env, nil
+			},
+		},
+		{
 			name: "beacon_get_route_evidence", title: "Route evidence",
 			desc: "The stored reports behind one saved route: which packets followed that exact hop sequence, when, and which observers heard them. Take iata and pathKey from a beacon_search_routes row.",
 			args: []arg{

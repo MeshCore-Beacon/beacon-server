@@ -454,6 +454,13 @@ type Querier interface {
 	ListAllChannelMessagesPlainScoped(ctx context.Context, arg ListAllChannelMessagesPlainScopedParams) ([]ListAllChannelMessagesPlainScopedRow, error)
 	// Every channel with since, optionally by scope (no sites): a walk by id.
 	ListAllChannelMessagesSince(ctx context.Context, arg ListAllChannelMessagesSinceParams) ([]ListAllChannelMessagesSinceRow, error)
+	// Paths of flood adverts heard in the "to" areas, with where each sender says it is. The caller keeps the
+	// senders that sit on the "from" side and tallies the hops.
+	ListAreaCarrierPaths(ctx context.Context, arg ListAreaCarrierPathsParams) ([]ListAreaCarrierPathsRow, error)
+	// Where the observers last heard in the areas are, for an area with no position of its own.
+	ListAreaObserverPositions(ctx context.Context, arg ListAreaObserverPositionsParams) ([]ListAreaObserverPositionsRow, error)
+	// Relays known in the areas whose key starts with one of the bytes.
+	ListCarrierCandidates(ctx context.Context, arg ListCarrierCandidatesParams) ([]ListCarrierCandidatesRow, error)
 	ListChannelCatalogues(ctx context.Context) ([]MeshmapperChannelCatalogue, error)
 	// Every channel key and its id, preloaded at boot for the ingest write-through.
 	ListChannelIDs(ctx context.Context) ([]ListChannelIDsRow, error)
@@ -496,6 +503,7 @@ type Querier interface {
 	// newest reading it delivered for the target. An observer without a row is left out.
 	ListForeignReporters(ctx context.Context, arg ListForeignReportersParams) ([]ListForeignReportersRow, error)
 	ListHeardIATAs(ctx context.Context) ([]string, error)
+	ListIATACentres(ctx context.Context, iatas []string) ([]ListIATACentresRow, error)
 	ListIATAs(ctx context.Context) ([]IataCode, error)
 	// iata as a range keeps it in the pathkeys, so only idx_known_routes_iata_keyset returns rows in
 	// order; with = a generic plan may walk the global keyset. No cursor: NULL ts and id 0.

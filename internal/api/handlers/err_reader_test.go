@@ -241,3 +241,7 @@ func (e errReader) GetNodeNeighbors(ctx context.Context, nodeID uuid.UUID) (v []
 func (e errReader) SearchCrossIATARoutes(ctx context.Context, q api.CrossRouteSearch) (v []api.CrossIATARoute, err error) {
 	return v, e.err
 }
+
+func (e errReader) ListAreaCarriers(ctx context.Context, q api.AreaCarrierQuery) (*api.AreaCarriers, error) {
+	return nil, e.err
+}

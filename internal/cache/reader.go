@@ -427,6 +427,11 @@ func (cr *CachedReader) SearchCrossIATARoutes(ctx context.Context, q api.CrossRo
 	return cr.inner.SearchCrossIATARoutes(ctx, q)
 }
 
+// ListAreaCarriers implements [api.Reader]. Passed through: the window moves with the clock.
+func (cr *CachedReader) ListAreaCarriers(ctx context.Context, q api.AreaCarrierQuery) (*api.AreaCarriers, error) {
+	return cr.inner.ListAreaCarriers(ctx, q)
+}
+
 // ListTraceTags implements [api.Reader].
 func (cr *CachedReader) ListTraceTags(ctx context.Context, iatas []string, scope, traceType string, since, until time.Time, cursor time.Time, cursorTag string, limit int32) ([]api.TraceTagSummary, error) {
 	return cr.inner.ListTraceTags(ctx, iatas, scope, traceType, since, until, cursor, cursorTag, limit)

@@ -6166,6 +6166,72 @@
                 }
             }
         },
+        "/routes/carriers": {
+            "get": {
+                "description": "Ranks the relays on the paths of flood adverts sent on the \"from\" side and heard by\nobservers on the \"to\" side. A sender is on the \"from\" side when its position is nearer\nto one of those areas than to any \"to\" area. It shows what carried traffic in the\nwindow, not what would work if a relay failed.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Routes"
+                ],
+                "summary": "Relays that carry traffic from one area to another",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "IATA codes the traffic comes from, comma-separated (1-10)",
+                        "name": "fromIata",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "IATA codes whose observers heard it, comma-separated (1-10)",
+                        "name": "toIata",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Hours to look back, 1-72 (default 24)",
+                        "name": "hours",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Relays to return, 1-30 (default 15)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarriers"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api_handlers.APIError"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api_handlers.APIError"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api_handlers.APIError"
+                        }
+                    }
+                }
+            }
+        },
         "/routes/cross": {
             "get": {
                 "description": "Pass iatas (comma-separated, optional; omitted searches every IATA) or the\nsingle directed pair fromIata/toIata, not both.",
@@ -8194,6 +8260,101 @@
                 },
                 "user": {
                     "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.User"
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarrier": {
+            "type": "object",
+            "properties": {
+                "candidates": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarrierNode"
+                    }
+                },
+                "hashes": {
+                    "description": "hex path hashes counted for it",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "match": {
+                    "description": "Match is exact (one relay has the hash), likely (one relay near these areas has it, or a\nlonger hash on the same paths names it) or ambiguous (see Candidates).",
+                    "type": "string"
+                },
+                "node": {
+                    "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarrierNode"
+                },
+                "packets": {
+                    "description": "crossing adverts with it on their path",
+                    "type": "integer"
+                },
+                "pathPosition": {
+                    "description": "PathPosition is where it usually sits on the path: 0 next to the sender, 1 next to the observer.",
+                    "type": "number"
+                },
+                "share": {
+                    "description": "of all crossing adverts, 0-1",
+                    "type": "number"
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarrierNode": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "latitude": {
+                    "type": "number"
+                },
+                "longitude": {
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarriers": {
+            "type": "object",
+            "properties": {
+                "carriers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarrier"
+                    }
+                },
+                "fromIatas": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "hours": {
+                    "type": "integer"
+                },
+                "medianHops": {
+                    "description": "MedianHops is the usual path length of those adverts when they were heard.",
+                    "type": "integer"
+                },
+                "packets": {
+                    "description": "adverts that made the crossing",
+                    "type": "integer"
+                },
+                "senders": {
+                    "type": "integer"
+                },
+                "toIatas": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "truncated": {
+                    "description": "Truncated is set when only the newest packets or paths of the window were read.",
+                    "type": "boolean"
                 }
             }
         },

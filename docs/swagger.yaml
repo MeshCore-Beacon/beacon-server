@@ -351,6 +351,76 @@ definitions:
       user:
         $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.User'
     type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarrier:
+    properties:
+      candidates:
+        items:
+          $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarrierNode'
+        type: array
+      hashes:
+        description: hex path hashes counted for it
+        items:
+          type: string
+        type: array
+      match:
+        description: |-
+          Match is exact (one relay has the hash), likely (one relay near these areas has it, or a
+          longer hash on the same paths names it) or ambiguous (see Candidates).
+        type: string
+      node:
+        $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarrierNode'
+      packets:
+        description: crossing adverts with it on their path
+        type: integer
+      pathPosition:
+        description: 'PathPosition is where it usually sits on the path: 0 next to
+          the sender, 1 next to the observer.'
+        type: number
+      share:
+        description: of all crossing adverts, 0-1
+        type: number
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarrierNode:
+    properties:
+      id:
+        type: string
+      latitude:
+        type: number
+      longitude:
+        type: number
+      name:
+        type: string
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarriers:
+    properties:
+      carriers:
+        items:
+          $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarrier'
+        type: array
+      fromIatas:
+        items:
+          type: string
+        type: array
+      hours:
+        type: integer
+      medianHops:
+        description: MedianHops is the usual path length of those adverts when they
+          were heard.
+        type: integer
+      packets:
+        description: adverts that made the crossing
+        type: integer
+      senders:
+        type: integer
+      toIatas:
+        items:
+          type: string
+        type: array
+      truncated:
+        description: Truncated is set when only the newest packets or paths of the
+          window were read.
+        type: boolean
+    type: object
   github_com_MeshCore-Beacon_beacon-server_internal_api.Atlas:
     properties:
       limit:
@@ -7636,6 +7706,54 @@ paths:
           schema:
             $ref: '#/definitions/internal_api_handlers.APIError'
       summary: Get retained reports matching a full saved route prefix sequence
+      tags:
+      - Routes
+  /routes/carriers:
+    get:
+      description: |-
+        Ranks the relays on the paths of flood adverts sent on the "from" side and heard by
+        observers on the "to" side. A sender is on the "from" side when its position is nearer
+        to one of those areas than to any "to" area. It shows what carried traffic in the
+        window, not what would work if a relay failed.
+      parameters:
+      - description: IATA codes the traffic comes from, comma-separated (1-10)
+        in: query
+        name: fromIata
+        required: true
+        type: string
+      - description: IATA codes whose observers heard it, comma-separated (1-10)
+        in: query
+        name: toIata
+        required: true
+        type: string
+      - description: Hours to look back, 1-72 (default 24)
+        in: query
+        name: hours
+        type: integer
+      - description: Relays to return, 1-30 (default 15)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarriers'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
+      summary: Relays that carry traffic from one area to another
       tags:
       - Routes
   /routes/cross:

@@ -276,4 +276,8 @@ type Reader interface {
 	// SearchCrossIATARoutes finds routes that cross IATA boundaries between
 	// a source and destination hash; see CrossRouteSearch.
 	SearchCrossIATARoutes(ctx context.Context, q CrossRouteSearch) ([]CrossIATARoute, error)
+
+	// ListAreaCarriers ranks the relays that carried flood adverts from one set of areas to
+	// another. ErrAreaWithoutPosition when an area cannot be placed.
+	ListAreaCarriers(ctx context.Context, q AreaCarrierQuery) (*AreaCarriers, error)
 }

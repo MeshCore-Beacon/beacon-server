@@ -3132,6 +3132,51 @@ func (mr *MockQuerierMockRecorder) ListAllChannelMessagesSince(ctx, arg any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAllChannelMessagesSince", reflect.TypeOf((*MockQuerier)(nil).ListAllChannelMessagesSince), ctx, arg)
 }
 
+// ListAreaCarrierPaths mocks base method.
+func (m *MockQuerier) ListAreaCarrierPaths(ctx context.Context, arg db.ListAreaCarrierPathsParams) ([]db.ListAreaCarrierPathsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListAreaCarrierPaths", ctx, arg)
+	ret0, _ := ret[0].([]db.ListAreaCarrierPathsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListAreaCarrierPaths indicates an expected call of ListAreaCarrierPaths.
+func (mr *MockQuerierMockRecorder) ListAreaCarrierPaths(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAreaCarrierPaths", reflect.TypeOf((*MockQuerier)(nil).ListAreaCarrierPaths), ctx, arg)
+}
+
+// ListAreaObserverPositions mocks base method.
+func (m *MockQuerier) ListAreaObserverPositions(ctx context.Context, arg db.ListAreaObserverPositionsParams) ([]db.ListAreaObserverPositionsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListAreaObserverPositions", ctx, arg)
+	ret0, _ := ret[0].([]db.ListAreaObserverPositionsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListAreaObserverPositions indicates an expected call of ListAreaObserverPositions.
+func (mr *MockQuerierMockRecorder) ListAreaObserverPositions(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAreaObserverPositions", reflect.TypeOf((*MockQuerier)(nil).ListAreaObserverPositions), ctx, arg)
+}
+
+// ListCarrierCandidates mocks base method.
+func (m *MockQuerier) ListCarrierCandidates(ctx context.Context, arg db.ListCarrierCandidatesParams) ([]db.ListCarrierCandidatesRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListCarrierCandidates", ctx, arg)
+	ret0, _ := ret[0].([]db.ListCarrierCandidatesRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListCarrierCandidates indicates an expected call of ListCarrierCandidates.
+func (mr *MockQuerierMockRecorder) ListCarrierCandidates(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListCarrierCandidates", reflect.TypeOf((*MockQuerier)(nil).ListCarrierCandidates), ctx, arg)
+}
+
 // ListChannelCatalogues mocks base method.
 func (m *MockQuerier) ListChannelCatalogues(ctx context.Context) ([]db.MeshmapperChannelCatalogue, error) {
 	m.ctrl.T.Helper()
@@ -3370,6 +3415,21 @@ func (m *MockQuerier) ListHeardIATAs(ctx context.Context) ([]string, error) {
 func (mr *MockQuerierMockRecorder) ListHeardIATAs(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListHeardIATAs", reflect.TypeOf((*MockQuerier)(nil).ListHeardIATAs), ctx)
+}
+
+// ListIATACentres mocks base method.
+func (m *MockQuerier) ListIATACentres(ctx context.Context, iatas []string) ([]db.ListIATACentresRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListIATACentres", ctx, iatas)
+	ret0, _ := ret[0].([]db.ListIATACentresRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListIATACentres indicates an expected call of ListIATACentres.
+func (mr *MockQuerierMockRecorder) ListIATACentres(ctx, iatas any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListIATACentres", reflect.TypeOf((*MockQuerier)(nil).ListIATACentres), ctx, iatas)
 }
 
 // ListIATAs mocks base method.

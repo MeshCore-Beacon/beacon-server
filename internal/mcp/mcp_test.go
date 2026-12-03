@@ -63,8 +63,8 @@ func TestToolListIsStableAndWellFormed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Tools) != 37 {
-		t.Errorf("want 37 tools, got %d", len(res.Tools))
+	if len(res.Tools) != 38 {
+		t.Errorf("want 38 tools, got %d", len(res.Tools))
 	}
 	name := regexp.MustCompile(`^beacon_[a-z]+(_[a-z]+)+$`)
 	seen := map[string]bool{}

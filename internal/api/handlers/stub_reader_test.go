@@ -71,6 +71,7 @@ type stubReader struct {
 	listKnownRoutes              func(ctx context.Context, iatas []string, hopCount int32, cursor time.Time, cursorID int64, limit int32) ([]api.KnownRoute, error)
 	searchKnownRoutes            func(ctx context.Context, iatas []string, fromHash, toHash string) ([]api.KnownRoute, error)
 	searchCrossIATARoutes        func(ctx context.Context, q api.CrossRouteSearch) ([]api.CrossIATARoute, error)
+	listAreaCarriers             func(context.Context, api.AreaCarrierQuery) (*api.AreaCarriers, error)
 	getNodesByIDs                func(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]*api.ResolvedNode, error)
 }
 
@@ -469,4 +470,11 @@ func (s stubReader) ListObserverDirectory(ctx context.Context, q api.ObserverDir
 		return s.listObserverDirectory(ctx, q)
 	}
 	return nil, nil
+}
+
+func (s stubReader) ListAreaCarriers(ctx context.Context, q api.AreaCarrierQuery) (*api.AreaCarriers, error) {
+	if s.listAreaCarriers != nil {
+		return s.listAreaCarriers(ctx, q)
+	}
+	return &api.AreaCarriers{Carriers: []api.AreaCarrier{}}, nil
 }

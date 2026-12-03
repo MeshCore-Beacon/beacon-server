@@ -3417,6 +3417,161 @@ func (q *Queries) ListAllChannelMessages(ctx context.Context, arg ListAllChannel
 	return items, nil
 }
 
+const listAreaCarrierPaths = `-- name: ListAreaCarrierPaths :many
+WITH heard AS (
+  SELECT ps.packet_hash FROM packet_sites ps
+  WHERE ps.iata = ANY($1::bpchar[]) AND ps.payload_type = 4 AND ps.route_type IN (0, 1)
+    AND ps.site_heard_at >= $2
+  GROUP BY ps.packet_hash ORDER BY max(ps.site_heard_at) DESC LIMIT $4
+)
+SELECT o.packet_hash, o.hash_size, o.hop_count, o.path_bytes, n.id AS sender_id, n.latitude, n.longitude
+FROM heard h
+JOIN packets p ON p.packet_hash = h.packet_hash
+JOIN nodes n ON n.public_key = p.origin_pubkey
+JOIN packet_observations o ON o.packet_hash = h.packet_hash
+WHERE o.iata = ANY($1::bpchar[]) AND o.heard_at >= $2 AND o.hop_count >= 1 AND o.path_bytes IS NOT NULL
+LIMIT $3
+`
+
+type ListAreaCarrierPathsParams struct {
+	ToIatas    []string           `json:"to_iatas"`
+	Since      pgtype.Timestamptz `json:"since"`
+	MaxRows    int32              `json:"max_rows"`
+	MaxPackets int32              `json:"max_packets"`
+}
+
+type ListAreaCarrierPathsRow struct {
+	PacketHash []byte    `json:"packet_hash"`
+	HashSize   int16     `json:"hash_size"`
+	HopCount   int16     `json:"hop_count"`
+	PathBytes  []byte    `json:"path_bytes"`
+	SenderID   uuid.UUID `json:"sender_id"`
+	Latitude   *float64  `json:"latitude"`
+	Longitude  *float64  `json:"longitude"`
+}
+
+// Paths of flood adverts heard in the "to" areas, with where each sender says it is. The caller keeps the
+// senders that sit on the "from" side and tallies the hops.
+func (q *Queries) ListAreaCarrierPaths(ctx context.Context, arg ListAreaCarrierPathsParams) ([]ListAreaCarrierPathsRow, error) {
+	rows, err := q.db.Query(ctx, listAreaCarrierPaths,
+		arg.ToIatas,
+		arg.Since,
+		arg.MaxRows,
+		arg.MaxPackets,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAreaCarrierPathsRow{}
+	for rows.Next() {
+		var i ListAreaCarrierPathsRow
+		if err := rows.Scan(
+			&i.PacketHash,
+			&i.HashSize,
+			&i.HopCount,
+			&i.PathBytes,
+			&i.SenderID,
+			&i.Latitude,
+			&i.Longitude,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAreaObserverPositions = `-- name: ListAreaObserverPositions :many
+SELECT o.last_iata AS iata, n.latitude, n.longitude
+FROM observers o JOIN nodes n ON n.public_key = o.public_key
+WHERE o.last_iata = ANY($1::bpchar[]) AND n.latitude IS NOT NULL AND n.longitude IS NOT NULL
+LIMIT $2
+`
+
+type ListAreaObserverPositionsParams struct {
+	Iatas   []string `json:"iatas"`
+	MaxRows int32    `json:"max_rows"`
+}
+
+type ListAreaObserverPositionsRow struct {
+	Iata      *string  `json:"iata"`
+	Latitude  *float64 `json:"latitude"`
+	Longitude *float64 `json:"longitude"`
+}
+
+// Where the observers last heard in the areas are, for an area with no position of its own.
+func (q *Queries) ListAreaObserverPositions(ctx context.Context, arg ListAreaObserverPositionsParams) ([]ListAreaObserverPositionsRow, error) {
+	rows, err := q.db.Query(ctx, listAreaObserverPositions, arg.Iatas, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAreaObserverPositionsRow{}
+	for rows.Next() {
+		var i ListAreaObserverPositionsRow
+		if err := rows.Scan(&i.Iata, &i.Latitude, &i.Longitude); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCarrierCandidates = `-- name: ListCarrierCandidates :many
+SELECT DISTINCT ON (n.id) n.id, n.name, s.prefix_4, n.latitude, n.longitude
+FROM node_short_ids s JOIN nodes n ON n.id = s.node_id
+WHERE s.iata = ANY($1::bpchar[]) AND s.prefix_1 = ANY($2::bytea[]) AND n.node_type <> 1
+ORDER BY n.id LIMIT $3
+`
+
+type ListCarrierCandidatesParams struct {
+	Iatas      []string `json:"iatas"`
+	FirstBytes [][]byte `json:"first_bytes"`
+	MaxRows    int32    `json:"max_rows"`
+}
+
+type ListCarrierCandidatesRow struct {
+	ID        uuid.UUID `json:"id"`
+	Name      *string   `json:"name"`
+	Prefix4   []byte    `json:"prefix_4"`
+	Latitude  *float64  `json:"latitude"`
+	Longitude *float64  `json:"longitude"`
+}
+
+// Relays known in the areas whose key starts with one of the bytes.
+func (q *Queries) ListCarrierCandidates(ctx context.Context, arg ListCarrierCandidatesParams) ([]ListCarrierCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listCarrierCandidates, arg.Iatas, arg.FirstBytes, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCarrierCandidatesRow{}
+	for rows.Next() {
+		var i ListCarrierCandidatesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Prefix4,
+			&i.Latitude,
+			&i.Longitude,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChannelCatalogues = `-- name: ListChannelCatalogues :many
 SELECT iata, url, payload, etag, checked_at, attempted_at, next_attempt, last_error FROM meshmapper_channel_catalogues ORDER BY iata, attempted_at
 `
@@ -3798,6 +3953,36 @@ func (q *Queries) ListHeardIATAs(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		items = append(items, iata)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIATACentres = `-- name: ListIATACentres :many
+SELECT iata, approx_lat, approx_lng FROM iata_codes WHERE iata = ANY($1::bpchar[])
+`
+
+type ListIATACentresRow struct {
+	Iata      string   `json:"iata"`
+	ApproxLat *float64 `json:"approx_lat"`
+	ApproxLng *float64 `json:"approx_lng"`
+}
+
+func (q *Queries) ListIATACentres(ctx context.Context, iatas []string) ([]ListIATACentresRow, error) {
+	rows, err := q.db.Query(ctx, listIATACentres, iatas)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIATACentresRow{}
+	for rows.Next() {
+		var i ListIATACentresRow
+		if err := rows.Scan(&i.Iata, &i.ApproxLat, &i.ApproxLng); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

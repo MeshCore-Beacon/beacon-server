@@ -318,3 +318,29 @@ func TestAreasCarryCountryAndCanBeFiltered(t *testing.T) {
 		t.Error("a country name was accepted as a code")
 	}
 }
+
+func TestAreaCarriers(t *testing.T) {
+	f := newFakeReads()
+	f.json("/routes/carriers", `{"fromIatas":["SEA","PAE"],"toIatas":["YKM"],"hours":48,"packets":40,"senders":9,"medianHops":6,"carriers":[{"hashes":["be","beef"],"packets":30,"share":0.75,"match":"exact","node":{"id":"0d96455c-692a-451a-81d2-9eccc2cd0d02","name":"Ridge"},"pathPosition":0.5}]}`)
+	srv := newTestServer(t, testConfig(t, nil), f)
+	cs := connect(t, srv.URL, "")
+	env, res := call(t, cs, "beacon_list_area_carriers", map[string]any{"from": "sea, pae", "to": "YKM", "hours": 48})
+	if res.IsError {
+		t.Fatalf("%+v", env.Error)
+	}
+	if q := f.last(t).URL.Query(); q.Get("fromIata") != "SEA,PAE" || q.Get("toIata") != "YKM" || q.Get("hours") != "48" || q.Get("limit") != "15" {
+		t.Errorf("query: %v", q)
+	}
+	if !strings.Contains(env.Summary, "40 advert(s) crossed") || !strings.Contains(env.Summary, "75%") {
+		t.Errorf("summary: %s", env.Summary)
+	}
+	f.json("/routes/carriers", `{"packets":0,"carriers":[]}`)
+	if env, _ := call(t, cs, "beacon_list_area_carriers", map[string]any{"from": "SEA", "to": "YKM"}); !strings.Contains(env.Summary, "No advert") {
+		t.Errorf("empty summary: %s", env.Summary)
+	}
+	for _, bad := range []map[string]any{{"from": "SEA"}, {"from": "not a code", "to": "YKM"}, {"from": "SEA", "to": ""}} {
+		if _, res := call(t, cs, "beacon_list_area_carriers", bad); !res.IsError {
+			t.Errorf("accepted %v", bad)
+		}
+	}
+}

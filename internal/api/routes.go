@@ -57,3 +57,51 @@ type CrossIATARoute struct {
 	TargetSegment []RouteHop   `json:"targetSegment"` // route segment in target IATA
 	TotalHops     int          `json:"totalHops"`
 }
+
+// ErrAreaWithoutPosition means an area has no coordinates, so senders cannot be placed on its side.
+var ErrAreaWithoutPosition = errors.New("an area has no position on record")
+
+// AreaCarrierQuery asks which relays carried traffic from one set of areas to another.
+type AreaCarrierQuery struct {
+	FromIATAs []string
+	ToIATAs   []string
+	Hours     int
+	Limit     int
+}
+
+// AreaCarriers answers an AreaCarrierQuery. It is built from flood adverts, whose senders are known:
+// the ones sent on the "from" side and heard by observers on the "to" side.
+type AreaCarriers struct {
+	FromIATAs []string `json:"fromIatas"`
+	ToIATAs   []string `json:"toIatas"`
+	Hours     int      `json:"hours"`
+	Packets   int      `json:"packets"` // adverts that made the crossing
+	Senders   int      `json:"senders"`
+	// MedianHops is the usual path length of those adverts when they were heard.
+	MedianHops int `json:"medianHops"`
+	// Truncated is set when only the newest packets or paths of the window were read.
+	Truncated bool          `json:"truncated,omitempty"`
+	Carriers  []AreaCarrier `json:"carriers"`
+}
+
+// AreaCarrier is one relay, or one path hash that could not be tied to a relay.
+type AreaCarrier struct {
+	Hashes  []string `json:"hashes"`  // hex path hashes counted for it
+	Packets int      `json:"packets"` // crossing adverts with it on their path
+	Share   float64  `json:"share"`   // of all crossing adverts, 0-1
+	// Match is exact (one relay has the hash), likely (one relay near these areas has it, or a
+	// longer hash on the same paths names it) or ambiguous (see Candidates).
+	Match      string            `json:"match"`
+	Node       *AreaCarrierNode  `json:"node,omitempty"`
+	Candidates []AreaCarrierNode `json:"candidates,omitempty"`
+	// PathPosition is where it usually sits on the path: 0 next to the sender, 1 next to the observer.
+	PathPosition float64 `json:"pathPosition"`
+}
+
+// AreaCarrierNode identifies a relay.
+type AreaCarrierNode struct {
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	Latitude  *float64  `json:"latitude,omitempty"`
+	Longitude *float64  `json:"longitude,omitempty"`
+}

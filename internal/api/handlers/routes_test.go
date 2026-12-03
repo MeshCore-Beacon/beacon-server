@@ -274,3 +274,47 @@ func TestRouteSearch_ClientGoneWritesNothing(t *testing.T) {
 		t.Errorf("expected no body, got %d %q", w.Code, w.Body.String())
 	}
 }
+
+func TestListAreaCarriers(t *testing.T) {
+	var got api.AreaCarrierQuery
+	r := chi.NewRouter()
+	r.Get("/routes/carriers", listAreaCarriers(stubReader{
+		listAreaCarriers: func(_ context.Context, q api.AreaCarrierQuery) (*api.AreaCarriers, error) {
+			got = q
+			return &api.AreaCarriers{}, nil
+		},
+	}))
+	get := func(query string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/routes/carriers"+query, nil))
+		return w
+	}
+	w := get("?fromIata=sea,PAE,sea&toIata=ykm")
+	if w.Code != http.StatusOK || len(got.FromIATAs) != 2 || got.FromIATAs[1] != "PAE" || got.ToIATAs[0] != "YKM" || got.Hours != 24 || got.Limit != 15 {
+		t.Fatalf("%d %+v", w.Code, got)
+	}
+	if !strings.Contains(w.Body.String(), `"carriers":[]`) {
+		t.Errorf("an empty answer must carry an empty list: %s", w.Body.String())
+	}
+	if get("?fromIata=SEA&toIata=YKM&hours=72&limit=30"); got.Hours != 72 || got.Limit != 30 {
+		t.Errorf("%+v", got)
+	}
+	for _, bad := range []string{"", "?fromIata=SEA", "?toIata=YKM", "?fromIata=SEA&toIata=SEA", "?fromIata=SEAX&toIata=YKM",
+		"?fromIata=SEA&toIata=YKM&hours=0", "?fromIata=SEA&toIata=YKM&hours=73", "?fromIata=SEA&toIata=YKM&limit=31",
+		"?fromIata=SEA&toIata=YKM&hours=x", "?fromIata=A01,A02,A03,A04,A05,A06,A07,A08,A09,A10,A11&toIata=YKM"} {
+		if w := get(bad); w.Code != http.StatusBadRequest {
+			t.Errorf("%q: got %d", bad, w.Code)
+		}
+	}
+	r2 := chi.NewRouter()
+	r2.Get("/routes/carriers", listAreaCarriers(stubReader{
+		listAreaCarriers: func(context.Context, api.AreaCarrierQuery) (*api.AreaCarriers, error) {
+			return nil, api.ErrAreaWithoutPosition
+		},
+	}))
+	w = httptest.NewRecorder()
+	r2.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/routes/carriers?fromIata=SEA&toIata=YKM", nil))
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("an area without a position: got %d", w.Code)
+	}
+}

@@ -2860,3 +2860,37 @@ ON CONFLICT (country) DO UPDATE SET
 -- name: PruneZoneBoundaries :many
 -- Drops imports for IATAs no longer configured, so their manual border returns.
 DELETE FROM meshmapper_zone_boundaries WHERE NOT (iata = ANY(@keep::text[])) RETURNING iata;
+
+-- Paths of flood adverts heard in the "to" areas, with where each sender says it is. The caller keeps the
+-- senders that sit on the "from" side and tallies the hops.
+-- name: ListAreaCarrierPaths :many
+WITH heard AS (
+  SELECT ps.packet_hash FROM packet_sites ps
+  WHERE ps.iata = ANY(@to_iatas::bpchar[]) AND ps.payload_type = 4 AND ps.route_type IN (0, 1)
+    AND ps.site_heard_at >= @since
+  GROUP BY ps.packet_hash ORDER BY max(ps.site_heard_at) DESC LIMIT @max_packets
+)
+SELECT o.packet_hash, o.hash_size, o.hop_count, o.path_bytes, n.id AS sender_id, n.latitude, n.longitude
+FROM heard h
+JOIN packets p ON p.packet_hash = h.packet_hash
+JOIN nodes n ON n.public_key = p.origin_pubkey
+JOIN packet_observations o ON o.packet_hash = h.packet_hash
+WHERE o.iata = ANY(@to_iatas::bpchar[]) AND o.heard_at >= @since AND o.hop_count >= 1 AND o.path_bytes IS NOT NULL
+LIMIT @max_rows;
+
+-- Relays known in the areas whose key starts with one of the bytes.
+-- name: ListCarrierCandidates :many
+SELECT DISTINCT ON (n.id) n.id, n.name, s.prefix_4, n.latitude, n.longitude
+FROM node_short_ids s JOIN nodes n ON n.id = s.node_id
+WHERE s.iata = ANY(@iatas::bpchar[]) AND s.prefix_1 = ANY(@first_bytes::bytea[]) AND n.node_type <> 1
+ORDER BY n.id LIMIT @max_rows;
+
+-- name: ListIATACentres :many
+SELECT iata, approx_lat, approx_lng FROM iata_codes WHERE iata = ANY(@iatas::bpchar[]);
+
+-- Where the observers last heard in the areas are, for an area with no position of its own.
+-- name: ListAreaObserverPositions :many
+SELECT o.last_iata AS iata, n.latitude, n.longitude
+FROM observers o JOIN nodes n ON n.public_key = o.public_key
+WHERE o.last_iata = ANY(@iatas::bpchar[]) AND n.latitude IS NOT NULL AND n.longitude IS NOT NULL
+LIMIT @max_rows;

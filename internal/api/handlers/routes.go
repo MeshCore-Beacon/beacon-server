@@ -24,6 +24,7 @@ import (
 func RoutesRouter(reader api.Reader) http.Handler {
 	r := chi.NewRouter()
 	r.Get("/", listKnownRoutes(reader))
+	r.Get("/carriers", listAreaCarriers(reader))
 	r.Get("/cross", searchCrossIATARoutes(reader))
 	r.Get("/search", searchKnownRoutes(reader))
 	r.Get("/{iata}/{pathKey}/observations", getRouteEvidence(reader))
@@ -236,6 +237,117 @@ func parseCrossRouteSearch(r *http.Request) (api.CrossRouteSearch, error) {
 		return q, fmt.Errorf("iatas must list 2-%d distinct codes", maxRouteSearchIATAs)
 	}
 	q.FromIATAs, q.ToIATAs = iatas, iatas
+	return q, nil
+}
+
+const (
+	carrierDefaultHours = 24
+	carrierMaxHours     = 72
+	carrierDefaultLimit = 15
+	carrierMaxLimit     = 30
+	carrierMaxAreas     = 10
+)
+
+// listAreaCarriers godoc
+//
+//	@Summary		Relays that carry traffic from one area to another
+//	@Description	Ranks the relays on the paths of flood adverts sent on the "from" side and heard by
+//	@Description	observers on the "to" side. A sender is on the "from" side when its position is nearer
+//	@Description	to one of those areas than to any "to" area. It shows what carried traffic in the
+//	@Description	window, not what would work if a relay failed.
+//	@Tags			Routes
+//	@Produce		json
+//	@Param			fromIata	query		string	true	"IATA codes the traffic comes from, comma-separated (1-10)"
+//	@Param			toIata		query		string	true	"IATA codes whose observers heard it, comma-separated (1-10)"
+//	@Param			hours		query		int		false	"Hours to look back, 1-72 (default 24)"
+//	@Param			limit		query		int		false	"Relays to return, 1-30 (default 15)"
+//	@Success		200			{object}	api.AreaCarriers
+//	@Failure		400			{object}	handlers.APIError
+//	@Failure		500			{object}	handlers.APIError
+//	@Failure		503			{object}	handlers.APIError
+//	@Router			/routes/carriers [get]
+func listAreaCarriers(reader api.Reader) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q, err := parseAreaCarrierQuery(r)
+		if err != nil {
+			respondError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		res, err := reader.ListAreaCarriers(ctx, q)
+		switch {
+		case err == nil:
+		case errors.Is(err, api.ErrAreaWithoutPosition):
+			respondError(w, http.StatusBadRequest, "every area needs a position on record")
+			return
+		case isQueryTimeout(err) || errors.Is(ctx.Err(), context.DeadlineExceeded):
+			respondTimeout(w, "the search timed out; use fewer hours or fewer areas")
+			return
+		case errors.Is(err, context.Canceled):
+			return
+		default:
+			respondReaderError(w, err, "internal server error")
+			return
+		}
+		if res.Carriers == nil {
+			res.Carriers = []api.AreaCarrier{}
+		}
+		respond(w, http.StatusOK, res)
+	}
+}
+
+func parseAreaCarrierQuery(r *http.Request) (api.AreaCarrierQuery, error) {
+	v := r.URL.Query()
+	q := api.AreaCarrierQuery{Hours: carrierDefaultHours, Limit: carrierDefaultLimit}
+	side := func(name string) ([]string, error) {
+		var out []string
+		seen := map[string]bool{}
+		for _, part := range strings.Split(v.Get(name), ",") {
+			c := strings.ToUpper(strings.TrimSpace(part))
+			if c == "" || seen[c] {
+				continue
+			}
+			if len(c) != 3 {
+				return nil, fmt.Errorf("%s must be 3-letter codes", name)
+			}
+			seen[c] = true
+			out = append(out, c)
+		}
+		if len(out) == 0 || len(out) > carrierMaxAreas {
+			return nil, fmt.Errorf("%s must list 1-%d codes", name, carrierMaxAreas)
+		}
+		return out, nil
+	}
+	var err error
+	if q.FromIATAs, err = side("fromIata"); err != nil {
+		return q, err
+	}
+	if q.ToIATAs, err = side("toIata"); err != nil {
+		return q, err
+	}
+	for _, f := range q.FromIATAs {
+		for _, t := range q.ToIATAs {
+			if f == t {
+				return q, errors.New("an area cannot be on both sides")
+			}
+		}
+	}
+	for name, dst := range map[string]*int{"hours": &q.Hours, "limit": &q.Limit} {
+		if raw := v.Get(name); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil {
+				return q, fmt.Errorf("%s must be a number", name)
+			}
+			*dst = n
+		}
+	}
+	if q.Hours < 1 || q.Hours > carrierMaxHours {
+		return q, fmt.Errorf("hours must be 1-%d", carrierMaxHours)
+	}
+	if q.Limit < 1 || q.Limit > carrierMaxLimit {
+		return q, fmt.Errorf("limit must be 1-%d", carrierMaxLimit)
+	}
 	return q, nil
 }
 

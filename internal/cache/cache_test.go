@@ -502,3 +502,7 @@ func (s *stubReader) GetRouteEvidence(_ context.Context, _, _ string, _ api.Rout
 func (s *stubReader) ListObserverDirectory(context.Context, api.ObserverDirectoryQuery) (*api.ObserverDirectory, error) {
 	return nil, nil
 }
+
+func (s *stubReader) ListAreaCarriers(_ context.Context, _ api.AreaCarrierQuery) (*api.AreaCarriers, error) {
+	return nil, nil
+}
