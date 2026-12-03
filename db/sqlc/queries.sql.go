@@ -479,6 +479,65 @@ func (q *Queries) DeleteRepeaterSource(ctx context.Context, source string) error
 	return err
 }
 
+const fillObservationSignal = `-- name: FillObservationSignal :one
+WITH prev AS (
+  SELECT po.id, po.rssi, po.snr, po.heard_at
+  FROM packet_observations po
+  WHERE po.packet_hash = $1 AND po.observer_id = $2
+    AND po.path_length_byte = $3 AND po.path_bytes IS NOT DISTINCT FROM $4
+    AND ((po.rssi IS NULL AND $5::smallint IS NOT NULL)
+      OR (po.snr IS NULL AND $6::real IS NOT NULL))
+  FOR UPDATE
+), upd AS (
+  UPDATE packet_observations po
+  SET rssi = COALESCE(po.rssi, $5::smallint), snr = COALESCE(po.snr, $6::real)
+  FROM prev WHERE po.id = prev.id
+  RETURNING po.rssi, po.snr
+)
+SELECT prev.heard_at, prev.rssi AS old_rssi, prev.snr AS old_snr, upd.rssi, upd.snr
+FROM prev CROSS JOIN upd
+`
+
+type FillObservationSignalParams struct {
+	PacketHash     []byte    `json:"packet_hash"`
+	ObserverID     uuid.UUID `json:"observer_id"`
+	PathLengthByte int16     `json:"path_length_byte"`
+	PathBytes      []byte    `json:"path_bytes"`
+	Rssi           *int16    `json:"rssi"`
+	Snr            *float32  `json:"snr"`
+}
+
+type FillObservationSignalRow struct {
+	HeardAt pgtype.Timestamptz `json:"heard_at"`
+	OldRssi *int16             `json:"old_rssi"`
+	OldSnr  *float32           `json:"old_snr"`
+	Rssi    *int16             `json:"rssi"`
+	Snr     *float32           `json:"snr"`
+}
+
+// Gives a stored observation the rssi and snr it lacks from another broker's copy of the same hearing (same
+// path); some brokers strip them. A stored value is never replaced. Run after the insert reported a duplicate,
+// as its own statement, so it sees a row a racing copy has just committed. No row: nothing was missing.
+func (q *Queries) FillObservationSignal(ctx context.Context, arg FillObservationSignalParams) (FillObservationSignalRow, error) {
+	row := q.db.QueryRow(ctx, fillObservationSignal,
+		arg.PacketHash,
+		arg.ObserverID,
+		arg.PathLengthByte,
+		arg.PathBytes,
+		arg.Rssi,
+		arg.Snr,
+	)
+	var i FillObservationSignalRow
+	err := row.Scan(
+		&i.HeardAt,
+		&i.OldRssi,
+		&i.OldSnr,
+		&i.Rssi,
+		&i.Snr,
+	)
+	return i, err
+}
+
 const fillReconfirmAmb = `-- name: FillReconfirmAmb :exec
 INSERT INTO reconfirm_amb (iata, len, prefix)
 SELECT iata::text AS iata, 1::int AS len, prefix_1 AS prefix FROM node_short_ids GROUP BY iata, prefix_1 HAVING COUNT(*) > 1

@@ -1309,6 +1309,27 @@ SELECT EXISTS (SELECT 1 FROM ins) AS inserted,
        COALESCE((SELECT b.observation_count FROM bump b),
                 (SELECT pk.observation_count FROM packets pk WHERE pk.packet_hash = $1), 0)::bigint AS observation_count;
 
+-- name: FillObservationSignal :one
+-- Gives a stored observation the rssi and snr it lacks from another broker's copy of the same hearing (same
+-- path); some brokers strip them. A stored value is never replaced. Run after the insert reported a duplicate,
+-- as its own statement, so it sees a row a racing copy has just committed. No row: nothing was missing.
+WITH prev AS (
+  SELECT po.id, po.rssi, po.snr, po.heard_at
+  FROM packet_observations po
+  WHERE po.packet_hash = @packet_hash AND po.observer_id = @observer_id
+    AND po.path_length_byte = @path_length_byte AND po.path_bytes IS NOT DISTINCT FROM @path_bytes
+    AND ((po.rssi IS NULL AND sqlc.narg(rssi)::smallint IS NOT NULL)
+      OR (po.snr IS NULL AND sqlc.narg(snr)::real IS NOT NULL))
+  FOR UPDATE
+), upd AS (
+  UPDATE packet_observations po
+  SET rssi = COALESCE(po.rssi, sqlc.narg(rssi)::smallint), snr = COALESCE(po.snr, sqlc.narg(snr)::real)
+  FROM prev WHERE po.id = prev.id
+  RETURNING po.rssi, po.snr
+)
+SELECT prev.heard_at, prev.rssi AS old_rssi, prev.snr AS old_snr, upd.rssi, upd.snr
+FROM prev CROSS JOIN upd;
+
 -- name: ListObservationsForPacket :many
 SELECT po.*, o.display_name AS observer_name
 FROM packet_observations po

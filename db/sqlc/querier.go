@@ -209,6 +209,10 @@ type Querier interface {
 	// The site of every group-text observation in (after_id, through_id] whose packet has a message.
 	// An untyped observation is checked too: older rows may have no payload type.
 	FillChannelMessageIATAsByObservations(ctx context.Context, arg FillChannelMessageIATAsByObservationsParams) (int64, error)
+	// Gives a stored observation the rssi and snr it lacks from another broker's copy of the same hearing (same
+	// path); some brokers strip them. A stored value is never replaced. Run after the insert reported a duplicate,
+	// as its own statement, so it sees a row a racing copy has just committed. No row: nothing was missing.
+	FillObservationSignal(ctx context.Context, arg FillObservationSignalParams) (FillObservationSignalRow, error)
 	// The audit's fill: each (packet, site) of the observations in (after_id, through_id], at its latest hearing there
 	// among all of the packet's observations, so a pair heard again in a later slice comes back at that hearing.
 	FillPacketSitesAudit(ctx context.Context, arg FillPacketSitesAuditParams) (int64, error)

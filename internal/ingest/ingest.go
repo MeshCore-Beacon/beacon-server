@@ -14,6 +14,7 @@
 //  4. Upsert observers + observer_brokers + iata_codes
 //  5. Upsert packets row (ON CONFLICT bump last_heard_at)
 //  6. Insert packet_observations (ON CONFLICT DO NOTHING for cross-broker dedup)
+//     A duplicate with the same path fills the stored row's missing rssi/snr (some brokers strip them)
 //  7. Match transport codes against known scopes (TRANSPORT_FLOOD/DIRECT only)
 //  8. If INSERT succeeded: capability detection, payload-type side effects, fan-out
 //

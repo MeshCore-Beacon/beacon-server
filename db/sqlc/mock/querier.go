@@ -1568,6 +1568,21 @@ func (mr *MockQuerierMockRecorder) FillChannelMessageIATAsByObservations(ctx, ar
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FillChannelMessageIATAsByObservations", reflect.TypeOf((*MockQuerier)(nil).FillChannelMessageIATAsByObservations), ctx, arg)
 }
 
+// FillObservationSignal mocks base method.
+func (m *MockQuerier) FillObservationSignal(ctx context.Context, arg db.FillObservationSignalParams) (db.FillObservationSignalRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FillObservationSignal", ctx, arg)
+	ret0, _ := ret[0].(db.FillObservationSignalRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FillObservationSignal indicates an expected call of FillObservationSignal.
+func (mr *MockQuerierMockRecorder) FillObservationSignal(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FillObservationSignal", reflect.TypeOf((*MockQuerier)(nil).FillObservationSignal), ctx, arg)
+}
+
 // FillPacketSitesAudit mocks base method.
 func (m *MockQuerier) FillPacketSitesAudit(ctx context.Context, arg db.FillPacketSitesAuditParams) (int64, error) {
 	m.ctrl.T.Helper()

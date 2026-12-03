@@ -105,6 +105,37 @@ func (a *Activity) Add(heardAt time.Time, observer uuid.UUID, payloadType int16,
 	b.Types[payloadType]++
 }
 
+// FillSignal counts the signal a stored observation gained after Add: old is what it was stored with, filled
+// what it holds now. Fields only go from missing to present, so the sums only grow. A slot Add never counted
+// is left alone.
+func (a *Activity) FillSignal(heardAt time.Time, observer uuid.UUID, oldRSSI *int16, oldSNR *float32, rssi *int16, snr *float32) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	b := a.slots[activityKey{observer, heardAt.UnixMicro() / slotMicros}]
+	if b == nil {
+		return
+	}
+	counted := func(r *int16, s *float32) bool { return (r != nil && *r != 0) || (s != nil && *s != 0) }
+	if !counted(rssi, snr) {
+		return
+	}
+	was := counted(oldRSSI, oldSNR)
+	if snr != nil && (!was || oldSNR == nil) {
+		if b.SNRN == 0 || *snr < b.SNRMin {
+			b.SNRMin = *snr
+		}
+		b.SNRSum += float64(*snr)
+		b.SNRN++
+	}
+	if rssi != nil && (!was || oldRSSI == nil) {
+		b.RSSISum += int64(*rssi)
+		b.RSSIN++
+	}
+}
+
 // ActivityWindow is one observer's counted slots in [From, Until), keyed by slot start.
 type ActivityWindow struct {
 	From, Until time.Time
