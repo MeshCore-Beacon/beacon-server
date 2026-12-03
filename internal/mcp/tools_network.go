@@ -6,9 +6,25 @@ package mcp
 import (
 	"context"
 	"net/url"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/MeshCore-Beacon/beacon-server/internal/iatadb"
 )
+
+var countryCode = regexp.MustCompile(`^[A-Z]{2}$`)
+
+// rowContains reports whether any of the named string fields contains text, ignoring case.
+func rowContains(row map[string]any, text string, keys ...string) bool {
+	for _, k := range keys {
+		if v, _ := row[k].(string); v != "" && strings.Contains(strings.ToLower(v), text) {
+			return true
+		}
+	}
+	return false
+}
 
 // maxAreas bounds the area list. A server that imports a full airport catalogue has several hundred.
 const maxAreas = 1000
@@ -49,13 +65,27 @@ func networkTools() []*tool {
 		},
 		{
 			name: "beacon_list_areas", title: "List areas",
-			desc: "The areas this server covers: IATA codes with their display names, and regions (named groups of IATA codes). Call this first when a question names a place, to find the code to pass as iata or region.",
-			args: []arg{argDetail},
+			desc: "The areas this server covers: IATA codes with display name, country and continent, and regions (named groups of IATA codes). Call this when a question names a place, to find the code to pass as iata or region. Servers can have hundreds of codes, so filter with country or search when you can.",
+			args: []arg{
+				{name: "country", kind: "string", desc: "Only IATA codes in this country: ISO 3166-1 two-letter code, e.g. CA or US."},
+				{name: "search", kind: "string", desc: "Only IATA codes or regions whose code, slug or name contains this text."},
+				argDetail},
 			run: func(ctx context.Context, s *service, a args) (*envelope, error) {
+				country, search := strings.ToUpper(a.str("country")), strings.ToLower(a.str("search"))
+				if country != "" && !countryCode.MatchString(country) {
+					return nil, errInvalid("country must be a two-letter ISO code such as CA.")
+				}
+				scope := map[string]any{}
+				if country != "" {
+					scope["country"] = country
+				}
+				if search != "" {
+					scope["search"] = search
+				}
 				out := map[string]any{}
 				var notes []string
-				for key, path := range map[string]string{"iatas": "/iatas", "regions": "/regions"} {
-					raw, err := s.get(ctx, path, nil)
+				for _, key := range []string{"iatas", "regions"} {
+					raw, err := s.get(ctx, "/"+key, nil)
 					if err != nil {
 						return nil, err
 					}
@@ -63,13 +93,42 @@ func networkTools() []*tool {
 					if err != nil {
 						return nil, err
 					}
-					list, page := truncateList(sh.value, maxAreas)
+					rows, _ := sh.value.([]any)
+					kept := make([]any, 0, len(rows))
+					for _, r := range rows {
+						row, ok := r.(map[string]any)
+						if !ok {
+							continue
+						}
+						if key == "iatas" {
+							code, _ := row["iata"].(string)
+							// The airport table ships with the server; an unknown code just has no country.
+							if e, ok := iatadb.Lookup(strings.ToUpper(code)); ok {
+								row["country"], row["continent"] = e.Country, e.Continent
+							}
+							if country != "" && row["country"] != country {
+								continue
+							}
+						} else if country != "" {
+							// Regions span codes and have no single country.
+							continue
+						}
+						if search != "" && !rowContains(row, search, "iata", "displayName", "slug", "name") {
+							continue
+						}
+						kept = append(kept, row)
+					}
+					list, page := truncateList(any(kept), maxAreas)
 					if page != nil {
-						notes = append(notes, "Only the first "+strconv.Itoa(maxAreas)+" of "+strconv.Itoa(count(sh.value))+" "+key+" are listed.")
+						notes = append(notes, "Only the first "+strconv.Itoa(maxAreas)+" of "+strconv.Itoa(len(kept))+" "+key+" are listed. Filter with country or search.")
 					}
 					out[key] = list
 				}
-				return &envelope{Data: out, Notes: notes, Summary: strconv.Itoa(count(out["iatas"])) + " IATA area(s) and " + strconv.Itoa(count(out["regions"])) + " region(s)."}, nil
+				if count(out["iatas"])+count(out["regions"]) == 0 {
+					return &envelope{Status: "not_found", Scope: scope, Summary: "No area matches. Call beacon_list_areas without filters to see them all."}, nil
+				}
+				return &envelope{Data: out, Scope: scope, Notes: notes,
+					Summary: strconv.Itoa(count(out["iatas"])) + " IATA area(s) and " + strconv.Itoa(count(out["regions"])) + " region(s). country and continent come from the airport code, not from where traffic was heard."}, nil
 			},
 		},
 		{

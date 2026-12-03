@@ -286,3 +286,35 @@ func TestGetPacketAcceptsAPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestAreasCarryCountryAndCanBeFiltered(t *testing.T) {
+	f := newFakeReads()
+	f.json("/iatas", `[{"iata":"YOW","displayName":"Ottawa"},{"iata":"SEA","displayName":"Seattle"},{"iata":"ZZ9","displayName":"Nowhere"}]`)
+	f.json("/regions", `[{"slug":"east","name":"Eastern Ontario"}]`)
+	srv := newTestServer(t, testConfig(t, nil), f)
+	cs := connect(t, srv.URL, "")
+	env, _ := call(t, cs, "beacon_list_areas", nil)
+	rows := env.Data.(map[string]any)["iatas"].([]any)
+	if len(rows) != 3 || rows[0].(map[string]any)["country"] != "CA" || rows[0].(map[string]any)["continent"] != "NA" || rows[1].(map[string]any)["country"] != "US" {
+		t.Errorf("rows %v", rows)
+	}
+	if _, has := rows[2].(map[string]any)["country"]; has {
+		t.Error("an unknown code was given a country")
+	}
+	env, _ = call(t, cs, "beacon_list_areas", map[string]any{"country": "ca"})
+	data := env.Data.(map[string]any)
+	if len(data["iatas"].([]any)) != 1 || len(data["regions"].([]any)) != 0 {
+		t.Errorf("country filter: %v", data)
+	}
+	env, _ = call(t, cs, "beacon_list_areas", map[string]any{"search": "ONT"})
+	data = env.Data.(map[string]any)
+	if len(data["iatas"].([]any)) != 0 || len(data["regions"].([]any)) != 1 {
+		t.Errorf("search: %v", data)
+	}
+	if env, _ := call(t, cs, "beacon_list_areas", map[string]any{"country": "JP"}); env.Status != "not_found" {
+		t.Errorf("no match: %q", env.Status)
+	}
+	if _, res := call(t, cs, "beacon_list_areas", map[string]any{"country": "Canada"}); !res.IsError {
+		t.Error("a country name was accepted as a code")
+	}
+}
