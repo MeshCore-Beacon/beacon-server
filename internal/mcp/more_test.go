@@ -5,10 +5,13 @@ package mcp
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/MeshCore-Beacon/beacon-server/internal/api"
 )
 
 func TestCompareAreasTellsCodesFromRegions(t *testing.T) {
@@ -211,5 +214,75 @@ func TestAreaListSaysWhenItIsCut(t *testing.T) {
 	env, res := call(t, connect(t, srv.URL, ""), "beacon_list_areas", nil)
 	if res.IsError || len(env.Data.(map[string]any)["iatas"].([]any)) != maxAreas || len(env.Notes) != 1 || !strings.Contains(env.Notes[0], "1005 iatas") {
 		t.Errorf("status %q notes %v", env.Status, env.Notes)
+	}
+}
+
+func TestPayloadTypesMatchTheServer(t *testing.T) {
+	for _, name := range payloadTypes {
+		if api.PayloadTypeFromString(name) < 0 {
+			t.Errorf("the server does not know payload type %q", name)
+		}
+	}
+	// Every type the server names must be offered, so a question about any of them can be asked.
+	offered := map[int16]bool{}
+	for _, name := range payloadTypes {
+		offered[api.PayloadTypeFromString(name)] = true
+	}
+	for code := int16(0); code <= 0x0F; code++ {
+		name := api.PayloadTypeName(code)
+		if name == "reserved" || name == "unknown" {
+			continue
+		}
+		if !offered[code] {
+			t.Errorf("payload type %d (%s) is not offered", code, name)
+		}
+	}
+}
+
+func TestSearchPacketsByRequestType(t *testing.T) {
+	f := newFakeReads()
+	f.json("/packets", `{"items":[],"hasMore":false}`)
+	srv := newTestServer(t, testConfig(t, nil), f)
+	if env, res := call(t, connect(t, srv.URL, ""), "beacon_search_packets", map[string]any{"iata": "SEA", "payloadType": "request"}); res.IsError {
+		t.Fatalf("%+v", env.Error)
+	}
+	if q := f.last(t).URL.Query(); q.Get("payloadTypeName") != "request" || q.Get("iatas") != "SEA" {
+		t.Errorf("query: %v", q)
+	}
+}
+
+func TestGetPacketAcceptsAPrefix(t *testing.T) {
+	f := newFakeReads()
+	full := "aabbccdd00112233"
+	f.json("/packets/"+full, `{"packetHash":"`+full+`","observations":[]}`)
+	f.routes["/packets"] = func(r *http.Request) (int, string) {
+		switch r.URL.Query().Get("hashPrefix") {
+		case "aabbcc":
+			return 200, `{"items":[{"packetHash":"` + full + `"}]}`
+		case "aa":
+			return 400, `{"error":{"code":"bad_request","message":"hashPrefix too short"}}`
+		case "aabb":
+			return 200, `{"items":[{"packetHash":"` + full + `","payloadTypeName":"advert"},{"packetHash":"aabb000000000000"}]}`
+		}
+		return 200, `{"items":[]}`
+	}
+	srv := newTestServer(t, testConfig(t, nil), f)
+	cs := connect(t, srv.URL, "")
+	for _, in := range []string{full, "AABBCC", " 0xaabbcc… ", "aabbcc..."} {
+		env, res := call(t, cs, "beacon_get_packet", map[string]any{"hash": in})
+		if res.IsError || env.Status != "ok" || env.Scope["packetHash"] != full {
+			t.Errorf("%q: status %q scope %v error %+v", in, env.Status, env.Scope, env.Error)
+		}
+	}
+	if env, res := call(t, cs, "beacon_get_packet", map[string]any{"hash": "aabb"}); env.Status != "ambiguous" || len(env.Candidates) != 2 || res.IsError {
+		t.Errorf("two matches: %q %v", env.Status, env.Candidates)
+	}
+	if env, res := call(t, cs, "beacon_get_packet", map[string]any{"hash": "ffff0000"}); env.Status != "not_found" || res.IsError {
+		t.Errorf("no match: %q", env.Status)
+	}
+	for _, bad := range []string{"../admin", "zz", "abc"} {
+		if _, res := call(t, cs, "beacon_get_packet", map[string]any{"hash": bad}); !res.IsError {
+			t.Errorf("%q was accepted", bad)
+		}
 	}
 }

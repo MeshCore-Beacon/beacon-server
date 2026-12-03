@@ -5,11 +5,16 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 )
+
+// payloadTypes are the names api.PayloadTypeFromString accepts; TestPayloadTypesMatchTheServer keeps them in step.
+var payloadTypes = []string{"advert", "grp_txt", "grp_data", "txt_msg", "request", "response", "anon_req", "ack", "path", "trace", "multipart", "control", "raw_custom"}
 
 var routeTypeIDs = map[string]string{"transport_flood": "0", "flood": "1", "direct": "2", "transport_direct": "3"}
 
@@ -19,7 +24,7 @@ func trafficTools() []*tool {
 			name: "beacon_search_packets", title: "Search packets",
 			desc: "List recent packets, newest first, filtered by area, payload type, route type, scope, time or hash prefix. Each row is one packet with how many observers heard it. For one packet's full detail use beacon_get_packet.",
 			args: with(areaArgs,
-				arg{name: "payloadType", kind: "string", enum: []string{"advert", "grp_txt", "txt_msg", "trace", "anon_req"}, desc: "Payload type: advert, grp_txt (channel message), txt_msg (direct message), trace, anon_req."},
+				arg{name: "payloadType", kind: "string", enum: payloadTypes, desc: "Payload type: advert, grp_txt (channel message), grp_data, txt_msg (direct message), request, response, anon_req (anonymous request), ack, path, trace, multipart, control, raw_custom."},
 				arg{name: "routeType", kind: "string", enum: []string{"transport_flood", "flood", "direct", "transport_direct"}, desc: "Route type."},
 				arg{name: "scope", kind: "string", desc: "Transport scope name, e.g. #bc."},
 				arg{name: "hashPrefix", kind: "string", desc: "Start of a packet hash, 4-16 hex characters."},
@@ -72,15 +77,49 @@ func trafficTools() []*tool {
 			name: "beacon_get_packet", title: "Get a packet",
 			desc: "Everything known about one packet by its hash: header, decoded summary, scope, and each observer that heard it with signal and path. brokers lists the MQTT servers it arrived through, not radio hops.",
 			args: []arg{
-				{name: "hash", kind: "string", required: true, desc: "Full packet hash in hex."},
+				{name: "hash", kind: "string", required: true, desc: "Packet hash in hex. The first 4 or more characters work when they match one packet."},
 				{name: "observationLimit", kind: "integer", min: 0, max: 100, desc: "Observations to include, 0-100. Default 20."},
 				argDetail},
 			run: func(ctx context.Context, s *service, a args) (*envelope, error) {
-				hash := strings.ToLower(a.str("hash"))
-				if !hexSpec.MatchString(hash) || len(hash) < 8 || len(hash) > 64 {
-					return nil, errInvalid("hash must be a hex packet hash. Use beacon_search_packets with hashPrefix if you only have the start.")
+				// People and models paste hashes shortened, upper-cased or with an ellipsis.
+				hash := strings.ToLower(strings.TrimRight(strings.TrimPrefix(strings.TrimSpace(a.str("hash")), "0x"), ".…"))
+				if !hexSpec.MatchString(hash) || len(hash) < 4 || len(hash) > 64 {
+					return nil, errInvalid("hash must be a packet hash in hex, or at least its first 4 characters.")
 				}
 				raw, err := s.get(ctx, "/packets/"+hash, nil)
+				var ce *callError
+				if errors.As(err, &ce) && (ce.Code == codeNotFound || ce.Code == codeInvalidArgument) && len(hash) <= 16 {
+					// Not a full hash: look it up as a prefix.
+					found, ferr := s.get(ctx, "/packets", url.Values{"hashPrefix": {hash}, "limit": {"6"}})
+					if ferr != nil {
+						return nil, ferr
+					}
+					var page struct {
+						Items []map[string]any `json:"items"`
+					}
+					_ = json.Unmarshal(found, &page)
+					switch len(page.Items) {
+					case 0:
+						return &envelope{Status: "not_found", Summary: "No packet has a hash starting with " + quote(hash) + "."}, nil
+					case 1:
+						full, _ := page.Items[0]["packetHash"].(string)
+						if !hexSpec.MatchString(full) {
+							return nil, err
+						}
+						hash = strings.ToLower(full)
+						raw, err = s.get(ctx, "/packets/"+hash, nil)
+					default:
+						candidates := []map[string]any{}
+						for i, item := range page.Items {
+							if i == maxCandidates {
+								break
+							}
+							candidates = append(candidates, keep(item, "packetHash", "payloadTypeName", "lastHeardAt", "observationCount"))
+						}
+						return &envelope{Status: "ambiguous", Candidates: candidates,
+							Summary: "Several packets start with " + quote(hash) + ". Call again with one full packetHash."}, nil
+					}
+				}
 				if err != nil {
 					return nil, err
 				}
