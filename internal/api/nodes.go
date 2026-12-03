@@ -168,6 +168,43 @@ type MeshMapperRepeater struct {
 	Scopes          []MeshMapperScope       `json:"scopes"`
 	ScopesCheckedAt *int64                  `json:"scopesCheckedAt,omitempty"` // set (with empty scopes) when it answered with none
 	DefaultScope    *MeshMapperDefaultScope `json:"defaultScope,omitempty"`
+	// Range is how far away the repeater was measured hearing mobiles; omitted when MeshMapper has no data for it.
+	Range *MeshMapperRange `json:"range,omitempty"`
+}
+
+// MeshMapperRange is a repeater's measured hearing range, from wardriving samples.
+type MeshMapperRange struct {
+	ComputedAt *int64 `json:"computedAt,omitempty"` // epoch ms
+	// Disc is from zero-hop discovery pings: a mobile at a known position that the repeater answered directly.
+	Disc *MeshMapperRangeStats `json:"disc,omitempty"`
+	// FirstHop is from wardriving pings whose first hop was this repeater.
+	FirstHop *MeshMapperRangeStats `json:"firstHop,omitempty"`
+}
+
+// MeshMapperRangeStats summarises the distance from the repeater to the mobile over n samples.
+type MeshMapperRangeStats struct {
+	N      int64   `json:"n" example:"412"`
+	Newest *int64  `json:"newest,omitempty"` // epoch ms of the newest sample
+	P50Km  float64 `json:"p50Km" example:"3.7"`
+	P80Km  float64 `json:"p80Km" example:"9.2"`
+	P95Km  float64 `json:"p95Km" example:"21.4"`
+	MaxKm  float64 `json:"maxKm" example:"55"`
+	// BySNR splits the samples by the signal the repeater measured; discovery pings only.
+	BySNR *MeshMapperRangeBySNR `json:"bySnr,omitempty"`
+}
+
+// MeshMapperRangeBySNR holds the bands MeshMapper had enough samples for.
+type MeshMapperRangeBySNR struct {
+	Strong *MeshMapperRangeBand `json:"strong,omitempty"`
+	Medium *MeshMapperRangeBand `json:"medium,omitempty"`
+	Weak   *MeshMapperRangeBand `json:"weak,omitempty"`
+}
+
+// MeshMapperRangeBand is the distance for one signal band.
+type MeshMapperRangeBand struct {
+	N     int64   `json:"n" example:"120"`
+	P50Km float64 `json:"p50Km" example:"1.1"`
+	P80Km float64 `json:"p80Km" example:"2.4"`
 }
 
 // MeshMapperSite holds admin-entered site details; each field is omitted when unset.

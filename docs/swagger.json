@@ -8958,6 +8958,99 @@
                 }
             }
         },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRange": {
+            "type": "object",
+            "properties": {
+                "computedAt": {
+                    "description": "epoch ms",
+                    "type": "integer"
+                },
+                "disc": {
+                    "description": "Disc is from zero-hop discovery pings: a mobile at a known position that the repeater answered directly.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeStats"
+                        }
+                    ]
+                },
+                "firstHop": {
+                    "description": "FirstHop is from wardriving pings whose first hop was this repeater.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeStats"
+                        }
+                    ]
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeBand": {
+            "type": "object",
+            "properties": {
+                "n": {
+                    "type": "integer",
+                    "example": 120
+                },
+                "p50Km": {
+                    "type": "number",
+                    "example": 1.1
+                },
+                "p80Km": {
+                    "type": "number",
+                    "example": 2.4
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeBySNR": {
+            "type": "object",
+            "properties": {
+                "medium": {
+                    "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeBand"
+                },
+                "strong": {
+                    "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeBand"
+                },
+                "weak": {
+                    "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeBand"
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeStats": {
+            "type": "object",
+            "properties": {
+                "bySnr": {
+                    "description": "BySNR splits the samples by the signal the repeater measured; discovery pings only.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeBySNR"
+                        }
+                    ]
+                },
+                "maxKm": {
+                    "type": "number",
+                    "example": 55
+                },
+                "n": {
+                    "type": "integer",
+                    "example": 412
+                },
+                "newest": {
+                    "description": "epoch ms of the newest sample",
+                    "type": "integer"
+                },
+                "p50Km": {
+                    "type": "number",
+                    "example": 3.7
+                },
+                "p80Km": {
+                    "type": "number",
+                    "example": 9.2
+                },
+                "p95Km": {
+                    "type": "number",
+                    "example": 21.4
+                }
+            }
+        },
         "github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRepeater": {
             "type": "object",
             "properties": {
@@ -8981,6 +9074,14 @@
                 "iata": {
                     "description": "region of its latest advert, per MeshMapper",
                     "type": "string"
+                },
+                "range": {
+                    "description": "Range is how far away the repeater was measured hearing mobiles; omitted when MeshMapper has no data for it.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRange"
+                        }
+                    ]
                 },
                 "scopes": {
                     "type": "array",

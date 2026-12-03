@@ -896,6 +896,68 @@ definitions:
       updatedAt:
         type: integer
     type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRange:
+    properties:
+      computedAt:
+        description: epoch ms
+        type: integer
+      disc:
+        allOf:
+        - $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeStats'
+        description: 'Disc is from zero-hop discovery pings: a mobile at a known position
+          that the repeater answered directly.'
+      firstHop:
+        allOf:
+        - $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeStats'
+        description: FirstHop is from wardriving pings whose first hop was this repeater.
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeBand:
+    properties:
+      "n":
+        example: 120
+        type: integer
+      p50Km:
+        example: 1.1
+        type: number
+      p80Km:
+        example: 2.4
+        type: number
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeBySNR:
+    properties:
+      medium:
+        $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeBand'
+      strong:
+        $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeBand'
+      weak:
+        $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeBand'
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeStats:
+    properties:
+      bySnr:
+        allOf:
+        - $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeBySNR'
+        description: BySNR splits the samples by the signal the repeater measured;
+          discovery pings only.
+      maxKm:
+        example: 55
+        type: number
+      "n":
+        example: 412
+        type: integer
+      newest:
+        description: epoch ms of the newest sample
+        type: integer
+      p50Km:
+        example: 3.7
+        type: number
+      p80Km:
+        example: 9.2
+        type: number
+      p95Km:
+        example: 21.4
+        type: number
+    type: object
   github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRepeater:
     properties:
       admins:
@@ -913,6 +975,11 @@ definitions:
       iata:
         description: region of its latest advert, per MeshMapper
         type: string
+      range:
+        allOf:
+        - $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRange'
+        description: Range is how far away the repeater was measured hearing mobiles;
+          omitted when MeshMapper has no data for it.
       scopes:
         items:
           $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperScope'
