@@ -159,6 +159,12 @@ SELECT (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = $1)
     OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = $1)
     OR EXISTS (SELECT 1 FROM repeater_readings lr WHERE lr.observer_public_key = $1 AND lr.foreign_source AND lr.received_at > now() - interval '24 hours'))::boolean;
 
+-- name: GetAdvertRoles :one
+SELECT EXISTS (SELECT 1 FROM observers WHERE public_key = @public_key::bytea) AS is_observer,
+       (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = @public_key::bytea)
+    OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = @public_key::bytea)
+    OR EXISTS (SELECT 1 FROM repeater_readings lr WHERE lr.observer_public_key = @public_key::bytea AND lr.foreign_source AND lr.received_at > now() - interval '24 hours'))::boolean AS is_poller;
+
 -- name: DeletePollingCandidates :exec
 DELETE FROM polling_candidates WHERE observer_public_key = $1;
 
