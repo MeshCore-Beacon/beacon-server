@@ -320,6 +320,7 @@ type Querier interface {
 	GetRadioPresets(ctx context.Context, arg GetRadioPresetsParams) ([]MvRadioPreset, error)
 	// The newest packet time retention has deleted; observations heard after it plus 30 minutes are all still stored.
 	GetRawDeletedBefore(ctx context.Context) (pgtype.Timestamptz, error)
+	GetReachNode(ctx context.Context, id uuid.UUID) (GetReachNodeRow, error)
 	GetRegion(ctx context.Context, id int32) (GetRegionRow, error)
 	GetRegionBySlug(ctx context.Context, slug string) (GetRegionBySlugRow, error)
 	GetRegionIATAs(ctx context.Context, regionID int32) ([]string, error)
@@ -458,6 +459,8 @@ type Querier interface {
 	ListAllChannelMessagesPlainScoped(ctx context.Context, arg ListAllChannelMessagesPlainScopedParams) ([]ListAllChannelMessagesPlainScopedRow, error)
 	// Every channel with since, optionally by scope (no sites): a walk by id.
 	ListAllChannelMessagesSince(ctx context.Context, arg ListAllChannelMessagesSinceParams) ([]ListAllChannelMessagesSinceRow, error)
+	// Every node known in the areas, with the start of its key.
+	ListAreaCandidates(ctx context.Context, arg ListAreaCandidatesParams) ([]ListAreaCandidatesRow, error)
 	// Paths of flood adverts heard in the "to" areas, with where each sender says it is. The caller keeps the
 	// senders that sit on the "from" side and tallies the hops.
 	ListAreaCarrierPaths(ctx context.Context, arg ListAreaCarrierPathsParams) ([]ListAreaCarrierPathsRow, error)
@@ -500,6 +503,10 @@ type Querier interface {
 	// Keep the non-null tuple boundary separate from the legacy optional cursor so
 	// generic prepared plans see a plain row comparison on (last_seen, id).
 	ListChannelsAfter(ctx context.Context, arg ListChannelsAfterParams) ([]Channel, error)
+	// What the two sides heard of those packets. A trace keeps SNR bytes in its path, not hop hashes.
+	ListCrossingObservations(ctx context.Context, arg ListCrossingObservationsParams) ([]ListCrossingObservationsRow, error)
+	// Flood packets heard on both sides in the window, newest first.
+	ListCrossingPackets(ctx context.Context, arg ListCrossingPacketsParams) ([][]byte, error)
 	// Only complete hours whose raw rows are still intact can be re-rolled. Queued missing hours
 	// wait: their first roll consumes the entry only if the entry predates its snapshot.
 	ListDirtyRollupHours(ctx context.Context, limit int32) ([]pgtype.Timestamptz, error)
@@ -556,6 +563,8 @@ type Querier interface {
 	// $13..$18 are the ingest process's live counts (obscount): for an hour from $13 on, the whole
 	// minutes before $14 come from the counts and only [$14, slice end) is read raw.
 	ListObserverDirectory(ctx context.Context, arg ListObserverDirectoryParams) (string, error)
+	// An observer sits where the node with its key is; the catalogue says whether that node moves.
+	ListObserverPlaces(ctx context.Context, ids []uuid.UUID) ([]ListObserverPlacesRow, error)
 	// Every target the observer's own claim names or it holds an assignment for: what leaving the elections touches.
 	ListObserverPollingTargets(ctx context.Context, observerPublicKey []byte) ([][]byte, error)
 	// The observer's requested assignments to other targets that are still requested, with the age of each target's
@@ -635,6 +644,7 @@ type Querier interface {
 	ListPacketsWindow(ctx context.Context, arg ListPacketsWindowParams) ([]ListPacketsWindowRow, error)
 	// ListPacketsWindow with branch 1 run once per named scope and branch 2 limited to those scopes.
 	ListPacketsWindowScoped(ctx context.Context, arg ListPacketsWindowScopedParams) ([]ListPacketsWindowScopedRow, error)
+	ListPlacedIATACentres(ctx context.Context) ([]ListPlacedIATACentresRow, error)
 	ListPollingAdminStops(ctx context.Context) ([]PollingAdminStop, error)
 	// Evidence: zero-hop adverts of the target this observer heard since $3, with missing signal (0/0) left out. mean_snr is 0 when n is 0.
 	ListPollingCandidates(ctx context.Context, arg ListPollingCandidatesParams) ([]ListPollingCandidatesRow, error)
@@ -643,6 +653,12 @@ type Querier interface {
 	// requested target is always listed, so its requests move between waiting and active. An observer that sent status
 	// since status_after is never polled, so a claim alone does not list one; leftover assignments still do, to clear them.
 	ListPollingTargets(ctx context.Context, arg ListPollingTargetsParams) ([][]byte, error)
+	// Everywhere those packets were heard with that first hop.
+	ListReachObservations(ctx context.Context, arg ListReachObservationsParams) ([]ListReachObservationsRow, error)
+	// Flood packets heard in the areas whose first hop has one of the hashes, newest first.
+	ListReachPackets(ctx context.Context, arg ListReachPacketsParams) ([][]byte, error)
+	// Other relays known in the areas whose key starts with the same byte.
+	ListReachRivals(ctx context.Context, arg ListReachRivalsParams) ([]ListReachRivalsRow, error)
 	// Every region with its members, for reconciling imported MeshMapper groups.
 	ListRegionState(ctx context.Context) ([]ListRegionStateRow, error)
 	// ============================================================

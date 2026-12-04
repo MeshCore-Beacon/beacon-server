@@ -318,3 +318,45 @@ func TestListAreaCarriers(t *testing.T) {
 		t.Errorf("an area without a position: got %d", w.Code)
 	}
 }
+
+func TestAnalyzeCrossings(t *testing.T) {
+	var got api.CrossingQuery
+	fail := error(nil)
+	r := chi.NewRouter()
+	r.Get("/routes/crossings", analyzeCrossings(stubReader{
+		analyzeCrossings: func(_ context.Context, q api.CrossingQuery) (*api.Crossings, error) {
+			got = q
+			return &api.Crossings{Repeaters: []api.CrossingRepeater{}}, fail
+		},
+	}))
+	get := func(query string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/routes/crossings"+query, nil))
+		return w
+	}
+	w := get("?sideA=sea,PAE,sea&sideB=%20ykm%20")
+	if w.Code != http.StatusOK || len(got.SideA) != 2 || got.SideA[0] != "PAE" || got.SideA[1] != "SEA" || got.SideB[0] != "YKM" || got.Hours != 24 {
+		t.Fatalf("%d %+v", w.Code, got)
+	}
+	if !strings.Contains(w.Body.String(), `"crossingPackets":0`) || !strings.Contains(w.Body.String(), `"repeaters":[]`) {
+		t.Errorf("body: %s", w.Body.String())
+	}
+	if get("?sideA=SEA&sideB=YKM&hours=72"); got.Hours != 72 {
+		t.Errorf("%+v", got)
+	}
+	for _, bad := range []string{"", "?sideA=SEA", "?sideB=YKM", "?sideA=SEA&sideB=SEA", "?sideA=SEATTLE&sideB=YKM", "?sideA=SE-&sideB=YKM",
+		"?sideA=SEA&sideB=YKM&hours=73", "?sideA=SEA&sideB=YKM&hours=0", "?sideA=SEA&sideB=YKM&hours=x",
+		"?sideA=A01,A02,A03,A04,A05,A06,A07,A08,A09,A10,A11,A12,A13,A14,A15,A16,A17,A18,A19,A20,A21&sideB=YKM"} {
+		if w := get(bad); w.Code != http.StatusBadRequest {
+			t.Errorf("%q: %d", bad, w.Code)
+		}
+	}
+	fail = api.ErrTooMuchTraffic
+	if w := get("?sideA=SEA&sideB=YKM"); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "fewer hours") {
+		t.Errorf("too much: %d %s", w.Code, w.Body.String())
+	}
+	fail = context.DeadlineExceeded
+	if w := get("?sideA=SEA&sideB=YKM"); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("timeout: %d", w.Code)
+	}
+}

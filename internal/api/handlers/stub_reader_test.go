@@ -72,6 +72,8 @@ type stubReader struct {
 	searchKnownRoutes            func(ctx context.Context, iatas []string, fromHash, toHash string) ([]api.KnownRoute, error)
 	searchCrossIATARoutes        func(ctx context.Context, q api.CrossRouteSearch) ([]api.CrossIATARoute, error)
 	listAreaCarriers             func(context.Context, api.AreaCarrierQuery) (*api.AreaCarriers, error)
+	analyzeCrossings             func(context.Context, api.CrossingQuery) (*api.Crossings, error)
+	getNodeReach                 func(context.Context, api.NodeReachQuery) (*api.NodeReach, error)
 	getNodesByIDs                func(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]*api.ResolvedNode, error)
 }
 
@@ -477,4 +479,18 @@ func (s stubReader) ListAreaCarriers(ctx context.Context, q api.AreaCarrierQuery
 		return s.listAreaCarriers(ctx, q)
 	}
 	return &api.AreaCarriers{Carriers: []api.AreaCarrier{}}, nil
+}
+
+func (s stubReader) AnalyzeCrossings(ctx context.Context, q api.CrossingQuery) (*api.Crossings, error) {
+	if s.analyzeCrossings != nil {
+		return s.analyzeCrossings(ctx, q)
+	}
+	return &api.Crossings{}, nil
+}
+
+func (s stubReader) GetNodeReach(ctx context.Context, q api.NodeReachQuery) (*api.NodeReach, error) {
+	if s.getNodeReach != nil {
+		return s.getNodeReach(ctx, q)
+	}
+	return &api.NodeReach{}, nil
 }

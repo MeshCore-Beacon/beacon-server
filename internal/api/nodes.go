@@ -4,6 +4,7 @@
 package api
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/google/uuid"
@@ -268,4 +269,70 @@ func NodeTypeFromString(s string) int16 {
 	default:
 		return 0
 	}
+}
+
+// ErrNodeWithoutPosition means a node has no usable coordinates.
+var ErrNodeWithoutPosition = errors.New("the node has no position on record")
+
+// NodeReachQuery asks where packets that started through a repeater were heard.
+type NodeReachQuery struct {
+	NodeID  uuid.UUID
+	Hours   int
+	MaxHops int // 0 means no limit
+}
+
+// NodeReach answers a NodeReachQuery from flood packets whose first hop is the node.
+type NodeReach struct {
+	Node  CrossingPlace `json:"node"`
+	Since int64         `json:"since"` // epoch ms
+	Until int64         `json:"until"` // epoch ms
+	// MaxHops echoes the limit asked for; absent when there was none.
+	MaxHops int `json:"maxHops,omitempty"`
+	// HashSizesUsed are the path hash sizes (bytes) at which no other nearby relay shares the
+	// node's hash. Paths at other sizes are not counted.
+	HashSizesUsed []int `json:"hashSizesUsed"`
+	Packets       int   `json:"packets"`
+	Hearings      int   `json:"hearings"` // observer reports of those packets
+	// FarthestKm is the distance to the farthest placed observer that heard one.
+	FarthestKm   *float64             `json:"farthestKm,omitempty"`
+	HopHistogram []NodeReachHops      `json:"hopHistogram"`
+	Areas        []NodeReachArea      `json:"areas"`
+	Directions   []NodeReachDirection `json:"directions"`
+	// Observers are the placed observers that heard one, farthest first, at most 100.
+	Observers []NodeReachObserver `json:"observers,omitempty"`
+	Notes     []string            `json:"notes"`
+}
+
+// NodeReachHops counts what was heard at one hop count.
+type NodeReachHops struct {
+	Hops     int `json:"hops"`
+	Packets  int `json:"packets"`
+	Hearings int `json:"hearings"`
+}
+
+// NodeReachArea is one area that heard the node's packets.
+type NodeReachArea struct {
+	IATA       string   `json:"iata"`
+	Packets    int      `json:"packets"`
+	MinHops    int      `json:"minHops"`
+	MedianHops int      `json:"medianHops"`
+	Km         *float64 `json:"km,omitempty"` // to where the area's observers are
+}
+
+// NodeReachDirection is the farthest placed observer in one compass direction.
+type NodeReachDirection struct {
+	Direction string            `json:"direction"` // N, NE, E, SE, S, SW, W or NW
+	Observer  NodeReachObserver `json:"observer"`
+}
+
+// NodeReachObserver is one placed observer that heard the node's packets.
+type NodeReachObserver struct {
+	ID      uuid.UUID `json:"id"`
+	Name    string    `json:"name"`
+	IATA    string    `json:"iata"`
+	Lat     float64   `json:"lat"`
+	Lon     float64   `json:"lon"`
+	Km      float64   `json:"km"`
+	MinHops int       `json:"minHops"`
+	Packets int       `json:"packets"`
 }

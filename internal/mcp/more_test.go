@@ -344,3 +344,87 @@ func TestAreaCarriers(t *testing.T) {
 		}
 	}
 }
+
+func TestAnalyzeCrossings(t *testing.T) {
+	f := newFakeReads()
+	f.json("/routes/crossings", `{"sideA":["PAE","SEA"],"sideB":["YKM"],"since":1,"until":2,"crossingPackets":40,"aToB":25,"bToA":10,"unclearDirection":5,"pathsRead":90,"hopsRead":300,"hopsMatched":100,"hopsMatchedShare":0.333,"packetsWithMatchedPaths":30,"packetsWithCrossingStepSeen":20,"crossingPoints":[{"id":"0d96455c-692a-451a-81d2-9eccc2cd0d02","name":"Stacker","role":"first hop on the far side","packets":12,"share":0.6}],"lastHopsBeforeCrossing":[],"bridges":[],"repeaters":[{"id":"0d96455c-692a-451a-81d2-9eccc2cd0d02","name":"Stacker","side":"B","packets":18,"share":0.6}],"shareOf":{"crossingPoints":"packetsWithCrossingStepSeen","bridges":"packetsWithCrossingStepSeen","repeaters":"packetsWithMatchedPaths"},"map":{"nodes":[],"links":[{"from":"0d96455c-692a-451a-81d2-9eccc2cd0d02","to":"0d96455c-692a-451a-81d2-9eccc2cd0d03","packets":3,"crossing":true}]},"notes":["method","not proof that it is essential"]}`)
+	srv := newTestServer(t, testConfig(t, nil), f)
+	cs := connect(t, srv.URL, "")
+	env, res := call(t, cs, "beacon_analyze_crossings", map[string]any{"sideA": "sea, pae", "sideB": " ykm ", "hours": 6})
+	if res.IsError {
+		t.Fatalf("%+v", env.Error)
+	}
+	if q := f.last(t).URL.Query(); q.Get("sideA") != "SEA,PAE" || q.Get("sideB") != "YKM" || q.Get("hours") != "6" {
+		t.Errorf("query: %v", q)
+	}
+	want := `40 packet(s) were heard on both sides (25 from side A, 10 from side B, 5 unclear); 33% of hops could be matched to one repeater. Most often on crossing paths: "Stacker" (60%).`
+	if env.Summary != want {
+		t.Errorf("summary: %s", env.Summary)
+	}
+	data, _ := env.Data.(map[string]any)
+	if _, ok := data["notes"]; ok {
+		t.Error("notes stayed in data")
+	}
+	if _, ok := data["map"]; ok || data["mapAvailable"] == nil {
+		t.Errorf("the map came without being asked for: %v", data)
+	}
+	if len(env.Notes) != 3 || env.Notes[1] != "not proof that it is essential" || env.Notes[2] != untrustedNote {
+		t.Errorf("notes: %v", env.Notes)
+	}
+	env, _ = call(t, cs, "beacon_analyze_crossings", map[string]any{"sideA": "SEA", "sideB": "YKM", "map": true})
+	if data, _ := env.Data.(map[string]any); data["map"] == nil || data["mapAvailable"] != nil {
+		t.Errorf("no map when asked: %v", env.Data)
+	}
+	if q := f.last(t).URL.Query(); q.Get("hours") != "24" {
+		t.Errorf("default hours: %v", q)
+	}
+	f.json("/routes/crossings", `{"crossingPackets":0,"repeaters":[],"notes":[]}`)
+	if env, _ := call(t, cs, "beacon_analyze_crossings", map[string]any{"sideA": "SEA", "sideB": "YKM"}); env.Summary != "No flood packet was heard on both sides in the window." {
+		t.Errorf("empty summary: %s", env.Summary)
+	}
+	for _, bad := range []map[string]any{{"sideA": "SEA"}, {"sideA": "", "sideB": "YKM"}, {"sideA": "not a code", "sideB": "YKM"}, {"sideA": "SEA", "sideB": "YKM", "hours": 73}} {
+		if _, res := call(t, cs, "beacon_analyze_crossings", bad); !res.IsError {
+			t.Errorf("accepted %v", bad)
+		}
+	}
+}
+
+func TestRepeaterReach(t *testing.T) {
+	const id = "0d96455c-692a-451a-81d2-9eccc2cd0d02"
+	f := newFakeReads()
+	f.json("/nodes/"+id, `{"id":"`+id+`","name":"Powerline Trail"}`)
+	f.json("/nodes/"+id+"/reach", `{"node":{"id":"`+id+`","name":"Powerline Trail"},"since":1,"until":2,"hashSizesUsed":[2,3],"packets":12,"hearings":40,"farthestKm":181.4,"hopHistogram":[{"hops":1,"packets":12,"hearings":20}],"areas":[{"iata":"SEA","packets":12,"minHops":1,"medianHops":2,"km":4.2},{"iata":"YKM","packets":3,"minHops":4,"medianHops":5,"km":180}],"directions":[{"direction":"SE","observer":{"id":"0d96455c-692a-451a-81d2-9eccc2cd0d03","name":"ykm","iata":"YKM","lat":46.6,"lon":-120.5,"km":181.4,"minHops":4,"packets":3}}],"observers":[{"id":"0d96455c-692a-451a-81d2-9eccc2cd0d03","name":"ykm","iata":"YKM","lat":46.6,"lon":-120.5,"km":181.4,"minHops":4,"packets":3}],"notes":["method","limits"]}`)
+	srv := newTestServer(t, testConfig(t, nil), f)
+	cs := connect(t, srv.URL, "")
+	env, res := call(t, cs, "beacon_repeater_reach", map[string]any{"node": id, "maxHops": 3})
+	if res.IsError {
+		t.Fatalf("%+v", env.Error)
+	}
+	if q := f.last(t).URL.Query(); q.Get("hours") != "24" || q.Get("maxHops") != "3" {
+		t.Errorf("query: %v", q)
+	}
+	if env.Summary != "12 packet(s) went through it first and were heard in 2 area(s); the farthest placed observer was 181 km away." {
+		t.Errorf("summary: %s", env.Summary)
+	}
+	data, _ := env.Data.(map[string]any)
+	if data["observers"] != nil || data["directions"] == nil || data["notes"] != nil {
+		t.Errorf("data: %v", data)
+	}
+	if len(env.Notes) != 3 || env.Notes[2] != untrustedNote {
+		t.Errorf("notes: %v", env.Notes)
+	}
+	env, _ = call(t, cs, "beacon_repeater_reach", map[string]any{"node": id, "hours": 48, "map": true})
+	if data, _ := env.Data.(map[string]any); data["observers"] == nil {
+		t.Errorf("no observers when asked: %v", env.Data)
+	}
+	if q := f.last(t).URL.Query(); q.Get("hours") != "48" || q.Has("maxHops") {
+		t.Errorf("query: %v", q)
+	}
+	f.json("/nodes/"+id+"/reach", `{"packets":0,"areas":[],"directions":[],"notes":["shared"]}`)
+	if env, _ := call(t, cs, "beacon_repeater_reach", map[string]any{"node": id}); !strings.Contains(env.Summary, "No flood packet") {
+		t.Errorf("empty summary: %s", env.Summary)
+	}
+	if _, res := call(t, cs, "beacon_repeater_reach", map[string]any{"node": id, "maxHops": 64}); !res.IsError {
+		t.Error("accepted 64 hops")
+	}
+}

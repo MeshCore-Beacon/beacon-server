@@ -506,3 +506,11 @@ func (s *stubReader) ListObserverDirectory(context.Context, api.ObserverDirector
 func (s *stubReader) ListAreaCarriers(_ context.Context, _ api.AreaCarrierQuery) (*api.AreaCarriers, error) {
 	return nil, nil
 }
+
+func (s *stubReader) AnalyzeCrossings(_ context.Context, _ api.CrossingQuery) (*api.Crossings, error) {
+	return nil, nil
+}
+
+func (s *stubReader) GetNodeReach(_ context.Context, _ api.NodeReachQuery) (*api.NodeReach, error) {
+	return nil, nil
+}

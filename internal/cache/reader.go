@@ -17,6 +17,8 @@ import (
 
 const (
 	keyIATAs                    = "beacon:iatas"
+	keyCrossingsPrefix          = "beacon:crossings:"
+	keyNodeReachPrefix          = "beacon:node:reach:"
 	keyObserverBrokerNames      = "beacon:observer_broker_names"
 	keyIATAPrefix               = "beacon:iata:"
 	keyIATABorderPrefix         = "beacon:iata:border:"
@@ -430,6 +432,26 @@ func (cr *CachedReader) SearchCrossIATARoutes(ctx context.Context, q api.CrossRo
 // ListAreaCarriers implements [api.Reader]. Passed through: the window moves with the clock.
 func (cr *CachedReader) ListAreaCarriers(ctx context.Context, q api.AreaCarrierQuery) (*api.AreaCarriers, error) {
 	return cr.inner.ListAreaCarriers(ctx, q)
+}
+
+// analysisTTL is how long a crossing or reach answer is reused. The window moves with the clock,
+// but a minute of it is nothing next to the hours it covers, and the read is a heavy one.
+const analysisTTL = time.Minute
+
+// AnalyzeCrossings implements [api.Reader].
+func (cr *CachedReader) AnalyzeCrossings(ctx context.Context, q api.CrossingQuery) (*api.Crossings, error) {
+	key := fmt.Sprintf("%s%s:%s:%d", keyCrossingsPrefix, strings.Join(q.SideA, ","), strings.Join(q.SideB, ","), q.Hours)
+	return getOrSet(ctx, cr.c, key, analysisTTL, func(ctx context.Context) (*api.Crossings, error) {
+		return cr.inner.AnalyzeCrossings(ctx, q)
+	})
+}
+
+// GetNodeReach implements [api.Reader].
+func (cr *CachedReader) GetNodeReach(ctx context.Context, q api.NodeReachQuery) (*api.NodeReach, error) {
+	key := fmt.Sprintf("%s%s:%d:%d", keyNodeReachPrefix, q.NodeID, q.Hours, q.MaxHops)
+	return getOrSet(ctx, cr.c, key, analysisTTL, func(ctx context.Context) (*api.NodeReach, error) {
+		return cr.inner.GetNodeReach(ctx, q)
+	})
 }
 
 // ListTraceTags implements [api.Reader].

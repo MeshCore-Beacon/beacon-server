@@ -245,3 +245,11 @@ func (e errReader) SearchCrossIATARoutes(ctx context.Context, q api.CrossRouteSe
 func (e errReader) ListAreaCarriers(ctx context.Context, q api.AreaCarrierQuery) (*api.AreaCarriers, error) {
 	return nil, e.err
 }
+
+func (e errReader) AnalyzeCrossings(ctx context.Context, q api.CrossingQuery) (*api.Crossings, error) {
+	return nil, e.err
+}
+
+func (e errReader) GetNodeReach(ctx context.Context, q api.NodeReachQuery) (*api.NodeReach, error) {
+	return nil, e.err
+}

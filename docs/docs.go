@@ -5135,6 +5135,77 @@ const docTemplate = `{
                 }
             }
         },
+        "/nodes/{nodeId}/reach": {
+            "get": {
+                "description": "Counts flood packets whose first hop is this node: the first hash on a heard path is\nthe node's own, at a hash size where no other relay within 300 km shares it. For those\npackets it reports the areas and observers that heard them, after how many hops (the\nnode itself is hop 1), and the farthest placed observer in each compass direction. It\nshows where such packets were heard, not everything the node can reach; distances are\nstraight lines to observers.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Nodes"
+                ],
+                "summary": "Where packets that started through a repeater were heard",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Node UUID",
+                        "name": "nodeId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Hours to look back, 1-72 (default 24)",
+                        "name": "hours",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only count hearings at up to this many hops, 1-63",
+                        "name": "maxHops",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReach"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api_handlers.APIError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api_handlers.APIError"
+                        }
+                    },
+                    "422": {
+                        "description": "The node has no position, or there is too much traffic to read",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api_handlers.APIError"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api_handlers.APIError"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api_handlers.APIError"
+                        }
+                    }
+                }
+            }
+        },
         "/nodes/{nodeId}/telemetry": {
             "get": {
                 "description": "Repeater readings bucketed into UTC windows. Counters are increments within the bucket, uptimeSeconds is the bucket maximum, the rest are averages; a field is omitted when no reading in the bucket carried it. Untrusted readings are left out unless include=untrusted, and counted in untrustedReadings. polled is true when the node has any reading at all. Answers as for an unpolled node when polling is off.",
@@ -6290,6 +6361,72 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api_handlers.APIError"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api_handlers.APIError"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api_handlers.APIError"
+                        }
+                    }
+                }
+            }
+        },
+        "/routes/crossings": {
+            "get": {
+                "description": "Reads the newest flood packets heard on both sides (at most 2000) and walks the paths\nrecorded on the far side of each. A packet starts on the side that heard it with the\nfewest hops. A hop is matched to a node only when its hash names exactly one node known\non either side and within 300 km of them, so only part of the hops (often about a third)\ncan be read: the answer shows the paths that could be seen, not all traffic. Counts are\nper packet. Map links are straight lines between adjacent matched hops, not radio paths.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Routes"
+                ],
+                "summary": "Repeaters that carry flood traffic between two groups of areas",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "IATA codes on one side, comma-separated (1-20)",
+                        "name": "sideA",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "IATA codes on the other side, comma-separated (1-20)",
+                        "name": "sideB",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Hours to look back, 1-72 (default 24)",
+                        "name": "hours",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.Crossings"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api_handlers.APIError"
+                        }
+                    },
+                    "422": {
+                        "description": "Too much traffic to read: use fewer hours or fewer areas",
                         "schema": {
                             "$ref": "#/definitions/internal_api_handlers.APIError"
                         }
@@ -8799,6 +8936,247 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingBridge": {
+            "type": "object",
+            "properties": {
+                "from": {
+                    "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingPlace"
+                },
+                "km": {
+                    "type": "number"
+                },
+                "packets": {
+                    "type": "integer"
+                },
+                "share": {
+                    "type": "number"
+                },
+                "to": {
+                    "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingPlace"
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingMap": {
+            "type": "object",
+            "properties": {
+                "links": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingMapLink"
+                    }
+                },
+                "nodes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingMapNode"
+                    }
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingMapLink": {
+            "type": "object",
+            "properties": {
+                "crossing": {
+                    "type": "boolean"
+                },
+                "from": {
+                    "type": "string"
+                },
+                "packets": {
+                    "type": "integer"
+                },
+                "to": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingMapNode": {
+            "type": "object",
+            "properties": {
+                "crossings": {
+                    "description": "packets it was the first far-side hop of",
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "label": {
+                    "description": "1-12, crossing points first",
+                    "type": "integer"
+                },
+                "lat": {
+                    "type": "number"
+                },
+                "lon": {
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "packets": {
+                    "type": "integer"
+                },
+                "side": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingPlace": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "lat": {
+                    "type": "number"
+                },
+                "lon": {
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "type": {
+                    "description": "companion, repeater, room_server or sensor",
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingRepeater": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "lat": {
+                    "type": "number"
+                },
+                "lon": {
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "packets": {
+                    "type": "integer"
+                },
+                "role": {
+                    "type": "string"
+                },
+                "share": {
+                    "description": "0-1, of the count shareOf names",
+                    "type": "number"
+                },
+                "side": {
+                    "description": "A, B or unknown",
+                    "type": "string"
+                },
+                "type": {
+                    "description": "companion, repeater, room_server or sensor",
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.Crossings": {
+            "type": "object",
+            "properties": {
+                "aToB": {
+                    "type": "integer"
+                },
+                "bToA": {
+                    "type": "integer"
+                },
+                "bridges": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingBridge"
+                    }
+                },
+                "crossingPackets": {
+                    "type": "integer"
+                },
+                "crossingPoints": {
+                    "description": "CrossingPoints are the first hops on the far side.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingRepeater"
+                    }
+                },
+                "hopsMatched": {
+                    "description": "hops whose hash names exactly one node",
+                    "type": "integer"
+                },
+                "hopsMatchedShare": {
+                    "description": "HopsMatchedShare is hopsMatched / hopsRead, 0-1.",
+                    "type": "number"
+                },
+                "hopsRead": {
+                    "type": "integer"
+                },
+                "lastHopsBeforeCrossing": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingRepeater"
+                    }
+                },
+                "map": {
+                    "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingMap"
+                },
+                "notes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "packetsWithCrossingStepSeen": {
+                    "type": "integer"
+                },
+                "packetsWithMatchedPaths": {
+                    "type": "integer"
+                },
+                "pathsRead": {
+                    "description": "paths recorded on the far side",
+                    "type": "integer"
+                },
+                "repeaters": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingRepeater"
+                    }
+                },
+                "shareOf": {
+                    "description": "ShareOf names the count each list's share is a share of.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "sideA": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "sideB": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "since": {
+                    "description": "epoch ms",
+                    "type": "integer"
+                },
+                "unclearDirection": {
+                    "description": "both sides heard it at the same hop count",
+                    "type": "integer"
+                },
+                "until": {
+                    "description": "epoch ms",
+                    "type": "integer"
+                }
+            }
+        },
         "github_com_MeshCore-Beacon_beacon-server_internal_api.DBStatement": {
             "type": "object",
             "properties": {
@@ -9895,6 +10273,151 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "rank": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReach": {
+            "type": "object",
+            "properties": {
+                "areas": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReachArea"
+                    }
+                },
+                "directions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReachDirection"
+                    }
+                },
+                "farthestKm": {
+                    "description": "FarthestKm is the distance to the farthest placed observer that heard one.",
+                    "type": "number"
+                },
+                "hashSizesUsed": {
+                    "description": "HashSizesUsed are the path hash sizes (bytes) at which no other nearby relay shares the\nnode's hash. Paths at other sizes are not counted.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "hearings": {
+                    "description": "observer reports of those packets",
+                    "type": "integer"
+                },
+                "hopHistogram": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReachHops"
+                    }
+                },
+                "maxHops": {
+                    "description": "MaxHops echoes the limit asked for; absent when there was none.",
+                    "type": "integer"
+                },
+                "node": {
+                    "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingPlace"
+                },
+                "notes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "observers": {
+                    "description": "Observers are the placed observers that heard one, farthest first, at most 100.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReachObserver"
+                    }
+                },
+                "packets": {
+                    "type": "integer"
+                },
+                "since": {
+                    "description": "epoch ms",
+                    "type": "integer"
+                },
+                "until": {
+                    "description": "epoch ms",
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReachArea": {
+            "type": "object",
+            "properties": {
+                "iata": {
+                    "type": "string"
+                },
+                "km": {
+                    "description": "to where the area's observers are",
+                    "type": "number"
+                },
+                "medianHops": {
+                    "type": "integer"
+                },
+                "minHops": {
+                    "type": "integer"
+                },
+                "packets": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReachDirection": {
+            "type": "object",
+            "properties": {
+                "direction": {
+                    "description": "N, NE, E, SE, S, SW, W or NW",
+                    "type": "string"
+                },
+                "observer": {
+                    "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReachObserver"
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReachHops": {
+            "type": "object",
+            "properties": {
+                "hearings": {
+                    "type": "integer"
+                },
+                "hops": {
+                    "type": "integer"
+                },
+                "packets": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReachObserver": {
+            "type": "object",
+            "properties": {
+                "iata": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "km": {
+                    "type": "number"
+                },
+                "lat": {
+                    "type": "number"
+                },
+                "lon": {
+                    "type": "number"
+                },
+                "minHops": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "packets": {
                     "type": "integer"
                 }
             }

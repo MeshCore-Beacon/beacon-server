@@ -280,4 +280,12 @@ type Reader interface {
 	// ListAreaCarriers ranks the relays that carried flood adverts from one set of areas to
 	// another. ErrAreaWithoutPosition when an area cannot be placed.
 	ListAreaCarriers(ctx context.Context, q AreaCarrierQuery) (*AreaCarriers, error)
+
+	// AnalyzeCrossings counts the repeaters and steps on the paths of flood packets heard on both
+	// sides. ErrTooMuchTraffic when the packets were heard too widely to read.
+	AnalyzeCrossings(ctx context.Context, q CrossingQuery) (*Crossings, error)
+
+	// GetNodeReach says where flood packets whose first hop is the node were heard. Nil when the
+	// node is unknown, ErrNodeWithoutPosition when it cannot be placed.
+	GetNodeReach(ctx context.Context, q NodeReachQuery) (*NodeReach, error)
 }

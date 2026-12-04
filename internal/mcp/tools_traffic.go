@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -373,6 +374,97 @@ func trafficTools() []*tool {
 			},
 		},
 		{
+			name: "beacon_analyze_crossings", title: "Crossings between two groups of areas",
+			desc: "Which repeaters carry flood traffic between two groups of areas, e.g. across a mountain range, both ways: first hops on the far side (crossingPoints), last hops before it, bridges (a repeater on each side, in a row) and all repeaters seen, counted per packet. Say what each share is a share of (shareOf). Only hops whose hash names exactly one repeater are matched, often a third, so it shows the paths that could be seen, not all traffic or what would survive a repeater failing. It compares groups of areas, not points. For one-way adverts use beacon_list_area_carriers.",
+			args: []arg{
+				{name: "sideA", kind: "string", required: true, desc: "IATA codes on one side, with commas, up to 20."},
+				{name: "sideB", kind: "string", required: true, desc: "IATA codes on the other side, up to 20."},
+				{name: "hours", kind: "integer", min: 1, max: 72, desc: "Hours back, 1-72. Default 24."},
+				{name: "map", kind: "boolean", desc: "Also return map data: straight links between adjacent matched hops, with numbered nodes. Default false."}},
+			run: func(ctx context.Context, s *service, a args) (*envelope, error) {
+				sideA, err := sideCodes(a, "sideA", 20)
+				if err != nil {
+					return nil, err
+				}
+				sideB, err := sideCodes(a, "sideB", 20)
+				if err != nil {
+					return nil, err
+				}
+				hours := a.integer("hours", 24)
+				raw, err := s.get(ctx, "/routes/crossings", url.Values{"sideA": {sideA}, "sideB": {sideB}, "hours": {strconv.Itoa(hours)}})
+				if err != nil {
+					return nil, err
+				}
+				env, data, err := analysisEnvelope(raw, map[string]any{"sideA": sideA, "sideB": sideB, "hours": hours})
+				if err != nil {
+					return nil, err
+				}
+				if want, _ := a.boolean("map"); !want {
+					if _, ok := data["map"]; ok {
+						delete(data, "map")
+						data["mapAvailable"] = "Call again with map true for the links and numbered nodes."
+					}
+				}
+				packets := int(jsonNum(data["crossingPackets"]))
+				if packets == 0 {
+					env.Summary = "No flood packet was heard on both sides in the window."
+					return env, nil
+				}
+				env.Summary = fmt.Sprintf("%d packet(s) were heard on both sides (%d from side A, %d from side B, %d unclear); %d%% of hops could be matched to one repeater.",
+					packets, int(jsonNum(data["aToB"])), int(jsonNum(data["bToA"])), int(jsonNum(data["unclearDirection"])), int(100*jsonNum(data["hopsMatchedShare"])+0.5))
+				if list, _ := data["repeaters"].([]any); len(list) > 0 {
+					top, _ := list[0].(map[string]any)
+					name, _ := top["name"].(string)
+					env.Summary += fmt.Sprintf(" Most often on crossing paths: %s (%d%%).", quote(name), int(100*jsonNum(top["share"])+0.5))
+				}
+				return env, nil
+			},
+		},
+		{
+			name: "beacon_repeater_reach", title: "How far a repeater's packets get",
+			desc: "How far packets relayed first by a repeater get: where flood packets whose first hop is that repeater were heard and after how many hops (it is hop 1), with areas, the farthest placed observer in each compass direction and a hop histogram. A packet counts only at a hash size where no relay within 300 km shares the repeater's hash (hashSizesUsed), so this is where such packets were heard, not all it can reach. Distances are straight lines to observers.",
+			args: with(nodeArgs,
+				arg{name: "hours", kind: "integer", min: 1, max: 72, desc: "Hours back, 1-72. Default 24."},
+				arg{name: "maxHops", kind: "integer", min: 1, max: 63, desc: "Only count hearings at up to this many hops, e.g. 3."},
+				arg{name: "map", kind: "boolean", desc: "Also return every placed observer that heard one, with position and minimum hops. Default false."}),
+			run: func(ctx context.Context, s *service, a args) (*envelope, error) {
+				e, env, err := nodeFor(ctx, s, a)
+				if e == nil {
+					return env, err
+				}
+				hours := a.integer("hours", 24)
+				q := url.Values{"hours": {strconv.Itoa(hours)}}
+				scope := entityScope("node", e)
+				scope["hours"] = hours
+				if a.has("maxHops") {
+					q.Set("maxHops", strconv.Itoa(a.integer("maxHops", 0)))
+					scope["maxHops"] = a.integer("maxHops", 0)
+				}
+				raw, err := s.get(ctx, "/nodes/"+e.ID+"/reach", q)
+				if err != nil {
+					return nil, err
+				}
+				env, data, err := analysisEnvelope(raw, scope)
+				if err != nil {
+					return nil, err
+				}
+				if want, _ := a.boolean("map"); !want {
+					delete(data, "observers")
+				}
+				packets := int(jsonNum(data["packets"]))
+				areas, _ := data["areas"].([]any)
+				switch {
+				case packets == 0:
+					env.Summary = "No flood packet with this repeater as its first hop was found in the window."
+				case data["farthestKm"] == nil:
+					env.Summary = fmt.Sprintf("%d packet(s) went through it first and were heard in %d area(s); no observer that heard them has a known position.", packets, len(areas))
+				default:
+					env.Summary = fmt.Sprintf("%d packet(s) went through it first and were heard in %d area(s); the farthest placed observer was %.0f km away.", packets, len(areas), jsonNum(data["farthestKm"]))
+				}
+				return env, nil
+			},
+		},
+		{
 			name: "beacon_get_route_evidence", title: "Route evidence",
 			desc: "The stored reports behind one saved route: which packets followed that exact hop sequence, when, and which observers heard them. Take iata and pathKey from a beacon_search_routes row.",
 			args: []arg{
@@ -464,4 +556,51 @@ func trafficTools() []*tool {
 			},
 		},
 	}
+}
+
+// sideCodes reads a comma-separated list of 1 to max IATA codes and returns it normalised.
+func sideCodes(a args, name string, max int) (string, error) {
+	var codes []string
+	for _, part := range strings.Split(a.str(name), ",") {
+		if code := strings.ToUpper(strings.TrimSpace(part)); code != "" {
+			if !iataCode.MatchString(code) {
+				return "", errInvalid("%q is not an IATA code.", part)
+			}
+			codes = append(codes, code)
+		}
+	}
+	if len(codes) == 0 || len(codes) > max {
+		return "", errInvalid("%s takes 1 to %d IATA codes.", name, max)
+	}
+	return strings.Join(codes, ","), nil
+}
+
+func jsonNum(v any) float64 {
+	n, _ := v.(json.Number)
+	f, _ := n.Float64()
+	return f
+}
+
+// analysisEnvelope shapes an analysis answer: its own notes move to the envelope, ahead of the
+// warning about names, and the rest stays as data the caller may trim.
+func analysisEnvelope(raw json.RawMessage, scope map[string]any) (*envelope, map[string]any, error) {
+	sh, err := shape(raw, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	data, _ := sh.value.(map[string]any)
+	if data == nil {
+		data = map[string]any{}
+	}
+	env := &envelope{Data: data, Scope: scope}
+	if notes, ok := data["notes"].([]any); ok {
+		for _, n := range notes {
+			if text, ok := n.(string); ok {
+				env.Notes = append(env.Notes, text)
+			}
+		}
+	}
+	delete(data, "notes")
+	env.Notes = append(env.Notes, untrustedNote)
+	return env, data, nil
 }

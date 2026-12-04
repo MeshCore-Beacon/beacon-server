@@ -2915,3 +2915,71 @@ SELECT o.last_iata AS iata, n.latitude, n.longitude
 FROM observers o JOIN nodes n ON n.public_key = o.public_key
 WHERE o.last_iata = ANY(@iatas::bpchar[]) AND n.latitude IS NOT NULL AND n.longitude IS NOT NULL
 LIMIT @max_rows;
+
+-- Flood packets heard on both sides in the window, newest first.
+-- name: ListCrossingPackets :many
+SELECT ps.packet_hash FROM packet_sites ps
+WHERE ps.iata = ANY(@iatas::bpchar[]) AND ps.route_type IN (0, 1)
+  AND ps.site_heard_at >= @since AND ps.site_heard_at < @until
+GROUP BY ps.packet_hash
+HAVING bool_or(ps.iata = ANY(@side_a::bpchar[])) AND bool_or(ps.iata = ANY(@side_b::bpchar[]))
+ORDER BY max(ps.site_heard_at) DESC LIMIT @max_rows;
+
+-- What the two sides heard of those packets. A trace keeps SNR bytes in its path, not hop hashes.
+-- name: ListCrossingObservations :many
+SELECT o.packet_hash, o.iata, o.hash_size, o.hop_count, o.path_bytes, o.observer_id
+FROM packet_observations o
+WHERE o.packet_hash = ANY(@hashes::bytea[]) AND o.iata = ANY(@iatas::bpchar[])
+  AND o.payload_type IS DISTINCT FROM 9
+LIMIT @max_rows;
+
+-- Every node known in the areas, with the start of its key.
+-- name: ListAreaCandidates :many
+SELECT DISTINCT ON (n.id) n.id, n.name, n.node_type, s.prefix_4, n.latitude, n.longitude
+FROM node_short_ids s JOIN nodes n ON n.id = s.node_id
+WHERE s.iata = ANY(@iatas::bpchar[])
+ORDER BY n.id LIMIT @max_rows;
+
+-- An observer sits where the node with its key is; the catalogue says whether that node moves.
+-- name: ListObserverPlaces :many
+SELECT o.id, o.display_name, n.latitude, n.longitude,
+  COALESCE((SELECT (m.data->>'carpeater')::boolean FROM meshmapper_repeaters m
+     JOIN meshmapper_repeater_sources ms ON ms.source = m.source
+   WHERE m.public_key = o.public_key AND ms.checked_at IS NOT NULL
+   ORDER BY ms.checked_at DESC LIMIT 1), false)::boolean AS mobile
+FROM observers o LEFT JOIN nodes n ON n.public_key = o.public_key
+WHERE o.id = ANY(@ids::uuid[]);
+
+-- name: ListPlacedIATACentres :many
+SELECT iata, approx_lat, approx_lng FROM iata_codes WHERE approx_lat IS NOT NULL AND approx_lng IS NOT NULL;
+
+-- name: GetReachNode :one
+SELECT n.id, n.name, n.node_type, n.public_key, n.latitude, n.longitude,
+  COALESCE((SELECT array_agg(ni.iata::text) FROM node_iatas ni WHERE ni.node_id = n.id), '{}')::text[] AS iatas
+FROM nodes n WHERE n.id = @id;
+
+-- Other relays known in the areas whose key starts with the same byte.
+-- name: ListReachRivals :many
+SELECT DISTINCT ON (n.id) n.id, s.prefix_4, n.latitude, n.longitude
+FROM node_short_ids s JOIN nodes n ON n.id = s.node_id
+WHERE s.iata = ANY(@iatas::bpchar[]) AND s.prefix_1 = @first_byte::bytea AND n.node_type <> 1 AND n.id <> @id
+ORDER BY n.id LIMIT @max_rows;
+
+-- Flood packets heard in the areas whose first hop has one of the hashes, newest first.
+-- name: ListReachPackets :many
+SELECT o.packet_hash FROM packet_observations o
+JOIN packet_sites ps ON ps.packet_hash = o.packet_hash AND ps.iata = o.iata
+WHERE o.iata = ANY(@iatas::bpchar[]) AND o.heard_at >= @since AND o.heard_at < @until
+  AND o.hop_count >= 1 AND o.path_bytes IS NOT NULL AND o.payload_type IS DISTINCT FROM 9
+  AND substring(o.path_bytes from 1 for o.hash_size) = ANY(@first_hops::bytea[])
+  AND ps.route_type IN (0, 1)
+GROUP BY o.packet_hash ORDER BY max(o.heard_at) DESC LIMIT @max_rows;
+
+-- Everywhere those packets were heard with that first hop.
+-- name: ListReachObservations :many
+SELECT o.packet_hash, o.iata, o.hash_size, o.hop_count, o.path_bytes, o.observer_id
+FROM packet_observations o
+WHERE o.packet_hash = ANY(@hashes::bytea[]) AND o.hop_count >= 1 AND o.path_bytes IS NOT NULL
+  AND o.payload_type IS DISTINCT FROM 9
+  AND substring(o.path_bytes from 1 for o.hash_size) = ANY(@first_hops::bytea[])
+LIMIT @max_rows;

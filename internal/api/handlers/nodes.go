@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -47,6 +48,7 @@ func NodesRouter(reader api.Reader, pollingEnabled bool) http.Handler {
 		r.Get("/polling", getNodePolling(telemetryReader))
 		r.Get("/poller", getNodePoller(telemetryReader))
 		r.Get("/neighbors", listNodeNeighbors(reader))
+		r.Get("/reach", getNodeReach(reader))
 	})
 	return r
 }
@@ -456,6 +458,68 @@ func listNodeNeighbors(reader api.Reader) http.HandlerFunc {
 			return
 		}
 		respond(w, http.StatusOK, neighbors)
+	}
+}
+
+const (
+	reachDefaultHours = 24
+	reachMaxHours     = 72
+	reachMaxHops      = 63
+)
+
+// getNodeReach godoc
+//
+//	@Summary		Where packets that started through a repeater were heard
+//	@Description	Counts flood packets whose first hop is this node: the first hash on a heard path is
+//	@Description	the node's own, at a hash size where no other relay within 300 km shares it. For those
+//	@Description	packets it reports the areas and observers that heard them, after how many hops (the
+//	@Description	node itself is hop 1), and the farthest placed observer in each compass direction. It
+//	@Description	shows where such packets were heard, not everything the node can reach; distances are
+//	@Description	straight lines to observers.
+//	@Tags			Nodes
+//	@Produce		json
+//	@Param			nodeId	path		string	true	"Node UUID"
+//	@Param			hours	query		int		false	"Hours to look back, 1-72 (default 24)"
+//	@Param			maxHops	query		int		false	"Only count hearings at up to this many hops, 1-63"
+//	@Success		200		{object}	api.NodeReach
+//	@Failure		400		{object}	handlers.APIError
+//	@Failure		404		{object}	handlers.APIError
+//	@Failure		422		{object}	handlers.APIError	"The node has no position, or there is too much traffic to read"
+//	@Failure		500		{object}	handlers.APIError
+//	@Failure		503		{object}	handlers.APIError
+//	@Router			/nodes/{nodeId}/reach [get]
+func getNodeReach(reader api.Reader) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		nodeID, err := uuid.Parse(chi.URLParam(r, "nodeId"))
+		if err != nil {
+			respondError(w, http.StatusBadRequest, "invalid node ID")
+			return
+		}
+		q := api.NodeReachQuery{NodeID: nodeID, Hours: reachDefaultHours}
+		v := r.URL.Query()
+		if raw := v.Get("hours"); raw != "" {
+			if q.Hours, err = strconv.Atoi(raw); err != nil || q.Hours < 1 || q.Hours > reachMaxHours {
+				respondError(w, http.StatusBadRequest, fmt.Sprintf("hours must be 1-%d", reachMaxHours))
+				return
+			}
+		}
+		if raw := v.Get("maxHops"); raw != "" {
+			if q.MaxHops, err = strconv.Atoi(raw); err != nil || q.MaxHops < 1 || q.MaxHops > reachMaxHops {
+				respondError(w, http.StatusBadRequest, fmt.Sprintf("maxHops must be 1-%d", reachMaxHops))
+				return
+			}
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), analysisTimeout)
+		defer cancel()
+		res, err := reader.GetNodeReach(ctx, q)
+		if respondAnalysisError(w, ctx, err) {
+			return
+		}
+		if res == nil {
+			respondError(w, http.StatusNotFound, "node not found")
+			return
+		}
+		respond(w, http.StatusOK, res)
 	}
 }
 
