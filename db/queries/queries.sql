@@ -2967,13 +2967,16 @@ FROM node_short_ids s JOIN nodes n ON n.id = s.node_id
 WHERE s.iata = ANY(@iatas::bpchar[]) AND s.prefix_1 = @first_byte::bytea AND n.node_type <> 1 AND n.id <> @id
 ORDER BY n.id LIMIT @max_rows;
 
--- Flood packets heard in the areas whose first hop has one of the hashes, newest first.
+-- Flood packets heard in the areas, in the given hours, whose first hop has one of the hashes,
+-- newest first. Read through idx_observations_first_hop: the hours are the values of its first
+-- column, and the area is compared as text so no other index is drawn in.
 -- name: ListReachPackets :many
 SELECT o.packet_hash FROM packet_observations o
 JOIN packet_sites ps ON ps.packet_hash = o.packet_hash AND ps.iata = o.iata
-WHERE o.iata = ANY(@iatas::bpchar[]) AND o.heard_at >= @since AND o.heard_at < @until
-  AND o.hop_count >= 1 AND o.path_bytes IS NOT NULL AND o.payload_type IS DISTINCT FROM 9
+WHERE date_bin('1 hour', o.heard_at, TIMESTAMPTZ '2000-01-01 00:00:00+00') = ANY(@hours::timestamptz[])
   AND substring(o.path_bytes from 1 for o.hash_size) = ANY(@first_hops::bytea[])
+  AND o.hop_count >= 1 AND o.path_bytes IS NOT NULL AND o.payload_type IS DISTINCT FROM 9
+  AND o.iata::text = ANY(@iatas::text[])
   AND ps.route_type IN (0, 1)
 GROUP BY o.packet_hash ORDER BY max(o.heard_at) DESC LIMIT @max_rows;
 

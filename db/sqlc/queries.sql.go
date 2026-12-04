@@ -6710,28 +6710,29 @@ func (q *Queries) ListReachObservations(ctx context.Context, arg ListReachObserv
 const listReachPackets = `-- name: ListReachPackets :many
 SELECT o.packet_hash FROM packet_observations o
 JOIN packet_sites ps ON ps.packet_hash = o.packet_hash AND ps.iata = o.iata
-WHERE o.iata = ANY($1::bpchar[]) AND o.heard_at >= $2 AND o.heard_at < $3
+WHERE date_bin('1 hour', o.heard_at, TIMESTAMPTZ '2000-01-01 00:00:00+00') = ANY($1::timestamptz[])
+  AND substring(o.path_bytes from 1 for o.hash_size) = ANY($2::bytea[])
   AND o.hop_count >= 1 AND o.path_bytes IS NOT NULL AND o.payload_type IS DISTINCT FROM 9
-  AND substring(o.path_bytes from 1 for o.hash_size) = ANY($4::bytea[])
+  AND o.iata::text = ANY($3::text[])
   AND ps.route_type IN (0, 1)
-GROUP BY o.packet_hash ORDER BY max(o.heard_at) DESC LIMIT $5
+GROUP BY o.packet_hash ORDER BY max(o.heard_at) DESC LIMIT $4
 `
 
 type ListReachPacketsParams struct {
-	Iatas     []string           `json:"iatas"`
-	Since     pgtype.Timestamptz `json:"since"`
-	Until     pgtype.Timestamptz `json:"until"`
-	FirstHops [][]byte           `json:"first_hops"`
-	MaxRows   int32              `json:"max_rows"`
+	Hours     []pgtype.Timestamptz `json:"hours"`
+	FirstHops [][]byte             `json:"first_hops"`
+	Iatas     []string             `json:"iatas"`
+	MaxRows   int32                `json:"max_rows"`
 }
 
-// Flood packets heard in the areas whose first hop has one of the hashes, newest first.
+// Flood packets heard in the areas, in the given hours, whose first hop has one of the hashes,
+// newest first. Read through idx_observations_first_hop: the hours are the values of its first
+// column, and the area is compared as text so no other index is drawn in.
 func (q *Queries) ListReachPackets(ctx context.Context, arg ListReachPacketsParams) ([][]byte, error) {
 	rows, err := q.db.Query(ctx, listReachPackets,
-		arg.Iatas,
-		arg.Since,
-		arg.Until,
+		arg.Hours,
 		arg.FirstHops,
+		arg.Iatas,
 		arg.MaxRows,
 	)
 	if err != nil {

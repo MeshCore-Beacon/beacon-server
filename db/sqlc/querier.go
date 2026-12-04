@@ -657,7 +657,9 @@ type Querier interface {
 	ListPollingTargets(ctx context.Context, arg ListPollingTargetsParams) ([][]byte, error)
 	// Everywhere those packets were heard with that first hop.
 	ListReachObservations(ctx context.Context, arg ListReachObservationsParams) ([]ListReachObservationsRow, error)
-	// Flood packets heard in the areas whose first hop has one of the hashes, newest first.
+	// Flood packets heard in the areas, in the given hours, whose first hop has one of the hashes,
+	// newest first. Read through idx_observations_first_hop: the hours are the values of its first
+	// column, and the area is compared as text so no other index is drawn in.
 	ListReachPackets(ctx context.Context, arg ListReachPacketsParams) ([][]byte, error)
 	// Other relays known in the areas whose key starts with the same byte.
 	ListReachRivals(ctx context.Context, arg ListReachRivalsParams) ([]ListReachRivalsRow, error)

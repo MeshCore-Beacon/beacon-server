@@ -74,44 +74,6 @@ func (s *Store) reachAreas(ctx context.Context, node crossings.Node, own []strin
 	return out, nil
 }
 
-const (
-	// reachSlice is how much of the window one search covers. The newest hours are in memory and
-	// older ones come off disk, so the search walks back and stops when its time is up.
-	reachSlice  = 2 * time.Hour
-	reachBudget = 9 * time.Second
-)
-
-// readBack collects packet hashes from until back to since, a slice at a time, newest first. It
-// stops early once it holds reachMaxPackets or has spent reachBudget, and returns the start of the
-// part of the window it covered (since when it covered all of it).
-func readBack(since, until time.Time, read func(from, to time.Time) ([][]byte, error), now func() time.Time) ([][]byte, time.Time, error) {
-	started := now()
-	var out [][]byte
-	seen := map[string]bool{}
-	to := until
-	for to.After(since) {
-		from := to.Add(-reachSlice)
-		if from.Before(since) {
-			from = since
-		}
-		hashes, err := read(from, to)
-		if err != nil {
-			return nil, to, err
-		}
-		for _, h := range hashes {
-			if !seen[string(h)] && len(out) < reachMaxPackets {
-				seen[string(h)] = true
-				out = append(out, h)
-			}
-		}
-		to = from
-		if len(out) >= reachMaxPackets || now().Sub(started) >= reachBudget {
-			break
-		}
-	}
-	return out, to, nil
-}
-
 // GetNodeReach implements [api.Reader].
 func (s *Store) GetNodeReach(ctx context.Context, q api.NodeReachQuery) (*api.NodeReach, error) {
 	row, err := s.q.GetReachNode(ctx, q.NodeID)
@@ -131,7 +93,8 @@ func (s *Store) GetNodeReach(ctx context.Context, q api.NodeReachQuery) (*api.No
 	}
 	started := time.Now()
 	until := started.UTC().Truncate(time.Second)
-	since := until.Add(-time.Duration(q.Hours) * time.Hour)
+	// The search reads whole hours, so the window starts on the hour.
+	since := until.Add(-time.Duration(q.Hours) * time.Hour).Truncate(time.Hour)
 	in := crossings.ReachInput{Node: node, Since: since, Until: until, MaxHops: q.MaxHops}
 	if len(prefix) == 0 {
 		return crossings.Reach(in), nil
@@ -164,26 +127,21 @@ func (s *Store) GetNodeReach(ctx context.Context, q api.NodeReachQuery) (*api.No
 	}
 
 	setupAt := time.Now()
-	hashes, covered, err := readBack(since, until, func(from, to time.Time) ([][]byte, error) {
-		return s.q.ListReachPackets(ctx, sqlc.ListReachPacketsParams{Iatas: home, FirstHops: firstHops,
-			Since: pgtype.Timestamptz{Time: from, Valid: true}, Until: pgtype.Timestamptz{Time: to, Valid: true}, MaxRows: reachMaxPackets})
-	}, time.Now)
+	var hours []pgtype.Timestamptz
+	for h := since; !h.After(until); h = h.Add(time.Hour) {
+		hours = append(hours, pgtype.Timestamptz{Time: h, Valid: true})
+	}
+	hashes, err := s.q.ListReachPackets(ctx, sqlc.ListReachPacketsParams{Hours: hours, FirstHops: firstHops, Iatas: home, MaxRows: reachMaxPackets})
 	if err != nil {
 		return nil, err
 	}
-	if covered.After(since) {
-		in.Since = covered
-		hours := until.Sub(covered).Hours()
-		if len(hashes) >= reachMaxPackets {
-			in.Notes = append(in.Notes, fmt.Sprintf("Only the newest %d packets were read, which covers the last %.0f hour(s). Use a shorter window for a full count.", reachMaxPackets, hours))
-		} else {
-			in.Notes = append(in.Notes, fmt.Sprintf("Only the last %.0f hour(s) could be read in time; since says where the count starts.", hours))
-		}
+	if len(hashes) == reachMaxPackets {
+		in.Notes = append(in.Notes, fmt.Sprintf("Only the newest %d packets in the window were read. Use a shorter window for a full count.", reachMaxPackets))
 	}
 	seedAt := time.Now()
 	if len(hashes) == 0 {
 		slog.InfoContext(ctx, "analysis: reach", "component", "db", "hours", q.Hours, "areas", len(home), "packets", 0,
-			"covered_hours", int(until.Sub(covered).Hours()), "setup_ms", setupAt.Sub(started).Milliseconds(),
+			"setup_ms", setupAt.Sub(started).Milliseconds(),
 			"seed_ms", seedAt.Sub(setupAt).Milliseconds(), "total_ms", time.Since(started).Milliseconds())
 		return crossings.Reach(in), nil
 	}
@@ -207,7 +165,7 @@ func (s *Store) GetNodeReach(ctx context.Context, q api.NodeReachQuery) (*api.No
 	}
 	out := crossings.Reach(in)
 	slog.InfoContext(ctx, "analysis: reach", "component", "db", "hours", q.Hours, "areas", len(home), "packets", kept, "rows", len(rows),
-		"covered_hours", int(until.Sub(covered).Hours()), "setup_ms", setupAt.Sub(started).Milliseconds(),
+		"setup_ms", setupAt.Sub(started).Milliseconds(),
 		"seed_ms", seedAt.Sub(setupAt).Milliseconds(), "rows_ms", time.Since(seedAt).Milliseconds(),
 		"total_ms", time.Since(started).Milliseconds())
 	return out, nil
