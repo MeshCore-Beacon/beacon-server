@@ -73,6 +73,44 @@ func (s *Store) reachAreas(ctx context.Context, node crossings.Node, own []strin
 	return out, nil
 }
 
+const (
+	// reachSlice is how much of the window one search covers. The newest hours are in memory and
+	// older ones come off disk, so the search walks back and stops when its time is up.
+	reachSlice  = 2 * time.Hour
+	reachBudget = 9 * time.Second
+)
+
+// readBack collects packet hashes from until back to since, a slice at a time, newest first. It
+// stops early once it holds reachMaxPackets or has spent reachBudget, and returns the start of the
+// part of the window it covered (since when it covered all of it).
+func readBack(since, until time.Time, read func(from, to time.Time) ([][]byte, error), now func() time.Time) ([][]byte, time.Time, error) {
+	started := now()
+	var out [][]byte
+	seen := map[string]bool{}
+	to := until
+	for to.After(since) {
+		from := to.Add(-reachSlice)
+		if from.Before(since) {
+			from = since
+		}
+		hashes, err := read(from, to)
+		if err != nil {
+			return nil, to, err
+		}
+		for _, h := range hashes {
+			if !seen[string(h)] && len(out) < reachMaxPackets {
+				seen[string(h)] = true
+				out = append(out, h)
+			}
+		}
+		to = from
+		if len(out) >= reachMaxPackets || now().Sub(started) >= reachBudget {
+			break
+		}
+	}
+	return out, to, nil
+}
+
 // GetNodeReach implements [api.Reader].
 func (s *Store) GetNodeReach(ctx context.Context, q api.NodeReachQuery) (*api.NodeReach, error) {
 	row, err := s.q.GetReachNode(ctx, q.NodeID)
@@ -123,10 +161,21 @@ func (s *Store) GetNodeReach(ctx context.Context, q api.NodeReachQuery) (*api.No
 		firstHops[i] = prefix[:size]
 	}
 
-	hashes, err := s.q.ListReachPackets(ctx, sqlc.ListReachPacketsParams{Iatas: home, FirstHops: firstHops,
-		Since: pgtype.Timestamptz{Time: since, Valid: true}, Until: pgtype.Timestamptz{Time: until, Valid: true}, MaxRows: reachMaxPackets})
+	hashes, covered, err := readBack(since, until, func(from, to time.Time) ([][]byte, error) {
+		return s.q.ListReachPackets(ctx, sqlc.ListReachPacketsParams{Iatas: home, FirstHops: firstHops,
+			Since: pgtype.Timestamptz{Time: from, Valid: true}, Until: pgtype.Timestamptz{Time: to, Valid: true}, MaxRows: reachMaxPackets})
+	}, time.Now)
 	if err != nil {
 		return nil, err
+	}
+	if covered.After(since) {
+		in.Since = covered
+		hours := until.Sub(covered).Hours()
+		if len(hashes) >= reachMaxPackets {
+			in.Notes = append(in.Notes, fmt.Sprintf("Only the newest %d packets were read, which covers the last %.0f hour(s). Use a shorter window for a full count.", reachMaxPackets, hours))
+		} else {
+			in.Notes = append(in.Notes, fmt.Sprintf("Only the last %.0f hour(s) could be read in time; since says where the count starts.", hours))
+		}
 	}
 	if len(hashes) == 0 {
 		return crossings.Reach(in), nil
@@ -137,11 +186,8 @@ func (s *Store) GetNodeReach(ctx context.Context, q api.NodeReachQuery) (*api.No
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case kept < len(hashes):
+	if kept < len(hashes) {
 		in.Notes = append(in.Notes, fmt.Sprintf("These packets were heard so widely that only the newest %d could be read.", kept))
-	case len(hashes) == reachMaxPackets:
-		in.Notes = append(in.Notes, fmt.Sprintf("Only the newest %d packets in the window were read. Use a shorter window for a full count.", reachMaxPackets))
 	}
 	observers := map[uuid.UUID]bool{}
 	in.Rows = make([]crossings.Observation, len(rows))
