@@ -20,7 +20,16 @@ import (
 // ErrReadingSignature marks a reading message whose signature is present and does not check out.
 var ErrReadingSignature = errors.New("readings: signature does not check out")
 
-const readingSigPrefix = "corescope-reading/v1"
+const (
+	readingSigPrefix   = "corescope-reading/v2"
+	readingSigPrefixV1 = "corescope-reading/v1"
+)
+
+// What a login can be granted, and what a reading's login presented.
+var (
+	signedAccess      = map[string]bool{"guest": true, "read_only": true, "read_write": true}
+	signedReadingKeys = map[string]bool{"own": true, "password": true}
+)
 
 var (
 	sigIntRe  = regexp.MustCompile(`^(0|-?[1-9][0-9]*)$`)
@@ -39,14 +48,15 @@ var signedStatNames = map[string]bool{
 // checkReadingSignature reports whether a reading message is signed, and what it says of requested: nil when it is
 // unsigned or signed by firmware older than the flag. One without "sig" is not signed, and is handled as before. One with it must hold exactly one reading and verify against the observer's key over
 //
-//	corescope-reading/v1|v|origin_id|timestamp|node_id|method|sampled_at|battery_mv|temperature_c x10|snr x10|
-//	  rssi|reply_hops|tag|packet_hash|lpp|stats|requested
+//	corescope-reading/v2|v|origin_id|timestamp|node_id|method|sampled_at|battery_mv|temperature_c x10|snr x10|
+//	  rssi|reply_hops|tag|packet_hash|lpp|stats|requested|poll_key|access|key
 //
 // built from the fields as sent: ids and hex in lowercase, an absent field as the empty string, numbers as
-// integers, stats as name=value sorted by name with last_snr x100, and requested as 1 when the reading says
-// "requested": true. The shapes are checked first, so no field can carry a separator and the line reads one way
-// only. Poll firmware before 2026-12-01 signs the line without the requested part; a reading that does not carry
-// the flag is checked against that too.
+// integers, stats as name=value sorted by name with last_snr x100, and requested as 1 or 0. The shapes are checked
+// first, so no field can carry a separator and the line reads one way only.
+// Poll firmware before 2026-12-03 signs corescope-reading/v1, which ends at requested (1 or empty), and before
+// 2026-12-01 without that part. Those are tried only for a reading with no poll_key, access, key or requested
+// false, so none of them can be added to an old reading unsigned.
 func checkReadingSignature(raw []byte, observer []byte) (bool, *bool, error) {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(raw, &top) != nil {
@@ -57,6 +67,13 @@ func checkReadingSignature(raw []byte, observer []byte) (bool, *bool, error) {
 	}
 	bad := func() (bool, *bool, error) { return false, nil, ErrReadingSignature }
 	if hasDuplicateKeys(raw) {
+		return bad()
+	}
+	// A reading is not also a claim or a key binding.
+	if _, has := top["nodes"]; has {
+		return bad()
+	}
+	if _, has := top["poll_key_sig"]; has {
 		return bad()
 	}
 	sigHex, ok := sigString(top["sig"])
@@ -78,12 +95,16 @@ func checkReadingSignature(raw []byte, observer []byte) (bool, *bool, error) {
 	nodeID, ok1 := sigString(r["node_id"])
 	method, ok2 := sigString(r["method"])
 	sampled, ok3 := sigString(r["sampled_at"])
-	hops := string(r["reply_hops"])
+	// A poller that cannot see the hop count leaves reply_hops out.
+	hops, hasHops := "", false
+	if rawHops, has := r["reply_hops"]; has {
+		hops, hasHops = string(rawHops), true
+	}
 	if !ok1 || !ok2 || !ok3 || len(nodeID) != 64 || !sigHexRe.MatchString(nodeID) || (method != "status" && method != "telemetry") ||
-		!sigTimeRe.MatchString(sampled) || !sigIntRe.MatchString(hops) || strings.HasPrefix(hops, "-") {
+		!sigTimeRe.MatchString(sampled) || (hasHops && (!sigIntRe.MatchString(hops) || strings.HasPrefix(hops, "-"))) {
 		return bad()
 	}
-	parts := []string{readingSigPrefix, v, strings.ToLower(originID), stamp, strings.ToLower(nodeID), method, sampled}
+	parts := []string{"", v, strings.ToLower(originID), stamp, strings.ToLower(nodeID), method, sampled}
 	// battery_mv, then the two scaled numbers, then rssi.
 	for _, f := range []struct {
 		key   string
@@ -144,21 +165,64 @@ func checkReadingSignature(raw []byte, observer []byte) (bool, *bool, error) {
 		stats = strings.Join(pairs, ",")
 	}
 	parts = append(parts, stats)
+	// requested is 1, 0 or absent. Before v2 it was 1 or absent.
 	requested := ""
 	if rawReq, has := r["requested"]; has {
-		if string(rawReq) != "true" {
+		switch string(rawReq) {
+		case "true":
+			requested = "1"
+		case "false":
+			requested = "0"
+		default:
 			return bad()
 		}
-		requested = "1"
 	}
-	line := strings.Join(parts, "|")
+	pollKey, hasPollKey := "", false
+	if rawKey, has := r["poll_key"]; has {
+		if pollKey, ok = sigString(rawKey); !ok || len(pollKey) != 64 || !sigHexRe.MatchString(pollKey) {
+			return bad()
+		}
+		hasPollKey = true
+	}
+	rawAccess, hasAccess := r["access"]
+	rawKeyMode, hasKeyMode := r["key"]
+	access, keyMode := "", ""
+	if hasAccess != hasKeyMode {
+		return bad()
+	}
+	if hasAccess {
+		var ok1, ok2 bool
+		access, ok1 = sigString(rawAccess)
+		keyMode, ok2 = sigString(rawKeyMode)
+		if !ok1 || !ok2 || !signedAccess[access] || !signedReadingKeys[keyMode] {
+			return bad()
+		}
+	}
 	key := ed25519.PublicKey(observer)
-	if ed25519.Verify(key, []byte(line+"|"+requested), sig) {
-		said := requested == "1"
-		return true, &said, nil
+	line := func(prefix string, more ...string) []byte {
+		parts[0] = prefix
+		return []byte(strings.Join(append(parts[:len(parts):len(parts)], more...), "|"))
 	}
-	// The line of the earlier poll firmware, which has no requested part.
-	if requested == "" && ed25519.Verify(key, []byte(line), sig) {
+	said := func() *bool {
+		if requested == "" {
+			return nil
+		}
+		b := requested == "1"
+		return &b
+	}
+	if ed25519.Verify(key, line(readingSigPrefix, requested, strings.ToLower(pollKey), access, keyMode), sig) {
+		return true, said(), nil
+	}
+	if requested == "0" || hasPollKey || hasAccess {
+		return bad()
+	}
+	// v1 writes an own target as an empty part, so a reading that verifies here does say.
+	if ed25519.Verify(key, line(readingSigPrefixV1, requested), sig) {
+		own := requested == "1"
+		return true, &own, nil
+	}
+	// The line of the earliest poll firmware, which has no requested part.
+	if requested == "" && ed25519.Verify(key, line(readingSigPrefixV1), sig) {
 		return true, nil, nil
 	}
 	return bad()

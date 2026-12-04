@@ -109,19 +109,25 @@ type claimWire struct {
 	// Raw, so a key that is present and null is not taken for an absent one.
 	PollURL json.RawMessage `json:"poll_url"`
 	Sig     json.RawMessage `json:"sig"`
+	PollKey json.RawMessage `json:"poll_key"`
 	Nodes   []claimNodeWire `json:"nodes"`
+	// Only a reading or a key binding carries these; a signed claim with one is refused.
+	Readings   json.RawMessage `json:"readings"`
+	PollKeySig json.RawMessage `json:"poll_key_sig"`
 }
 
 type claimNodeWire struct {
-	NodeID      string   `json:"node_id"`
-	ReplyHops   *int     `json:"reply_hops"`
-	Key         string   `json:"key"`
-	SNR         *float32 `json:"snr"`
-	Requested   bool     `json:"requested"`
-	State       string   `json:"state"`
-	Misses      wireInt  `json:"misses"`
-	LastAttempt *string  `json:"last_attempt"`
-	LastOK      *string  `json:"last_ok"`
+	NodeID    string   `json:"node_id"`
+	ReplyHops *int     `json:"reply_hops"`
+	Key       string   `json:"key"`
+	SNR       *float32 `json:"snr"`
+	Requested bool     `json:"requested"`
+	State     string   `json:"state"`
+	// Raw, so a null or a non-string is not taken for an absent one.
+	Access      json.RawMessage `json:"access"`
+	Misses      wireInt         `json:"misses"`
+	LastAttempt *string         `json:"last_attempt"`
+	LastOK      *string         `json:"last_ok"`
 }
 
 type readingsWire struct {
