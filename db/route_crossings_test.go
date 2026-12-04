@@ -5,6 +5,7 @@ package db
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/MeshCore-Beacon/beacon-server/internal/api"
@@ -36,5 +37,13 @@ func TestReadNewestHalvesAndSaysHowManyItKept(t *testing.T) {
 	boom := errors.New("boom")
 	if _, _, err := readNewest(hashes, 10, func([][]byte) ([]int, error) { return nil, boom }); !errors.Is(err, boom) {
 		t.Errorf("err: %v", err)
+	}
+}
+
+func TestCrossingLooksWidenToTheWholeWindow(t *testing.T) {
+	for hours, want := range map[int][]int{1: {1}, 3: {3}, 4: {3, 4}, 24: {3, 12, 24}, 48: {3, 12, 48}, 72: {3, 12, 48, 72}} {
+		if got := crossingLooks(hours); !slices.Equal(got, want) {
+			t.Errorf("crossingLooks(%d) = %v, want %v", hours, got, want)
+		}
 	}
 }

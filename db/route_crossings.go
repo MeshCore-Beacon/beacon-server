@@ -80,6 +80,16 @@ func crossingNode(id uuid.UUID, name *string, nodeType int16, prefix []byte, lat
 	return n
 }
 
+// crossingLooks is the windows, in hours and ending now, tried in turn for the newest crossing
+// packets: 3 hours, then four times as far each time, ending at the whole window.
+func crossingLooks(hours int) []int {
+	var looks []int
+	for h := 3; h < hours; h *= 4 {
+		looks = append(looks, h)
+	}
+	return append(looks, hours)
+}
+
 // AnalyzeCrossings implements [api.Reader].
 func (s *Store) AnalyzeCrossings(ctx context.Context, q api.CrossingQuery) (*api.Crossings, error) {
 	started := time.Now()
@@ -88,10 +98,22 @@ func (s *Store) AnalyzeCrossings(ctx context.Context, q api.CrossingQuery) (*api
 	in := crossings.Input{SideA: q.SideA, SideB: q.SideB, Since: since, Until: until}
 	both := append(append([]string{}, q.SideA...), q.SideB...)
 
-	hashes, err := s.q.ListCrossingPackets(ctx, sqlc.ListCrossingPacketsParams{Iatas: both, SideA: q.SideA, SideB: q.SideB,
-		Since: pgtype.Timestamptz{Time: since, Valid: true}, Until: pgtype.Timestamptz{Time: until, Valid: true}, MaxRows: crossingMaxPackets})
-	if err != nil {
-		return nil, err
+	// Only the newest packets are kept, and a busy pair of sides fills that in a few hours, so look
+	// at the newest hours first and widen only when they hold too few. A short look counts a packet
+	// only when both sides heard it inside it, which differs for a packet heard hours apart.
+	var hashes [][]byte
+	for _, h := range crossingLooks(q.Hours) {
+		var err error
+		hashes, err = s.q.ListCrossingPackets(ctx, sqlc.ListCrossingPacketsParams{Iatas: both, SideA: q.SideA, SideB: q.SideB,
+			Since:   pgtype.Timestamptz{Time: until.Add(-time.Duration(h) * time.Hour), Valid: true},
+			Until:   pgtype.Timestamptz{Time: until, Valid: true},
+			MaxRows: crossingMaxPackets})
+		if err != nil {
+			return nil, err
+		}
+		if len(hashes) == crossingMaxPackets {
+			break
+		}
 	}
 	if len(hashes) == 0 {
 		return crossings.Analyze(in), nil
