@@ -2926,10 +2926,12 @@ HAVING bool_or(ps.iata = ANY(@side_a::bpchar[])) AND bool_or(ps.iata = ANY(@side
 ORDER BY max(ps.site_heard_at) DESC LIMIT @max_rows;
 
 -- What the two sides heard of those packets. A trace keeps SNR bytes in its path, not hop hashes.
+-- The area is compared as text so the planner reads the rows by packet alone: with a plain
+-- comparison it also walks the area's whole time index (millions of entries) to AND the two.
 -- name: ListCrossingObservations :many
 SELECT o.packet_hash, o.iata, o.hash_size, o.hop_count, o.path_bytes, o.observer_id
 FROM packet_observations o
-WHERE o.packet_hash = ANY(@hashes::bytea[]) AND o.iata = ANY(@iatas::bpchar[])
+WHERE o.packet_hash = ANY(@hashes::bytea[]) AND o.iata::text = ANY(@iatas::text[])
   AND o.payload_type IS DISTINCT FROM 9
 LIMIT @max_rows;
 

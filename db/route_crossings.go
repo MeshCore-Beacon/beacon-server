@@ -6,6 +6,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	sqlc "github.com/MeshCore-Beacon/beacon-server/db/sqlc"
@@ -81,7 +82,8 @@ func crossingNode(id uuid.UUID, name *string, nodeType int16, prefix []byte, lat
 
 // AnalyzeCrossings implements [api.Reader].
 func (s *Store) AnalyzeCrossings(ctx context.Context, q api.CrossingQuery) (*api.Crossings, error) {
-	until := time.Now().UTC().Truncate(time.Second)
+	started := time.Now()
+	until := started.UTC().Truncate(time.Second)
 	since := until.Add(-time.Duration(q.Hours) * time.Hour)
 	in := crossings.Input{SideA: q.SideA, SideB: q.SideB, Since: since, Until: until}
 	both := append(append([]string{}, q.SideA...), q.SideB...)
@@ -94,6 +96,7 @@ func (s *Store) AnalyzeCrossings(ctx context.Context, q api.CrossingQuery) (*api
 	if len(hashes) == 0 {
 		return crossings.Analyze(in), nil
 	}
+	packetsAt := time.Now()
 	rows, kept, err := readNewest(hashes, crossingMaxObservations, func(h [][]byte) ([]sqlc.ListCrossingObservationsRow, error) {
 		return s.q.ListCrossingObservations(ctx, sqlc.ListCrossingObservationsParams{Hashes: h, Iatas: both, MaxRows: crossingMaxObservations + 1})
 	})
@@ -107,6 +110,7 @@ func (s *Store) AnalyzeCrossings(ctx context.Context, q api.CrossingQuery) (*api
 		in.Notes = append(in.Notes, fmt.Sprintf("Only the newest %d crossing packets in the window were read. Use a shorter window for a full count.", crossingMaxPackets))
 	}
 
+	rowsAt := time.Now()
 	observers := map[uuid.UUID]bool{}
 	in.Rows = make([]crossings.Observation, len(rows))
 	for i, r := range rows {
@@ -127,5 +131,12 @@ func (s *Store) AnalyzeCrossings(ctx context.Context, q api.CrossingQuery) (*api
 	for i, r := range found {
 		in.Nodes[i] = crossingNode(r.ID, r.Name, r.NodeType, r.Prefix4, r.Latitude, r.Longitude)
 	}
-	return crossings.Analyze(in), nil
+	placesAt := time.Now()
+	out := crossings.Analyze(in)
+	slog.InfoContext(ctx, "analysis: crossings", "component", "db", "hours", q.Hours, "areas", len(both),
+		"packets", kept, "rows", len(rows), "nodes", len(found),
+		"packets_ms", packetsAt.Sub(started).Milliseconds(), "rows_ms", rowsAt.Sub(packetsAt).Milliseconds(),
+		"places_ms", placesAt.Sub(rowsAt).Milliseconds(), "analyze_ms", time.Since(placesAt).Milliseconds(),
+		"total_ms", time.Since(started).Milliseconds())
+	return out, nil
 }

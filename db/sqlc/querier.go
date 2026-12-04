@@ -504,6 +504,8 @@ type Querier interface {
 	// generic prepared plans see a plain row comparison on (last_seen, id).
 	ListChannelsAfter(ctx context.Context, arg ListChannelsAfterParams) ([]Channel, error)
 	// What the two sides heard of those packets. A trace keeps SNR bytes in its path, not hop hashes.
+	// The area is compared as text so the planner reads the rows by packet alone: with a plain
+	// comparison it also walks the area's whole time index (millions of entries) to AND the two.
 	ListCrossingObservations(ctx context.Context, arg ListCrossingObservationsParams) ([]ListCrossingObservationsRow, error)
 	// Flood packets heard on both sides in the window, newest first.
 	ListCrossingPackets(ctx context.Context, arg ListCrossingPacketsParams) ([][]byte, error)
