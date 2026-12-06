@@ -142,6 +142,7 @@ func (s *Store) GetObserver(ctx context.Context, observerID uuid.UUID) (*api.Obs
 	}
 	observer.Scopes = scopes
 	brokers := make([]api.ObserverBroker, 0, len(brokerRows))
+	now := time.Now()
 	for _, v := range brokerRows {
 		var lastPacketAt int64
 		if v.LastPacketAt.Valid {
@@ -151,6 +152,7 @@ func (s *Store) GetObserver(ctx context.Context, observerID uuid.UUID) (*api.Obs
 			Name:         v.BrokerName,
 			LastPacketAt: lastPacketAt,
 			LastSeenAt:   v.LastSeen.Time.UnixMilli(),
+			StripsSignal: brokerSignal(v.BrokerName, v.LastRxAt, v.LastSignalAt).StripsSignal(now),
 		})
 	}
 	observer.Brokers = brokers
@@ -581,11 +583,39 @@ func (s *Store) GetObserverRadio(ctx context.Context, observerID uuid.UUID) (ing
 	return settings, nil
 }
 
-func (s *Store) UpsertObserverBroker(ctx context.Context, observerID uuid.UUID, brokerName string, isPacket bool) error {
+// brokerSignal maps a broker row's signal times; NULL is never.
+func brokerSignal(name string, received, signal pgtype.Timestamptz) api.BrokerSignal {
+	b := api.BrokerSignal{Name: name}
+	if received.Valid {
+		b.LastReceivedAt = received.Time
+	}
+	if signal.Valid {
+		b.LastSignalAt = signal.Time
+	}
+	return b
+}
+
+// observerSignal reports whether the observer's signal is missing and which of its brokers strip it.
+func (s *Store) observerSignal(ctx context.Context, publicKey []byte, now time.Time) (bool, []string, error) {
+	rows, err := s.q.ObserverBrokerSignal(ctx, publicKey)
+	if err != nil {
+		return false, nil, err
+	}
+	brokers := make([]api.BrokerSignal, 0, len(rows))
+	for _, r := range rows {
+		brokers = append(brokers, brokerSignal(r.BrokerName, r.LastRxAt, r.LastSignalAt))
+	}
+	missing, stripping := api.SignalMissing(brokers, now)
+	return missing, stripping, nil
+}
+
+func (s *Store) UpsertObserverBroker(ctx context.Context, observerID uuid.UUID, brokerName string, activity ingest.BrokerActivity) error {
 	params := sqlc.UpsertObserverBrokerParams{
 		ObserverID: observerID,
 		BrokerName: brokerName,
-		IsPacket:   isPacket,
+		IsPacket:   activity >= ingest.BrokerPacket,
+		IsReceived: activity >= ingest.BrokerReceived,
+		HasSignal:  activity >= ingest.BrokerSignal,
 	}
 	return s.q.UpsertObserverBroker(ctx, params)
 }

@@ -5,6 +5,8 @@ package api
 
 import (
 	"encoding/json"
+	"sort"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -33,6 +35,47 @@ type ObserverBroker struct {
 	Name         string `json:"name"`         // broker name e.g. "mqtt1"
 	LastSeenAt   int64  `json:"lastSeenAt"`   // epoch ms, last time observer was seen on this broker
 	LastPacketAt int64  `json:"lastPacketAt"` // epoch ms, last packet received via this broker; 0 if none
+	// StripsSignal is true when the broker delivered received packets from this observer in the last 24 hours and
+	// none of them carried RSSI or SNR.
+	StripsSignal bool `json:"stripsSignal"`
+}
+
+// SignalWindow is how far back a broker's deliveries decide whether it strips signal.
+const SignalWindow = 24 * time.Hour
+
+// BrokerSignal is when a broker last delivered a packet an observer received, and one that carried RSSI or SNR.
+// A zero time is never. Packets the observer sent do not count: they have no signal to strip.
+type BrokerSignal struct {
+	Name           string
+	LastReceivedAt time.Time
+	LastSignalAt   time.Time
+}
+
+// Delivers reports whether the broker delivered a received packet inside the window.
+func (b BrokerSignal) Delivers(now time.Time) bool {
+	return !b.LastReceivedAt.IsZero() && now.Sub(b.LastReceivedAt) < SignalWindow
+}
+
+// StripsSignal reports whether the broker delivers received packets and none inside the window carried signal.
+func (b BrokerSignal) StripsSignal(now time.Time) bool {
+	return b.Delivers(now) && (b.LastSignalAt.IsZero() || now.Sub(b.LastSignalAt) >= SignalWindow)
+}
+
+// SignalMissing reports whether every broker that delivers an observer's received packets strips their signal,
+// and names the brokers that do, sorted and never nil.
+func SignalMissing(brokers []BrokerSignal, now time.Time) (missing bool, stripping []string) {
+	stripping = []string{}
+	delivering := 0
+	for _, b := range brokers {
+		if b.Delivers(now) {
+			delivering++
+		}
+		if b.StripsSignal(now) {
+			stripping = append(stripping, b.Name)
+		}
+	}
+	sort.Strings(stripping)
+	return delivering > 0 && len(stripping) == delivering, stripping
 }
 
 // Observer is the full observer representation including radio config,

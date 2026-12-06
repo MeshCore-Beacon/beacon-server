@@ -84,7 +84,7 @@ func (u unpolledReader) GetNodePoller(ctx context.Context, nodeID uuid.UUID) (*a
 	if err := u.exists(ctx, nodeID); err != nil {
 		return nil, err
 	}
-	return &api.NodePoller{Targets: []api.NodePollerTarget{}}, nil
+	return &api.NodePoller{Targets: []api.NodePollerTarget{}, StrippingBrokers: []string{}}, nil
 }
 
 // latestReadingsWindow is how old a reading the latest readings route still returns.
@@ -656,7 +656,7 @@ func getNodePolling(reader api.Reader) http.HandlerFunc {
 // getNodePoller godoc
 //
 //	@Summary		Get what a node polls
-//	@Description	For a node that is an observer with a polling claim: its newest claim with slot usage, the readings it delivered in the last 24 hours, and one row per repeater the claim names, assigned ones first by rank. An expired claim is still returned with live false while it is stored. claim is null when the node has no claim or polling is off; targets is then empty, unless the observer sent readings without a claim in the last 24 hours (a local poller), in which case it lists up to 32 repeaters those readings were for, newest reading first, all unassigned.
+//	@Description	For a node that is an observer with a polling claim: its newest claim with slot usage, the readings it delivered in the last 24 hours, and one row per repeater the claim names, assigned ones first by rank. An expired claim is still returned with live false while it is stored. claim is null when the node has no claim or polling is off; targets is then empty, unless the observer sent readings without a claim in the last 24 hours (a local poller), in which case it lists up to 32 repeaters those readings were for, newest reading first, all unassigned. signalMissing and strippingBrokers say whether the MQTT brokers that deliver this observer's packets strip their RSSI and SNR, over the last 24 hours; both are false and empty when polling is off.
 //	@Tags			Nodes
 //	@Produce		json
 //	@Param			nodeId	path		string	true	"Node UUID"
@@ -688,6 +688,9 @@ func getNodePoller(reader api.Reader) http.HandlerFunc {
 		}
 		if out.Targets == nil {
 			out.Targets = []api.NodePollerTarget{}
+		}
+		if out.StrippingBrokers == nil {
+			out.StrippingBrokers = []string{}
 		}
 		respond(w, http.StatusOK, out)
 	}

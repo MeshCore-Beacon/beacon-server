@@ -104,6 +104,25 @@ func TestGetObserver_OK(t *testing.T) {
 	}
 }
 
+func TestGetObserver_BrokerShape(t *testing.T) {
+	r := chi.NewRouter()
+	r.Get("/observers/{observerId}", getObserver(stubReader{
+		getObserver: func(_ context.Context, id uuid.UUID) (*api.Observer, error) {
+			return &api.Observer{ObserverSummary: api.ObserverSummary{ID: id}, Brokers: []api.ObserverBroker{
+				{Name: "broker-a", LastSeenAt: 1795800000000, LastPacketAt: 1795799000000, StripsSignal: true},
+				{Name: "broker-b", LastSeenAt: 1795800000000},
+			}}, nil
+		},
+	}))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/observers/"+uuid.NewString(), nil))
+	want := `"brokers":[{"name":"broker-a","lastSeenAt":1795800000000,"lastPacketAt":1795799000000,"stripsSignal":true},` +
+		`{"name":"broker-b","lastSeenAt":1795800000000,"lastPacketAt":0,"stripsSignal":false}]`
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) {
+		t.Fatalf("%d %s\nwant %s", w.Code, w.Body, want)
+	}
+}
+
 func TestGetObserver_InvalidUUID(t *testing.T) {
 	r := chi.NewRouter()
 	r.Get("/observers/{observerId}", getObserver(stubReader{}))

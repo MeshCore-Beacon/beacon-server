@@ -474,8 +474,8 @@ type NodePollerTarget struct {
 	LastAttempt     *int64     `json:"lastAttempt"` // epoch ms, null when never
 	LastOk          *int64     `json:"lastOk"`      // epoch ms, null when never
 	ClaimedSnr      *float32   `json:"claimedSnr"`
-	EvidenceSnr     *float32   `json:"evidenceSnr"` // as of the last election
-	EvidenceCount   int        `json:"evidenceCount"`
+	EvidenceSnr     *float32   `json:"evidenceSnr"`     // as of the last election; null when no hearing carried an SNR
+	EvidenceCount   int        `json:"evidenceCount"`   // zero-hop adverts heard, with or without SNR
 	LatestReadingAt *int64     `json:"latestReadingAt"` // newest reading this poller delivered, epoch ms
 	// LatestReadingRssi is how strongly the poller heard the repeater's reply for that reading, in dBm. Null when
 	// there is no reading or its firmware does not report it.
@@ -496,6 +496,11 @@ type NodePoller struct {
 	// own behind them. An observer in local mode sends readings and no claim, so it has these and a null claim.
 	ForeignReadings24h int                `json:"foreignReadings24h"`
 	Targets            []NodePollerTarget `json:"targets"`
+	// SignalMissing is true when every broker that delivered this observer's received packets in the last 24 hours
+	// strips their RSSI and SNR: the server then cannot measure how well it hears a repeater.
+	SignalMissing bool `json:"signalMissing"`
+	// StrippingBrokers names each broker that strips them, sorted; empty when none does.
+	StrippingBrokers []string `json:"strippingBrokers"`
 }
 
 // NodeLatestReading is the newest trusted battery and temperature of one polled node. SampledAt is the later of

@@ -5043,6 +5043,21 @@ func (mr *MockQuerierMockRecorder) ObservationIDBelow(ctx, arg any) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ObservationIDBelow", reflect.TypeOf((*MockQuerier)(nil).ObservationIDBelow), ctx, arg)
 }
 
+// ObserverBrokerSignal mocks base method.
+func (m *MockQuerier) ObserverBrokerSignal(ctx context.Context, publicKey []byte) ([]db.ObserverBrokerSignalRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ObserverBrokerSignal", ctx, publicKey)
+	ret0, _ := ret[0].([]db.ObserverBrokerSignalRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ObserverBrokerSignal indicates an expected call of ObserverBrokerSignal.
+func (mr *MockQuerierMockRecorder) ObserverBrokerSignal(ctx, publicKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ObserverBrokerSignal", reflect.TypeOf((*MockQuerier)(nil).ObserverBrokerSignal), ctx, publicKey)
+}
+
 // ObserverClaimRows mocks base method.
 func (m *MockQuerier) ObserverClaimRows(ctx context.Context, observerPublicKey []byte) ([]db.ObserverClaimRowsRow, error) {
 	m.ctrl.T.Helper()

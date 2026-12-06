@@ -427,7 +427,7 @@ SELECT
         WHERE t.target_public_key = $1 AND t.observer_public_key = $2)),
     -- Same rule as latest_ts in PollingOwnerRows, frozen at insert time. A foreign observer holds no assignment, so
     -- its reading is trusted on the same evidence an election would have counted: zero-hop adverts of the target it
-    -- heard since evidence_since, missing signal left out.
+    -- heard since evidence_since, with or without signal (some brokers strip it); only the old 0/0 rows are left out.
     -- With polling.authority approved only an approved observer's readings count, foreign or not.
     CASE WHEN $35::boolean AND NOT EXISTS (
         SELECT 1 FROM polling_assignments t
@@ -439,8 +439,8 @@ SELECT
         SELECT 1 FROM packets p
         JOIN packet_observations o ON o.packet_hash = p.packet_hash
         WHERE p.origin_pubkey = $1 AND p.payload_type = 4
-          AND o.observer_id = $3::uuid AND o.hop_count = 0 AND o.snr IS NOT NULL
-          AND p.first_heard_at >= $37::timestamptz AND NOT (o.snr = 0 AND o.rssi = 0)
+          AND o.observer_id = $3::uuid AND o.hop_count = 0
+          AND p.first_heard_at >= $37::timestamptz AND (o.snr = 0 AND o.rssi = 0) IS NOT TRUE
     ) ELSE EXISTS (
         SELECT 1 FROM polling_assignments t
         WHERE t.target_public_key = $1 AND t.observer_public_key = $2
@@ -969,17 +969,17 @@ func (q *Queries) ListOrphanPollingTargets(ctx context.Context) ([][]byte, error
 const listPollingCandidates = `-- name: ListPollingCandidates :many
 SELECT c.observer_public_key, c.claimed_snr, c.state, c.misses, c.requested,
        COALESCE(po.blocked, false) AS blocked, COALESCE(po.approved, false) AS approved,
-       ev.n AS evidence_count, ev.mean_snr AS evidence_snr
+       ev.n AS evidence_count, ev.snr_n AS evidence_snr_count, ev.mean_snr AS evidence_snr
 FROM polling_candidates c
 JOIN polling_claims cl ON cl.observer_public_key = c.observer_public_key
 LEFT JOIN polling_observers po ON po.observer_public_key = c.observer_public_key
 LEFT JOIN LATERAL (
-    SELECT count(o.snr) AS n, COALESCE(avg(o.snr), 0)::float8 AS mean_snr
+    SELECT count(*) AS n, count(o.snr) AS snr_n, COALESCE(avg(o.snr), 0)::float8 AS mean_snr
     FROM packets p
     JOIN packet_observations o ON o.packet_hash = p.packet_hash
     WHERE p.origin_pubkey = c.target_public_key AND p.payload_type = 4
       AND o.observer_id = cl.observer_id AND o.hop_count = 0
-      AND p.first_heard_at >= $3 AND NOT (o.snr = 0 AND o.rssi = 0)
+      AND p.first_heard_at >= $3 AND (o.snr = 0 AND o.rssi = 0) IS NOT TRUE
 ) ev ON true
 WHERE c.target_public_key = $1 AND cl.received_at > $2
 ORDER BY c.observer_public_key
@@ -1000,10 +1000,12 @@ type ListPollingCandidatesRow struct {
 	Blocked           bool     `json:"blocked"`
 	Approved          bool     `json:"approved"`
 	EvidenceCount     int64    `json:"evidence_count"`
+	EvidenceSnrCount  int64    `json:"evidence_snr_count"`
 	EvidenceSnr       float64  `json:"evidence_snr"`
 }
 
-// Evidence: zero-hop adverts of the target this observer heard since $3, with missing signal (0/0) left out. mean_snr is 0 when n is 0.
+// Evidence: zero-hop adverts of the target this observer heard since $3, old 0/0 signal rows left out. n counts
+// every hearing, snr_n those with an SNR (a broker can strip it); mean_snr is 0 when snr_n is 0.
 func (q *Queries) ListPollingCandidates(ctx context.Context, arg ListPollingCandidatesParams) ([]ListPollingCandidatesRow, error) {
 	rows, err := q.db.Query(ctx, listPollingCandidates, arg.TargetPublicKey, arg.ReceivedAt, arg.FirstHeardAt)
 	if err != nil {
@@ -1022,6 +1024,7 @@ func (q *Queries) ListPollingCandidates(ctx context.Context, arg ListPollingCand
 			&i.Blocked,
 			&i.Approved,
 			&i.EvidenceCount,
+			&i.EvidenceSnrCount,
 			&i.EvidenceSnr,
 		); err != nil {
 			return nil, err
@@ -1110,11 +1113,11 @@ const listRequestCandidates = `-- name: ListRequestCandidates :many
 WITH me AS (
     SELECT min(created_at) AS oldest FROM telemetry_requests WHERE target_public_key = $1
 ), ev AS (
-    SELECT o.observer_id, count(o.snr) AS n, COALESCE(avg(o.snr), 0)::float8 AS mean_snr
+    SELECT o.observer_id, count(*) AS n, count(o.snr) AS snr_n, COALESCE(avg(o.snr), 0)::float8 AS mean_snr
     FROM packets p
     JOIN packet_observations o ON o.packet_hash = p.packet_hash
     WHERE p.origin_pubkey = $1 AND p.payload_type = 4
-      AND o.hop_count = 0 AND p.first_heard_at >= $3 AND NOT (o.snr = 0 AND o.rssi = 0)
+      AND o.hop_count = 0 AND p.first_heard_at >= $3 AND (o.snr = 0 AND o.rssi = 0) IS NOT TRUE
     GROUP BY o.observer_id
 )
 SELECT cl.observer_public_key, c.claimed_snr, COALESCE(c.state, '')::text AS state, COALESCE(c.misses, 0)::smallint AS misses,
@@ -1130,7 +1133,7 @@ SELECT cl.observer_public_key, c.claimed_snr, COALESCE(c.state, '')::text AS sta
         WHERE x.observer_public_key = cl.observer_public_key AND x.requested
           AND x.target_public_key <> $1 AND q.oldest IS NOT NULL
           AND (q.oldest, x.target_public_key) < (me.oldest, $1::bytea))::int AS seats_elsewhere,
-       ev.n AS evidence_count, ev.mean_snr AS evidence_snr
+       ev.n AS evidence_count, ev.snr_n AS evidence_snr_count, ev.mean_snr AS evidence_snr
 FROM polling_claims cl
 CROSS JOIN me
 JOIN ev ON ev.observer_id = cl.observer_id AND ev.n > 0
@@ -1160,11 +1163,12 @@ type ListRequestCandidatesRow struct {
 	AdminStopped      bool     `json:"admin_stopped"`
 	SeatsElsewhere    int32    `json:"seats_elsewhere"`
 	EvidenceCount     int64    `json:"evidence_count"`
+	EvidenceSnrCount  int64    `json:"evidence_snr_count"`
 	EvidenceSnr       float64  `json:"evidence_snr"`
 }
 
 // Observers that could take a requested target: a live claim that accepts requests and zero-hop advert evidence for
-// the target since first_heard_at (missing signal 0/0 left out). They need not name the target in their claim: a
+// the target since first_heard_at (old 0/0 signal rows left out; a hearing without SNR counts). They need not name the target in their claim: a
 // device learns of a requested target from the owners answer. held counts the requested targets the claim names;
 // seats_elsewhere counts this observer's requested assignments to other still-requested targets whose oldest request
 // is older than this target's, so seats go to the oldest requests first.
@@ -1191,6 +1195,7 @@ func (q *Queries) ListRequestCandidates(ctx context.Context, arg ListRequestCand
 			&i.AdminStopped,
 			&i.SeatsElsewhere,
 			&i.EvidenceCount,
+			&i.EvidenceSnrCount,
 			&i.EvidenceSnr,
 		); err != nil {
 			return nil, err

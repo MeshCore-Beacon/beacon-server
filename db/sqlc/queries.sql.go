@@ -1487,7 +1487,7 @@ func (q *Queries) GetObserverActivityRaw(ctx context.Context, arg GetObserverAct
 }
 
 const getObserverBrokers = `-- name: GetObserverBrokers :many
-SELECT broker_name, last_seen, last_packet_at
+SELECT broker_name, last_seen, last_packet_at, last_rx_at, last_signal_at
 FROM observer_brokers
 WHERE observer_id = $1 AND last_seen > NOW() - INTERVAL '30 days'
 ORDER BY last_seen DESC
@@ -1497,6 +1497,8 @@ type GetObserverBrokersRow struct {
 	BrokerName   string             `json:"broker_name"`
 	LastSeen     pgtype.Timestamptz `json:"last_seen"`
 	LastPacketAt pgtype.Timestamptz `json:"last_packet_at"`
+	LastRxAt     pgtype.Timestamptz `json:"last_rx_at"`
+	LastSignalAt pgtype.Timestamptz `json:"last_signal_at"`
 }
 
 // A broker the observer has not been seen on for 30 days is no longer listed.
@@ -1509,7 +1511,13 @@ func (q *Queries) GetObserverBrokers(ctx context.Context, observerID uuid.UUID) 
 	items := []GetObserverBrokersRow{}
 	for rows.Next() {
 		var i GetObserverBrokersRow
-		if err := rows.Scan(&i.BrokerName, &i.LastSeen, &i.LastPacketAt); err != nil {
+		if err := rows.Scan(
+			&i.BrokerName,
+			&i.LastSeen,
+			&i.LastPacketAt,
+			&i.LastRxAt,
+			&i.LastSignalAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -7192,6 +7200,41 @@ func (q *Queries) ListZoneLists(ctx context.Context) ([]MeshmapperZoneList, erro
 	return items, nil
 }
 
+const observerBrokerSignal = `-- name: ObserverBrokerSignal :many
+SELECT ob.broker_name, ob.last_rx_at, ob.last_signal_at
+FROM observers o
+JOIN observer_brokers ob ON ob.observer_id = o.id
+WHERE o.public_key = $1
+ORDER BY ob.broker_name
+`
+
+type ObserverBrokerSignalRow struct {
+	BrokerName   string             `json:"broker_name"`
+	LastRxAt     pgtype.Timestamptz `json:"last_rx_at"`
+	LastSignalAt pgtype.Timestamptz `json:"last_signal_at"`
+}
+
+// Per broker, when it last delivered a packet the observer received and one that carried signal.
+func (q *Queries) ObserverBrokerSignal(ctx context.Context, publicKey []byte) ([]ObserverBrokerSignalRow, error) {
+	rows, err := q.db.Query(ctx, observerBrokerSignal, publicKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ObserverBrokerSignalRow{}
+	for rows.Next() {
+		var i ObserverBrokerSignalRow
+		if err := rows.Scan(&i.BrokerName, &i.LastRxAt, &i.LastSignalAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const pruneImportedRegions = `-- name: PruneImportedRegions :many
 DELETE FROM regions WHERE imported AND NOT (slug = ANY($1::text[])) RETURNING slug
 `
@@ -8451,12 +8494,16 @@ func (q *Queries) TouchChannelHashOnly(ctx context.Context, arg TouchChannelHash
 const touchObserverBrokers = `-- name: TouchObserverBrokers :exec
 UPDATE observer_brokers ob SET
   last_seen      = GREATEST(ob.last_seen, v.seen),
-  last_packet_at = GREATEST(ob.last_packet_at, v.packet)
+  last_packet_at = GREATEST(ob.last_packet_at, v.packet),
+  last_rx_at     = GREATEST(ob.last_rx_at, v.rx),
+  last_signal_at = GREATEST(ob.last_signal_at, v.signal)
 FROM (
   SELECT unnest($1::uuid[]) AS observer_id,
          unnest($2::text[]) AS broker_name,
          unnest($3::timestamptz[]) AS seen,
-         unnest($4::timestamptz[]) AS packet
+         unnest($4::timestamptz[]) AS packet,
+         unnest($5::timestamptz[]) AS rx,
+         unnest($6::timestamptz[]) AS signal
 ) v
 WHERE ob.observer_id = v.observer_id AND ob.broker_name = v.broker_name
 `
@@ -8466,6 +8513,8 @@ type TouchObserverBrokersParams struct {
 	Column2 []string             `json:"column_2"`
 	Column3 []pgtype.Timestamptz `json:"column_3"`
 	Column4 []pgtype.Timestamptz `json:"column_4"`
+	Column5 []pgtype.Timestamptz `json:"column_5"`
+	Column6 []pgtype.Timestamptz `json:"column_6"`
 }
 
 func (q *Queries) TouchObserverBrokers(ctx context.Context, arg TouchObserverBrokersParams) error {
@@ -8474,6 +8523,8 @@ func (q *Queries) TouchObserverBrokers(ctx context.Context, arg TouchObserverBro
 		arg.Column2,
 		arg.Column3,
 		arg.Column4,
+		arg.Column5,
+		arg.Column6,
 	)
 	return err
 }
@@ -9094,24 +9145,37 @@ func (q *Queries) UpsertObserver(ctx context.Context, arg UpsertObserverParams) 
 
 const upsertObserverBroker = `-- name: UpsertObserverBroker :exec
 
-INSERT INTO observer_brokers (observer_id, broker_name, last_seen, last_packet_at)
-VALUES ($1, $2, NOW(), CASE WHEN $3::boolean THEN NOW() END)
+INSERT INTO observer_brokers (observer_id, broker_name, last_seen, last_packet_at, last_rx_at, last_signal_at)
+VALUES ($1, $2, NOW(), CASE WHEN $3::boolean THEN NOW() END,
+        CASE WHEN $4::boolean THEN NOW() END, CASE WHEN $5::boolean THEN NOW() END)
 ON CONFLICT (observer_id, broker_name) DO UPDATE SET
   last_seen = NOW(),
-  last_packet_at = COALESCE(EXCLUDED.last_packet_at, observer_brokers.last_packet_at)
+  last_packet_at = COALESCE(EXCLUDED.last_packet_at, observer_brokers.last_packet_at),
+  last_rx_at = COALESCE(EXCLUDED.last_rx_at, observer_brokers.last_rx_at),
+  last_signal_at = COALESCE(EXCLUDED.last_signal_at, observer_brokers.last_signal_at)
 `
 
 type UpsertObserverBrokerParams struct {
 	ObserverID uuid.UUID `json:"observer_id"`
 	BrokerName string    `json:"broker_name"`
 	IsPacket   bool      `json:"is_packet"`
+	IsReceived bool      `json:"is_received"`
+	HasSignal  bool      `json:"has_signal"`
 }
 
 // ============================================================
 // OBSERVER BROKERS
 // ============================================================
+// last_rx_at is the newest packet the observer received through the broker, last_signal_at the newest of those
+// that carried RSSI or SNR.
 func (q *Queries) UpsertObserverBroker(ctx context.Context, arg UpsertObserverBrokerParams) error {
-	_, err := q.db.Exec(ctx, upsertObserverBroker, arg.ObserverID, arg.BrokerName, arg.IsPacket)
+	_, err := q.db.Exec(ctx, upsertObserverBroker,
+		arg.ObserverID,
+		arg.BrokerName,
+		arg.IsPacket,
+		arg.IsReceived,
+		arg.HasSignal,
+	)
 	return err
 }
 

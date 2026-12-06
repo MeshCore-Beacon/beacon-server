@@ -436,6 +436,8 @@ type ObserverBroker struct {
 	LastSeen     pgtype.Timestamptz `json:"last_seen"`
 	LastPacketAt pgtype.Timestamptz `json:"last_packet_at"`
 	AuthOk       *bool              `json:"auth_ok"`
+	LastRxAt     pgtype.Timestamptz `json:"last_rx_at"`
+	LastSignalAt pgtype.Timestamptz `json:"last_signal_at"`
 }
 
 type ObserverLocation struct {

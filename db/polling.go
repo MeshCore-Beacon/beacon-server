@@ -403,13 +403,18 @@ func listPollingCandidates(ctx context.Context, q sqlc.Querier, target []byte, r
 	for _, r := range rows {
 		c := polling.Candidate{Observer: r.ObserverPublicKey, EvidenceCount: int(r.EvidenceCount),
 			ClaimedSNR: r.ClaimedSnr, State: r.State, Misses: int(r.Misses), Blocked: r.Blocked, Approved: r.Approved, Requested: r.Requested}
-		if r.EvidenceCount > 0 {
-			v := r.EvidenceSnr
-			c.EvidenceSNR = &v
-		}
+		c.EvidenceSNR = evidenceSNR(r.EvidenceSnr, r.EvidenceSnrCount)
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// evidenceSNR is the mean SNR of the hearings that had one, nil when none did.
+func evidenceSNR(mean float64, withSNR int64) *float64 {
+	if withSNR == 0 {
+		return nil
+	}
+	return &mean
 }
 
 // CurrentPoller returns the rank-0 observer key for the target, nil when there is none.
@@ -643,9 +648,8 @@ func listRequestCandidates(ctx context.Context, q sqlc.Querier, target []byte, r
 	}
 	out := make([]polling.Candidate, 0, len(rows))
 	for _, r := range rows {
-		ev := r.EvidenceSnr
 		out = append(out, polling.Candidate{
-			Observer: r.ObserverPublicKey, EvidenceSNR: &ev, EvidenceCount: int(r.EvidenceCount),
+			Observer: r.ObserverPublicKey, EvidenceSNR: evidenceSNR(r.EvidenceSnr, r.EvidenceSnrCount), EvidenceCount: int(r.EvidenceCount),
 			ClaimedSNR: r.ClaimedSnr, State: r.State, Misses: int(r.Misses), Blocked: r.Blocked, Approved: r.Approved,
 			Requested: r.Requested, RequestSlots: int(r.RequestSlots), MaxSlots: int(r.MaxSlots), Held: int(r.Held),
 			AdminStopped: r.AdminStopped, SeatsElsewhere: int(r.SeatsElsewhere),
@@ -981,6 +985,9 @@ func (s *Store) GetNodePoller(ctx context.Context, nodeID uuid.UUID) (*api.NodeP
 	}
 	out := &api.NodePoller{Targets: []api.NodePollerTarget{}}
 	now := time.Now()
+	if out.SignalMissing, out.StrippingBrokers, err = s.observerSignal(ctx, key, now); err != nil {
+		return nil, err
+	}
 	rows, err := s.q.NodePoller(ctx, sqlc.NodePollerParams{ObserverPublicKey: key, ReadingsAfter: ts(now.Add(-24 * time.Hour))})
 	if err != nil {
 		return nil, err

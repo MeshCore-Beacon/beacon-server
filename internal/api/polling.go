@@ -62,8 +62,8 @@ type PollingTargetUpdate struct {
 type PollingTargetCandidate struct {
 	ObserverPublicKey string   `json:"observerPublicKey"` // 64 lowercase hex
 	Rank              *int     `json:"rank"`              // 0 polls; null when unassigned
-	EvidenceSnr       *float64 `json:"evidenceSnr"`       // mean zero-hop advert SNR at the last election
-	EvidenceCount     int      `json:"evidenceCount"`
+	EvidenceSnr       *float64 `json:"evidenceSnr"`       // mean zero-hop advert SNR at the last election; null when no hearing carried one
+	EvidenceCount     int      `json:"evidenceCount"`     // zero-hop adverts heard, with or without SNR
 	KeyMode           string   `json:"keyMode"`
 	State             string   `json:"state"`
 	Misses            int      `json:"misses"`

@@ -18,8 +18,8 @@ const (
 // Candidate is an observer that could poll one repeater.
 type Candidate struct {
 	Observer      []byte
-	EvidenceSNR   *float64 // mean zero-hop advert SNR, nil when Beacon has none
-	EvidenceCount int
+	EvidenceSNR   *float64 // mean zero-hop advert SNR, nil when none of the hearings had one
+	EvidenceCount int      // zero-hop advert hearings, with or without SNR
 	ClaimedSNR    *float32
 	State         string
 	Misses        int
@@ -62,26 +62,43 @@ func approvedOnly(cands []Candidate) []Candidate {
 
 func failingCand(c Candidate) bool { return c.Misses >= MissLimit }
 
-func hasEvidence(c Candidate) bool { return c.EvidenceSNR != nil }
+// hasSNR is advert evidence with a measured SNR; hasEvidence also takes direct hearings whose SNR is missing,
+// which is all a broker that strips signal fields leaves.
+func hasSNR(c Candidate) bool      { return c.EvidenceSNR != nil }
+func hasEvidence(c Candidate) bool { return hasSNR(c) || c.EvidenceCount > 0 }
 
-// better reports whether a ranks ahead of b: evidence before none, then healthy before failing, then evidence SNR
-// and count, or claimed SNR for those without, with the key bytes last. Evidence leads so an observer Beacon has
-// never heard the repeater through cannot outrank one it has.
+// tier orders the groups of better, lowest first: healthy with SNR, healthy heard without SNR, the same two
+// failing, then no evidence, healthy before failing.
+func tier(c Candidate) int {
+	t := 0
+	if failingCand(c) {
+		t = 1
+	}
+	switch {
+	case !hasEvidence(c):
+		return 4 + t
+	case !hasSNR(c):
+		return 2*t + 1
+	}
+	return 2 * t
+}
+
+// better reports whether a ranks ahead of b: by tier, then evidence SNR and count for those with SNR, claimed SNR
+// for those with no evidence, with the key bytes last. An observer only heard without SNR is a fallback for when
+// no healthy SNR-backed one exists, and one Beacon has never heard the repeater through cannot outrank either.
 func better(a, b Candidate) bool {
-	if hasEvidence(a) != hasEvidence(b) {
-		return hasEvidence(a)
+	if ta, tb := tier(a), tier(b); ta != tb {
+		return ta < tb
 	}
-	if failingCand(a) != failingCand(b) {
-		return !failingCand(a)
-	}
-	if hasEvidence(a) {
+	switch {
+	case hasSNR(a):
 		if *a.EvidenceSNR != *b.EvidenceSNR {
 			return *a.EvidenceSNR > *b.EvidenceSNR
 		}
 		if a.EvidenceCount != b.EvidenceCount {
 			return a.EvidenceCount > b.EvidenceCount
 		}
-	} else {
+	case !hasEvidence(a):
 		switch {
 		case a.ClaimedSNR != nil && b.ClaimedSNR == nil:
 			return true
@@ -137,15 +154,19 @@ func bestOther(ranked []Candidate, ci int) Candidate {
 }
 
 // displaced reports whether the best other candidate takes a healthy current's slot. Evidence beats no evidence
-// even when failing; within the evidence group a failing challenger never displaces and hysteresis applies.
+// even when failing. Otherwise a failing challenger never displaces, SNR evidence takes the slot from a current
+// heard without SNR and never the other way, hysteresis applies between two with SNR, and of two without the
+// current stays.
 func displaced(cur, best Candidate) bool {
 	switch {
 	case !hasEvidence(best):
 		return false
 	case !hasEvidence(cur):
 		return true
-	case failingCand(best):
+	case failingCand(best) || !hasSNR(best):
 		return false
+	case !hasSNR(cur):
+		return true
 	}
 	return *best.EvidenceSNR-*cur.EvidenceSNR >= HysteresisDB
 }

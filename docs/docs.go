@@ -5031,7 +5031,7 @@ const docTemplate = `{
         },
         "/nodes/{nodeId}/poller": {
             "get": {
-                "description": "For a node that is an observer with a polling claim: its newest claim with slot usage, the readings it delivered in the last 24 hours, and one row per repeater the claim names, assigned ones first by rank. An expired claim is still returned with live false while it is stored. claim is null when the node has no claim or polling is off; targets is then empty, unless the observer sent readings without a claim in the last 24 hours (a local poller), in which case it lists up to 32 repeaters those readings were for, newest reading first, all unassigned.",
+                "description": "For a node that is an observer with a polling claim: its newest claim with slot usage, the readings it delivered in the last 24 hours, and one row per repeater the claim names, assigned ones first by rank. An expired claim is still returned with live false while it is stored. claim is null when the node has no claim or polling is off; targets is then empty, unless the observer sent readings without a claim in the last 24 hours (a local poller), in which case it lists up to 32 repeaters those readings were for, newest reading first, all unassigned. signalMissing and strippingBrokers say whether the MQTT brokers that deliver this observer's packets strip their RSSI and SNR, over the last 24 hours; both are false and empty when polling is off.",
                 "produces": [
                     "application/json"
                 ],
@@ -10063,6 +10063,17 @@ const docTemplate = `{
                     "description": "readings it delivered in the last 24 h",
                     "type": "integer"
                 },
+                "signalMissing": {
+                    "description": "SignalMissing is true when every broker that delivered this observer's received packets in the last 24 hours\nstrips their RSSI and SNR: the server then cannot measure how well it hears a repeater.",
+                    "type": "boolean"
+                },
+                "strippingBrokers": {
+                    "description": "StrippingBrokers names each broker that strips them, sorted; empty when none does.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "targets": {
                     "type": "array",
                     "items": {
@@ -10136,10 +10147,11 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "evidenceCount": {
+                    "description": "zero-hop adverts heard, with or without SNR",
                     "type": "integer"
                 },
                 "evidenceSnr": {
-                    "description": "as of the last election",
+                    "description": "as of the last election; null when no hearing carried an SNR",
                     "type": "number"
                 },
                 "lastAttempt": {
@@ -10920,6 +10932,10 @@ const docTemplate = `{
                 "name": {
                     "description": "broker name e.g. \"mqtt1\"",
                     "type": "string"
+                },
+                "stripsSignal": {
+                    "description": "StripsSignal is true when the broker delivered received packets from this observer in the last 24 hours and\nnone of them carried RSSI or SNR.",
+                    "type": "boolean"
                 }
             }
         },
@@ -11895,10 +11911,11 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "evidenceCount": {
+                    "description": "zero-hop adverts heard, with or without SNR",
                     "type": "integer"
                 },
                 "evidenceSnr": {
-                    "description": "mean zero-hop advert SNR at the last election",
+                    "description": "mean zero-hop advert SNR at the last election; null when no hearing carried one",
                     "type": "number"
                 },
                 "keyMode": {

@@ -648,7 +648,8 @@ type Querier interface {
 	ListPacketsWindowScoped(ctx context.Context, arg ListPacketsWindowScopedParams) ([]ListPacketsWindowScopedRow, error)
 	ListPlacedIATACentres(ctx context.Context) ([]ListPlacedIATACentresRow, error)
 	ListPollingAdminStops(ctx context.Context) ([]PollingAdminStop, error)
-	// Evidence: zero-hop adverts of the target this observer heard since $3, with missing signal (0/0) left out. mean_snr is 0 when n is 0.
+	// Evidence: zero-hop adverts of the target this observer heard since $3, old 0/0 signal rows left out. n counts
+	// every hearing, snr_n those with an SNR (a broker can strip it); mean_snr is 0 when snr_n is 0.
 	ListPollingCandidates(ctx context.Context, arg ListPollingCandidatesParams) ([]ListPollingCandidatesRow, error)
 	ListPollingObservers(ctx context.Context) ([]PollingObserver, error)
 	// A target with only expired claims is still listed while it has assignment rows, so the caller can clear them. A
@@ -672,7 +673,7 @@ type Querier interface {
 	ListRegions(ctx context.Context) ([]ListRegionsRow, error)
 	ListRepeaterSources(ctx context.Context) ([]MeshmapperRepeaterSource, error)
 	// Observers that could take a requested target: a live claim that accepts requests and zero-hop advert evidence for
-	// the target since first_heard_at (missing signal 0/0 left out). They need not name the target in their claim: a
+	// the target since first_heard_at (old 0/0 signal rows left out; a hearing without SNR counts). They need not name the target in their claim: a
 	// device learns of a requested target from the owners answer. held counts the requested targets the claim names;
 	// seats_elsewhere counts this observer's requested assignments to other still-requested targets whose oldest request
 	// is older than this target's, so seats go to the oldest requests first.
@@ -779,6 +780,8 @@ type Querier interface {
 	// The id that bounds the newest n observations at or below through_id from below: (id, through_id] holds exactly n
 	// of them. 0 when fewer than n + 1 remain.
 	ObservationIDBelow(ctx context.Context, arg ObservationIDBelowParams) (int64, error)
+	// Per broker, when it last delivered a packet the observer received and one that carried signal.
+	ObserverBrokerSignal(ctx context.Context, publicKey []byte) ([]ObserverBrokerSignalRow, error)
 	// The claims the observer has stored: at most one of its own and one foreign, normally one in all. Read under
 	// LockPollingSeats to decide whether a new claim may replace them.
 	ObserverClaimRows(ctx context.Context, observerPublicKey []byte) ([]ObserverClaimRowsRow, error)
@@ -1057,6 +1060,8 @@ type Querier interface {
 	// ============================================================
 	// OBSERVER BROKERS
 	// ============================================================
+	// last_rx_at is the newest packet the observer received through the broker, last_signal_at the newest of those
+	// that carried RSSI or SNR.
 	UpsertObserverBroker(ctx context.Context, arg UpsertObserverBrokerParams) error
 	UpsertObserverScope(ctx context.Context, arg UpsertObserverScopeParams) error
 	// ============================================================

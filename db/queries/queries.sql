@@ -166,10 +166,18 @@ SELECT * FROM observers WHERE id = $1;
 
 -- name: GetObserverBrokers :many
 -- A broker the observer has not been seen on for 30 days is no longer listed.
-SELECT broker_name, last_seen, last_packet_at
+SELECT broker_name, last_seen, last_packet_at, last_rx_at, last_signal_at
 FROM observer_brokers
 WHERE observer_id = $1 AND last_seen > NOW() - INTERVAL '30 days'
 ORDER BY last_seen DESC;
+
+-- name: ObserverBrokerSignal :many
+-- Per broker, when it last delivered a packet the observer received and one that carried signal.
+SELECT ob.broker_name, ob.last_rx_at, ob.last_signal_at
+FROM observers o
+JOIN observer_brokers ob ON ob.observer_id = o.id
+WHERE o.public_key = $1
+ORDER BY ob.broker_name;
 
 -- name: ListObserverBrokerNames :many
 -- The brokers any observer was seen on in the last 30 days, for the observers filter.
@@ -415,21 +423,30 @@ RETURNING o.id;
 -- ============================================================
 
 -- name: UpsertObserverBroker :exec
-INSERT INTO observer_brokers (observer_id, broker_name, last_seen, last_packet_at)
-VALUES ($1, $2, NOW(), CASE WHEN @is_packet::boolean THEN NOW() END)
+-- last_rx_at is the newest packet the observer received through the broker, last_signal_at the newest of those
+-- that carried RSSI or SNR.
+INSERT INTO observer_brokers (observer_id, broker_name, last_seen, last_packet_at, last_rx_at, last_signal_at)
+VALUES ($1, $2, NOW(), CASE WHEN @is_packet::boolean THEN NOW() END,
+        CASE WHEN @is_received::boolean THEN NOW() END, CASE WHEN @has_signal::boolean THEN NOW() END)
 ON CONFLICT (observer_id, broker_name) DO UPDATE SET
   last_seen = NOW(),
-  last_packet_at = COALESCE(EXCLUDED.last_packet_at, observer_brokers.last_packet_at);
+  last_packet_at = COALESCE(EXCLUDED.last_packet_at, observer_brokers.last_packet_at),
+  last_rx_at = COALESCE(EXCLUDED.last_rx_at, observer_brokers.last_rx_at),
+  last_signal_at = COALESCE(EXCLUDED.last_signal_at, observer_brokers.last_signal_at);
 
 -- name: TouchObserverBrokers :exec
 UPDATE observer_brokers ob SET
   last_seen      = GREATEST(ob.last_seen, v.seen),
-  last_packet_at = GREATEST(ob.last_packet_at, v.packet)
+  last_packet_at = GREATEST(ob.last_packet_at, v.packet),
+  last_rx_at     = GREATEST(ob.last_rx_at, v.rx),
+  last_signal_at = GREATEST(ob.last_signal_at, v.signal)
 FROM (
   SELECT unnest($1::uuid[]) AS observer_id,
          unnest($2::text[]) AS broker_name,
          unnest($3::timestamptz[]) AS seen,
-         unnest($4::timestamptz[]) AS packet
+         unnest($4::timestamptz[]) AS packet,
+         unnest($5::timestamptz[]) AS rx,
+         unnest($6::timestamptz[]) AS signal
 ) v
 WHERE ob.observer_id = v.observer_id AND ob.broker_name = v.broker_name;
 

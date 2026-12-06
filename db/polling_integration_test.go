@@ -1977,3 +1977,94 @@ func TestNodeReadingsKeepTheMethodPostgres(t *testing.T) {
 		}
 	}
 }
+
+// A broker can strip the signal fields, so a zero-hop advert stored without SNR is still a direct hearing.
+func TestPollingEvidenceWithoutSNRPostgres(t *testing.T) {
+	ctx, pool, s := pollStore(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	since := now.Add(-time.Hour)
+	x := pollKey(0xA)
+	stripped, zeros, mixed, foreign, foreignZeros := pollKey(1), pollKey(2), pollKey(3), pollKey(4), pollKey(5)
+	ids := map[byte]uuid.UUID{}
+	for _, k := range [][]byte{stripped, zeros, mixed, foreign, foreignZeros} {
+		ids[k[0]] = pollObserver(t, ctx, s, k)
+	}
+	for _, k := range [][]byte{stripped, zeros, mixed} {
+		c := pollClaim(k, now, 0xA)
+		c.AcceptsRequests, c.RequestSlots = true, 2
+		if _, err := s.ReplacePollingClaim(ctx, c, ids[k[0]], now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hear := func(obs byte, rssi *int16, snr *float32) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `WITH p AS (
+INSERT INTO packets(packet_hash,payload_type,payload_version,route_type,origin_pubkey,raw_payload,raw_header,first_heard_at,last_heard_at)
+VALUES (decode(md5(gen_random_uuid()::text),'hex'),4,0,1,$1,'\x00','\x00',$2,$2) RETURNING packet_hash)
+INSERT INTO packet_observations(packet_hash,observer_id,iata,heard_at,path_length_byte,hash_size,hop_count,payload_type,rssi,snr)
+SELECT packet_hash,$3,'YVR',$2,0,1,0,4,$4,$5 FROM p`, x, now, ids[obs], rssi, snr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	zeroRSSI, zeroSNR, rssi, snr := int16(0), float32(0), int16(-90), float32(6)
+	hear(1, nil, nil)
+	hear(1, nil, nil)
+	hear(2, &zeroRSSI, &zeroSNR)
+	hear(3, nil, nil)
+	hear(3, &rssi, &snr)
+	hear(4, nil, nil)
+	hear(5, &zeroRSSI, &zeroSNR)
+
+	check := func(name string, cs []polling.Candidate, want map[byte][2]int) {
+		t.Helper()
+		if len(cs) != len(want) {
+			t.Fatalf("%s: %d candidates, want %d", name, len(cs), len(want))
+		}
+		for _, c := range cs {
+			w, ok := want[c.Observer[0]]
+			if !ok || c.EvidenceCount != w[0] || (c.EvidenceSNR != nil) != (w[1] >= 0) || (c.EvidenceSNR != nil && int(*c.EvidenceSNR) != w[1]) {
+				t.Fatalf("%s: observer %d count %d snr %v, want %v", name, c.Observer[0], c.EvidenceCount, c.EvidenceSNR, w)
+			}
+		}
+	}
+	// {hearings, mean SNR or -1 for none}
+	cs, err := s.ListPollingCandidates(ctx, x, since, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("candidates", cs, map[byte][2]int{1: {2, -1}, 2: {0, -1}, 3: {2, 6}})
+	rs, err := listRequestCandidates(ctx, s.q, x, since, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("request candidates", rs, map[byte][2]int{1: {2, -1}, 3: {2, 6}})
+
+	// The election stores the hearing count with a NULL SNR, and a reading from that observer is trusted.
+	err = s.ElectPollingTarget(ctx, x, since, since, now, func(in polling.ElectionInput) polling.Election {
+		return polling.Decide(in, config.ResolvedPolling{})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rank, count int
+	var stored *float32
+	if err := pool.QueryRow(ctx, `SELECT rank, evidence_count, evidence_snr FROM polling_assignments WHERE observer_public_key = $1`,
+		stripped).Scan(&rank, &count, &stored); err != nil || rank != 1 || count != 2 || stored != nil {
+		t.Fatal("stripped assignment", rank, count, stored, err)
+	}
+	for _, k := range [][]byte{stripped, zeros} {
+		if ok, err := s.InsertRepeaterReading(ctx, pollReading(k, 0xA, "status", now, nil), ids[k[0]], now); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	for _, k := range [][]byte{foreign, foreignZeros} {
+		if ok, err := s.InsertForeignReading(ctx, pollReading(k, 0xA, "status", now, nil), ids[k[0]], now, since, false); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	for k, want := range map[byte]bool{1: true, 2: false, 4: true, 5: false} {
+		if got := readingTrusted(t, ctx, pool, pollKey(k)); got != want {
+			t.Fatalf("observer %d trusted = %v, want %v", k, got, want)
+		}
+	}
+}

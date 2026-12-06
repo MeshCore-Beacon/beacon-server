@@ -17,7 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const notAPoller = `{"claim":null,"readings24h":0,"foreignReadings24h":0,"targets":[]}`
+const notAPoller = `{"claim":null,"readings24h":0,"foreignReadings24h":0,"targets":[],"signalMissing":false,"strippingBrokers":[]}`
 
 func nodePollerGet(t *testing.T, sr stubReader, id string) *httptest.ResponseRecorder {
 	t.Helper()
@@ -39,7 +39,7 @@ func TestGetNodePoller_Shape(t *testing.T) {
 		return &api.NodePoller{
 			Claim: &api.NodePollerClaim{ReceivedAt: 1795800000000, Live: true, AcceptsRequests: true, PollIntervalMinutes: new(60),
 				Slots: api.NodePollerSlots{Max: 8, Used: 2, Own: 1, Requested: 1, Free: 3}},
-			Readings24h: 212,
+			Readings24h: 212, SignalMissing: true, StrippingBrokers: []string{"broker-a", "broker-b"},
 			Targets: []api.NodePollerTarget{
 				{NodeID: &node, PublicKey: keyA, Name: &name, Role: "poller", Rank: &rank, State: "ok",
 					LastAttempt: &at, LastOk: &at, ClaimedSnr: &claimed, EvidenceSnr: &evidence, EvidenceCount: 14, LatestReadingAt: &at,
@@ -56,7 +56,8 @@ func TestGetNodePoller_Shape(t *testing.T) {
 		`"evidenceCount":14,"latestReadingAt":1795799000000,"latestReadingRssi":-87,"latestReadingSigned":true,"latestReadingRequested":true},` +
 		`{"nodeId":null,"publicKey":"` + keyB + `","name":null,"requested":true,"role":"unassigned","rank":null,` +
 		`"state":"login_failed","misses":3,"lastAttempt":null,"lastOk":null,"claimedSnr":null,"evidenceSnr":null,` +
-		`"evidenceCount":0,"latestReadingAt":null,"latestReadingRssi":null,"latestReadingSigned":false,"latestReadingRequested":null}]}`
+		`"evidenceCount":0,"latestReadingAt":null,"latestReadingRssi":null,"latestReadingSigned":false,"latestReadingRequested":null}],` +
+		`"signalMissing":true,"strippingBrokers":["broker-a","broker-b"]}`
 	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != want {
 		t.Fatalf("%d %s\nwant %s", w.Code, w.Body, want)
 	}
@@ -87,7 +88,8 @@ func TestGetNodePoller_LocalShape(t *testing.T) {
 	want := `{"claim":null,"readings24h":4,"foreignReadings24h":4,"targets":[` +
 		`{"nodeId":"` + node.String() + `","publicKey":"` + key + `","name":"Ridge","requested":false,"role":"unassigned","rank":null,` +
 		`"state":"","misses":0,"lastAttempt":null,"lastOk":null,"claimedSnr":null,"evidenceSnr":null,` +
-		`"evidenceCount":0,"latestReadingAt":1795799000000,"latestReadingRssi":-91,"latestReadingSigned":false,"latestReadingRequested":null}]}`
+		`"evidenceCount":0,"latestReadingAt":1795799000000,"latestReadingRssi":-91,"latestReadingSigned":false,"latestReadingRequested":null}],` +
+		`"signalMissing":false,"strippingBrokers":[]}`
 	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != want {
 		t.Fatalf("%d %s\nwant %s", w.Code, w.Body, want)
 	}

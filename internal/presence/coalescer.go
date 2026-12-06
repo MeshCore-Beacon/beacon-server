@@ -33,8 +33,9 @@ type Store interface {
 	TouchObservers(ctx context.Context, ids []uuid.UUID, seen []time.Time, counts []int32, iatas []string, iataAts []time.Time) error
 
 	// TouchObserverBrokers applies coalesced last_seen/last_packet_at bumps
-	// for the given (observer, broker) pairs in one statement.
-	TouchObserverBrokers(ctx context.Context, ids []uuid.UUID, brokers []string, seen, packets []time.Time) error
+	// for the given (observer, broker) pairs in one statement, with the newest
+	// received packet and the newest one that carried signal. A zero time is none.
+	TouchObserverBrokers(ctx context.Context, ids []uuid.UUID, brokers []string, seen, packets, received, signal []time.Time) error
 
 	// TouchPackets applies coalesced last_heard_at bumps for the given packet
 	// hashes in one statement, and adds each hash's comma-joined brokers ("" for
@@ -57,7 +58,7 @@ type observerBump struct {
 	iataAt time.Time
 }
 
-type brokerBump struct{ seen, packet time.Time }
+type brokerBump struct{ seen, packet, received, signal time.Time }
 
 type brokerKey struct {
 	id     uuid.UUID
@@ -140,14 +141,20 @@ func (c *Coalescer) UpsertObserver(ctx context.Context, pubkey []byte, iata stri
 
 // UpsertObserverBroker writes through the first time a pair is seen and
 // records a bump afterwards.
-func (c *Coalescer) UpsertObserverBroker(ctx context.Context, observerID uuid.UUID, brokerName string, isPacket bool) error {
+func (c *Coalescer) UpsertObserverBroker(ctx context.Context, observerID uuid.UUID, brokerName string, activity ingest.BrokerActivity) error {
 	key := brokerKey{id: observerID, broker: brokerName}
 	c.mu.Lock()
 	if _, ok := c.knownBrokers[key]; ok {
 		bump := c.dirtyBrokers[key]
 		bump.seen = c.now()
-		if isPacket {
+		if activity >= ingest.BrokerPacket {
 			bump.packet = bump.seen
+		}
+		if activity >= ingest.BrokerReceived {
+			bump.received = bump.seen
+		}
+		if activity >= ingest.BrokerSignal {
+			bump.signal = bump.seen
 		}
 		c.dirtyBrokers[key] = bump
 		c.mu.Unlock()
@@ -155,7 +162,7 @@ func (c *Coalescer) UpsertObserverBroker(ctx context.Context, observerID uuid.UU
 	}
 	c.mu.Unlock()
 
-	if err := c.Store.UpsertObserverBroker(ctx, observerID, brokerName, isPacket); err != nil {
+	if err := c.Store.UpsertObserverBroker(ctx, observerID, brokerName, activity); err != nil {
 		return err
 	}
 	c.mu.Lock()
@@ -330,13 +337,17 @@ func (c *Coalescer) Flush(ctx context.Context) {
 		names := make([]string, 0, len(brokers))
 		seen := make([]time.Time, 0, len(brokers))
 		packetTimes := make([]time.Time, 0, len(brokers))
+		received := make([]time.Time, 0, len(brokers))
+		signal := make([]time.Time, 0, len(brokers))
 		for key, ts := range brokers {
 			ids = append(ids, key.id)
 			names = append(names, key.broker)
 			seen = append(seen, ts.seen)
 			packetTimes = append(packetTimes, ts.packet)
+			received = append(received, ts.received)
+			signal = append(signal, ts.signal)
 		}
-		if err := c.Store.TouchObserverBrokers(ctx, ids, names, seen, packetTimes); err != nil {
+		if err := c.Store.TouchObserverBrokers(ctx, ids, names, seen, packetTimes, received, signal); err != nil {
 			slog.Error(fmt.Sprintf("presence: flush observer brokers failed (%d rows dropped)", len(ids)), "component", "presence", "error", err)
 		}
 	}
