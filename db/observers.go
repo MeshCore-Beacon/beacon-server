@@ -142,7 +142,7 @@ func (s *Store) GetObserver(ctx context.Context, observerID uuid.UUID) (*api.Obs
 	}
 	observer.Scopes = scopes
 	brokers := make([]api.ObserverBroker, 0, len(brokerRows))
-	now := time.Now()
+	signal := make([]api.BrokerSignal, 0, len(brokerRows))
 	for _, v := range brokerRows {
 		var lastPacketAt int64
 		if v.LastPacketAt.Valid {
@@ -152,10 +152,11 @@ func (s *Store) GetObserver(ctx context.Context, observerID uuid.UUID) (*api.Obs
 			Name:         v.BrokerName,
 			LastPacketAt: lastPacketAt,
 			LastSeenAt:   v.LastSeen.Time.UnixMilli(),
-			StripsSignal: brokerSignal(v.BrokerName, v.LastRxAt, v.LastSignalAt).StripsSignal(now),
 		})
+		signal = append(signal, brokerSignal(v.BrokerName, v.LastRxAt, v.LastSignalAt))
 	}
 	observer.Brokers = brokers
+	observer = *observer.WithBrokerSignal(signal, time.Now())
 	if (obs.LastStatusAt.Valid && time.Since(obs.LastStatusAt.Time) < 5*time.Minute) ||
 		(obs.LastSeen.Valid && time.Since(obs.LastSeen.Time) < 5*time.Minute) {
 		observer.Status = "online"
@@ -593,6 +594,19 @@ func brokerSignal(name string, received, signal pgtype.Timestamptz) api.BrokerSi
 		b.LastSignalAt = signal.Time
 	}
 	return b
+}
+
+// GetObserverBrokerSignal returns the signal times of the brokers GetObserver lists.
+func (s *Store) GetObserverBrokerSignal(ctx context.Context, observerID uuid.UUID) ([]api.BrokerSignal, error) {
+	rows, err := s.q.GetObserverBrokers(ctx, observerID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.BrokerSignal, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, brokerSignal(r.BrokerName, r.LastRxAt, r.LastSignalAt))
+	}
+	return out, nil
 }
 
 // observerSignal reports whether the observer's signal is missing and which of its brokers strip it.

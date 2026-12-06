@@ -9151,8 +9151,9 @@ VALUES ($1, $2, NOW(), CASE WHEN $3::boolean THEN NOW() END,
 ON CONFLICT (observer_id, broker_name) DO UPDATE SET
   last_seen = NOW(),
   last_packet_at = COALESCE(EXCLUDED.last_packet_at, observer_brokers.last_packet_at),
-  last_rx_at = COALESCE(EXCLUDED.last_rx_at, observer_brokers.last_rx_at),
-  last_signal_at = COALESCE(EXCLUDED.last_signal_at, observer_brokers.last_signal_at)
+  -- GREATEST skips NULL and keeps a newer stored time when a delayed write lands late.
+  last_rx_at = GREATEST(observer_brokers.last_rx_at, EXCLUDED.last_rx_at),
+  last_signal_at = GREATEST(observer_brokers.last_signal_at, EXCLUDED.last_signal_at)
 `
 
 type UpsertObserverBrokerParams struct {

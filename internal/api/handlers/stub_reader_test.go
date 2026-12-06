@@ -183,6 +183,10 @@ func (s stubReader) ListObservers(ctx context.Context, iatas []string, observerT
 	return api.ObserverPage{}, nil
 }
 
+func (s stubReader) GetObserverBrokerSignal(context.Context, uuid.UUID) ([]api.BrokerSignal, error) {
+	return nil, nil
+}
+
 func (s stubReader) GetObserver(ctx context.Context, observerID uuid.UUID) (*api.Observer, error) {
 	if s.getObserver != nil {
 		return s.getObserver(ctx, observerID)

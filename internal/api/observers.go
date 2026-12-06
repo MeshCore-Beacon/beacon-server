@@ -61,6 +61,22 @@ func (b BrokerSignal) StripsSignal(now time.Time) bool {
 	return b.Delivers(now) && (b.LastSignalAt.IsZero() || now.Sub(b.LastSignalAt) >= SignalWindow)
 }
 
+// WithBrokerSignal returns a copy of the observer whose brokers carry StripsSignal as of now. A broker with no
+// entry in signal is not flagged.
+func (o *Observer) WithBrokerSignal(signal []BrokerSignal, now time.Time) *Observer {
+	strips := make(map[string]bool, len(signal))
+	for _, b := range signal {
+		strips[b.Name] = b.StripsSignal(now)
+	}
+	out := *o
+	out.Brokers = make([]ObserverBroker, len(o.Brokers))
+	for i, b := range o.Brokers {
+		b.StripsSignal = strips[b.Name]
+		out.Brokers[i] = b
+	}
+	return &out
+}
+
 // SignalMissing reports whether every broker that delivers an observer's received packets strips their signal,
 // and names the brokers that do, sorted and never nil.
 func SignalMissing(brokers []BrokerSignal, now time.Time) (missing bool, stripping []string) {

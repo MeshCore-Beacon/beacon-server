@@ -86,4 +86,22 @@ func TestObserverBrokerSignalPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("quiet brokers", map[string]bool{"broker-a": false, "broker-b": false, "broker-c": false}, false, []string{})
+
+	// A write that lands late never moves a stored time backwards, and a status message leaves both alone.
+	if _, err := pool.Exec(ctx, `UPDATE observer_brokers SET last_rx_at = now() + interval '1 hour', last_signal_at = now() + interval '2 hours' WHERE broker_name = 'broker-a'`); err != nil {
+		t.Fatal(err)
+	}
+	upsert("broker-a", ingest.BrokerSignal)
+	upsert("broker-a", ingest.BrokerSeen)
+	var ahead bool
+	if err := pool.QueryRow(ctx, `SELECT last_rx_at > now() + interval '59 minutes' AND last_signal_at > now() + interval '119 minutes' FROM observer_brokers WHERE broker_name = 'broker-a'`).Scan(&ahead); err != nil || !ahead {
+		t.Fatal("an older upsert moved the signal times back", err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := s.TouchObserverBrokers(ctx, []uuid.UUID{obs}, []string{"broker-a"}, []time.Time{old}, []time.Time{old}, []time.Time{old}, []time.Time{old}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT last_rx_at > now() + interval '59 minutes' AND last_signal_at > now() + interval '119 minutes' FROM observer_brokers WHERE broker_name = 'broker-a'`).Scan(&ahead); err != nil || !ahead {
+		t.Fatal("an older flush moved the signal times back", err)
+	}
 }

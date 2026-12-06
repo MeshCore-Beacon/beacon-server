@@ -71,6 +71,10 @@ func (e errReader) ListObservers(ctx context.Context, iatas []string, observerTy
 	return v, e.err
 }
 
+func (e errReader) GetObserverBrokerSignal(context.Context, uuid.UUID) (v []api.BrokerSignal, err error) {
+	return v, e.err
+}
+
 func (e errReader) GetObserver(ctx context.Context, observerID uuid.UUID) (v *api.Observer, err error) {
 	return v, e.err
 }

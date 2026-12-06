@@ -307,8 +307,8 @@ func (c *Coalescer) Run(ctx context.Context) {
 
 // Flush writes all dirty presence state to the store in batched statements,
 // one per table. Failed batches are dropped rather than retried: presence
-// data self-heals on the next observation. A packet's brokers do not, so a
-// failed packet batch puts them back for the next flush.
+// data self-heals on the next observation. A packet's brokers and a broker's
+// signal time do not, so those failed batches go back for the next flush.
 func (c *Coalescer) Flush(ctx context.Context) {
 	c.mu.Lock()
 	observers := c.dirtyObservers
@@ -348,7 +348,8 @@ func (c *Coalescer) Flush(ctx context.Context) {
 			signal = append(signal, ts.signal)
 		}
 		if err := c.Store.TouchObserverBrokers(ctx, ids, names, seen, packetTimes, received, signal); err != nil {
-			slog.Error(fmt.Sprintf("presence: flush observer brokers failed (%d rows dropped)", len(ids)), "component", "presence", "error", err)
+			slog.Error(fmt.Sprintf("presence: flush observer brokers failed (%d rows requeued)", len(ids)), "component", "presence", "error", err)
+			c.requeueBrokers(brokers)
 		}
 	}
 
@@ -366,6 +367,39 @@ func (c *Coalescer) Flush(ctx context.Context) {
 			c.requeuePacketBrokers(packets, packetBrokers)
 		}
 	}
+}
+
+// maxRequeuedBrokers bounds what a run of failed flushes can hold back.
+const maxRequeuedBrokers = 50000
+
+// requeueBrokers puts a failed broker batch back for the next flush. A lost signal time does not heal by itself:
+// later packets without signal would leave the broker looking like it strips. Bumps that arrived during the
+// flush are kept, each time as the newer of the two. Past the bound new pairs are dropped.
+func (c *Coalescer) requeueBrokers(failed map[brokerKey]brokerBump) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	dropped := 0
+	for key, old := range failed {
+		cur, queued := c.dirtyBrokers[key]
+		if !queued && len(c.dirtyBrokers) >= maxRequeuedBrokers {
+			dropped++
+			continue
+		}
+		c.dirtyBrokers[key] = brokerBump{
+			seen: later(cur.seen, old.seen), packet: later(cur.packet, old.packet),
+			received: later(cur.received, old.received), signal: later(cur.signal, old.signal),
+		}
+	}
+	if dropped > 0 {
+		slog.Error(fmt.Sprintf("presence: too many observer brokers waiting, dropped %d", dropped), "component", "presence")
+	}
+}
+
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // maxRequeuedPacketBrokers bounds what a run of failed flushes can hold back.

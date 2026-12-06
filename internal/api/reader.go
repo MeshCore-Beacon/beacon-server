@@ -121,6 +121,10 @@ type Reader interface {
 	// Range and Interval on the result are left empty for the handler to fill.
 	GetObserverActivity(ctx context.Context, observerID uuid.UUID, window, interval time.Duration, until time.Time) (*ObserverActivity, error)
 
+	// GetObserverBrokerSignal returns when each of the observer's brokers last delivered a received packet and one
+	// with signal. It is read fresh on every observer request: stripsSignal must not sit in a cache.
+	GetObserverBrokerSignal(ctx context.Context, observerID uuid.UUID) ([]BrokerSignal, error)
+
 	// GetObserverScopes returns the names of all transport scopes an observer has
 	// been seen forwarding packets for, ordered alphabetically.
 	GetObserverScopes(ctx context.Context, observerID uuid.UUID) ([]string, error)

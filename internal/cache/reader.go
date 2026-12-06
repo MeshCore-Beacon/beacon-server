@@ -273,10 +273,25 @@ func (cr *CachedReader) GetNodesByIDs(ctx context.Context, ids []uuid.UUID) (map
 }
 
 // GetObserver implements [api.Reader].
+// The cached copy's stripsSignal goes stale as packets arrive and the 24 h window moves, so it is set again from
+// the brokers' current times on every read.
 func (cr *CachedReader) GetObserver(ctx context.Context, observerID uuid.UUID) (*api.Observer, error) {
-	return getOrSet(ctx, cr.c, keyObserverPrefix+observerID.String(), cr.ttl.Observers, func(ctx context.Context) (*api.Observer, error) {
+	o, err := getOrSet(ctx, cr.c, keyObserverPrefix+observerID.String(), cr.ttl.Observers, func(ctx context.Context) (*api.Observer, error) {
 		return cr.inner.GetObserver(ctx, observerID)
 	})
+	if err != nil || o == nil || len(o.Brokers) == 0 {
+		return o, err
+	}
+	signal, err := cr.inner.GetObserverBrokerSignal(ctx, observerID)
+	if err != nil {
+		return nil, err
+	}
+	return o.WithBrokerSignal(signal, cr.now()), nil
+}
+
+// GetObserverBrokerSignal implements [api.Reader].
+func (cr *CachedReader) GetObserverBrokerSignal(ctx context.Context, observerID uuid.UUID) ([]api.BrokerSignal, error) {
+	return cr.inner.GetObserverBrokerSignal(ctx, observerID)
 }
 
 // GetObserverScopes implements [api.Reader].
