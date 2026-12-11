@@ -272,6 +272,11 @@ func TestNodePollerForeignPostgres(t *testing.T) {
 	w.reading(local, tg, 2)
 
 	foreignNode, localNode := nodeOf(foreign), nodeOf(local)
+	for _, key := range [][]byte{foreign.pub, local.pub} {
+		if observer, poller := s.AdvertRoles(ctx, key); !observer || !poller {
+			t.Errorf("advert must recognize a foreign claim or recent readings: observer=%t poller=%t", observer, poller)
+		}
+	}
 	// The node flags: a foreign claim makes a poller, marked foreign; readings alone make a local one.
 	if n, err := s.GetNode(ctx, foreignNode); err != nil || !n.IsPoller || !n.IsForeignPoller || n.IsLocalPoller {
 		t.Fatalf("foreign node flags: %+v %v", n, err)
@@ -294,6 +299,12 @@ func TestNodePollerForeignPostgres(t *testing.T) {
 	p, err = s.GetNodePoller(ctx, localNode)
 	if err != nil || p.Claim != nil || p.Readings24h != 1 || p.ForeignReadings24h != 1 || len(p.Targets) != 1 {
 		t.Fatalf("reading-only: %+v %v", p, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE repeater_readings SET received_at = now() - interval '25 hours' WHERE observer_public_key=$1`, local.pub); err != nil {
+		t.Fatal(err)
+	}
+	if observer, poller := s.AdvertRoles(ctx, local.pub); !observer || poller {
+		t.Errorf("expired readings must not mark an observer as a poller: observer=%t poller=%t", observer, poller)
 	}
 }
 

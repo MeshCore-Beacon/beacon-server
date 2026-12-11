@@ -255,6 +255,25 @@ func (q *Queries) DeleteUnplacedPollingClaims(ctx context.Context, claimPolicy s
 	return result.RowsAffected(), nil
 }
 
+const getAdvertRoles = `-- name: GetAdvertRoles :one
+SELECT EXISTS (SELECT 1 FROM observers WHERE public_key = $1::bytea) AS is_observer,
+       (EXISTS (SELECT 1 FROM polling_claims c WHERE c.observer_public_key = $1::bytea)
+    OR EXISTS (SELECT 1 FROM polling_foreign_claims fc WHERE fc.observer_public_key = $1::bytea)
+    OR EXISTS (SELECT 1 FROM repeater_readings lr WHERE lr.observer_public_key = $1::bytea AND lr.foreign_source AND lr.received_at > now() - interval '24 hours'))::boolean AS is_poller
+`
+
+type GetAdvertRolesRow struct {
+	IsObserver bool `json:"is_observer"`
+	IsPoller   bool `json:"is_poller"`
+}
+
+func (q *Queries) GetAdvertRoles(ctx context.Context, publicKey []byte) (GetAdvertRolesRow, error) {
+	row := q.db.QueryRow(ctx, getAdvertRoles, publicKey)
+	var i GetAdvertRolesRow
+	err := row.Scan(&i.IsObserver, &i.IsPoller)
+	return i, err
+}
+
 const getPollingState = `-- name: GetPollingState :one
 SELECT paused, paused_until, excluded_nodes FROM polling_state WHERE id
 `
