@@ -24,6 +24,7 @@ var ErrReadingSignature = errors.New("readings: signature does not check out")
 const (
 	readingSigPrefix   = "corescope-reading/v2"
 	readingSigPrefixV1 = "corescope-reading/v1"
+	maxSigNumberLen    = 32
 )
 
 // What a login can be granted, and what a reading's login presented.
@@ -36,6 +37,8 @@ var (
 	sigIntRe  = regexp.MustCompile(`^(0|-?[1-9][0-9]*)$`)
 	sigTimeRe = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}\+00:00$`)
 	sigHexRe  = regexp.MustCompile(`^([0-9a-fA-F]{2})*$`)
+	// A scaled number: short, and with a small exponent, so reading it exactly stays cheap.
+	sigDecRe = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]{1,2})?$`)
 )
 
 // The status fields a signed reading may carry.
@@ -253,7 +256,7 @@ func sigNumber(obj map[string]json.RawMessage, key string, scale int64) (string,
 	if scale == 0 {
 		return tok, sigIntRe.MatchString(tok)
 	}
-	if len(tok) == 0 || tok[0] == '"' || tok == "null" || tok == "true" || tok == "false" {
+	if len(tok) > maxSigNumberLen || !sigDecRe.MatchString(tok) {
 		return "", false
 	}
 	f, err := strconv.ParseFloat(tok, 64)

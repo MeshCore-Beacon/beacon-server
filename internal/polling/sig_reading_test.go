@@ -111,6 +111,13 @@ func TestSignedNumberSpellings(t *testing.T) {
 			t.Errorf("%s: %v", spelling, err)
 		}
 	}
+	// Too long or with a large exponent is refused before any arithmetic.
+	for _, spelling := range []string{"16.5e-999999", "165e-100", "16.5" + strings.Repeat("0", 40)} {
+		raw := strings.Replace(firmwareTelemetry, `"temperature_c":16.5,`, `"temperature_c":`+spelling+`,`, 1)
+		if _, err := ParseReadings([]byte(raw)); !errors.Is(err, ErrReadingSignature) {
+			t.Errorf("%s: %v", spelling[:12], err)
+		}
+	}
 	raw := strings.Replace(firmwareStatus, `"last_snr":1.25,`, `"last_snr":1.250000001,`, 1)
 	if _, err := ParseReadings([]byte(raw)); !errors.Is(err, ErrReadingSignature) {
 		t.Errorf("last_snr a hair finer: %v", err)
