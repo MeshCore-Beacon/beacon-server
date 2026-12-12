@@ -166,10 +166,18 @@ SELECT * FROM observers WHERE id = $1;
 
 -- name: GetObserverBrokers :many
 -- A broker the observer has not been seen on for 30 days is no longer listed.
-SELECT broker_name, last_seen, last_packet_at
+SELECT broker_name, last_seen, last_packet_at, last_rx_at, last_signal_at
 FROM observer_brokers
 WHERE observer_id = $1 AND last_seen > NOW() - INTERVAL '30 days'
 ORDER BY last_seen DESC;
+
+-- name: ObserverBrokerSignal :many
+-- Per broker, when it last delivered a packet the observer received and one that carried signal.
+SELECT ob.broker_name, ob.last_rx_at, ob.last_signal_at
+FROM observers o
+JOIN observer_brokers ob ON ob.observer_id = o.id
+WHERE o.public_key = $1
+ORDER BY ob.broker_name;
 
 -- name: ListObserverBrokerNames :many
 -- The brokers any observer was seen on in the last 30 days, for the observers filter.
@@ -415,21 +423,31 @@ RETURNING o.id;
 -- ============================================================
 
 -- name: UpsertObserverBroker :exec
-INSERT INTO observer_brokers (observer_id, broker_name, last_seen, last_packet_at)
-VALUES ($1, $2, NOW(), CASE WHEN @is_packet::boolean THEN NOW() END)
+-- last_rx_at is the newest packet the observer received through the broker, last_signal_at the newest of those
+-- that carried RSSI or SNR.
+INSERT INTO observer_brokers (observer_id, broker_name, last_seen, last_packet_at, last_rx_at, last_signal_at)
+VALUES ($1, $2, NOW(), CASE WHEN @is_packet::boolean THEN NOW() END,
+        CASE WHEN @is_received::boolean THEN NOW() END, CASE WHEN @has_signal::boolean THEN NOW() END)
 ON CONFLICT (observer_id, broker_name) DO UPDATE SET
   last_seen = NOW(),
-  last_packet_at = COALESCE(EXCLUDED.last_packet_at, observer_brokers.last_packet_at);
+  last_packet_at = COALESCE(EXCLUDED.last_packet_at, observer_brokers.last_packet_at),
+  -- GREATEST skips NULL and keeps a newer stored time when a delayed write lands late.
+  last_rx_at = GREATEST(observer_brokers.last_rx_at, EXCLUDED.last_rx_at),
+  last_signal_at = GREATEST(observer_brokers.last_signal_at, EXCLUDED.last_signal_at);
 
 -- name: TouchObserverBrokers :exec
 UPDATE observer_brokers ob SET
   last_seen      = GREATEST(ob.last_seen, v.seen),
-  last_packet_at = GREATEST(ob.last_packet_at, v.packet)
+  last_packet_at = GREATEST(ob.last_packet_at, v.packet),
+  last_rx_at     = GREATEST(ob.last_rx_at, v.rx),
+  last_signal_at = GREATEST(ob.last_signal_at, v.signal)
 FROM (
   SELECT unnest($1::uuid[]) AS observer_id,
          unnest($2::text[]) AS broker_name,
          unnest($3::timestamptz[]) AS seen,
-         unnest($4::timestamptz[]) AS packet
+         unnest($4::timestamptz[]) AS packet,
+         unnest($5::timestamptz[]) AS rx,
+         unnest($6::timestamptz[]) AS signal
 ) v
 WHERE ob.observer_id = v.observer_id AND ob.broker_name = v.broker_name;
 
@@ -1306,6 +1324,27 @@ RETURNING packet_hash
 SELECT EXISTS (SELECT 1 FROM ins) AS inserted,
        COALESCE((SELECT b.observation_count FROM bump b),
                 (SELECT pk.observation_count FROM packets pk WHERE pk.packet_hash = $1), 0)::bigint AS observation_count;
+
+-- name: FillObservationSignal :one
+-- Gives a stored observation the rssi and snr it lacks from another broker's copy of the same hearing (same
+-- path); some brokers strip them. A stored value is never replaced. Run after the insert reported a duplicate,
+-- as its own statement, so it sees a row a racing copy has just committed. No row: nothing was missing.
+WITH prev AS (
+  SELECT po.id, po.rssi, po.snr, po.heard_at
+  FROM packet_observations po
+  WHERE po.packet_hash = @packet_hash AND po.observer_id = @observer_id
+    AND po.path_length_byte = @path_length_byte AND po.path_bytes IS NOT DISTINCT FROM @path_bytes
+    AND ((po.rssi IS NULL AND sqlc.narg(rssi)::smallint IS NOT NULL)
+      OR (po.snr IS NULL AND sqlc.narg(snr)::real IS NOT NULL))
+  FOR UPDATE
+), upd AS (
+  UPDATE packet_observations po
+  SET rssi = COALESCE(po.rssi, sqlc.narg(rssi)::smallint), snr = COALESCE(po.snr, sqlc.narg(snr)::real)
+  FROM prev WHERE po.id = prev.id
+  RETURNING po.rssi, po.snr
+)
+SELECT prev.heard_at, prev.rssi AS old_rssi, prev.snr AS old_snr, upd.rssi, upd.snr
+FROM prev CROSS JOIN upd;
 
 -- name: ListObservationsForPacket :many
 SELECT po.*, o.display_name AS observer_name
@@ -2858,3 +2897,110 @@ ON CONFLICT (country) DO UPDATE SET
 -- name: PruneZoneBoundaries :many
 -- Drops imports for IATAs no longer configured, so their manual border returns.
 DELETE FROM meshmapper_zone_boundaries WHERE NOT (iata = ANY(@keep::text[])) RETURNING iata;
+
+-- Paths of flood adverts heard in the "to" areas, with where each sender says it is. The caller keeps the
+-- senders that sit on the "from" side and tallies the hops.
+-- name: ListAreaCarrierPaths :many
+WITH heard AS (
+  SELECT ps.packet_hash FROM packet_sites ps
+  WHERE ps.iata = ANY(@to_iatas::bpchar[]) AND ps.payload_type = 4 AND ps.route_type IN (0, 1)
+    AND ps.site_heard_at >= @since
+  GROUP BY ps.packet_hash ORDER BY max(ps.site_heard_at) DESC LIMIT @max_packets
+)
+SELECT o.packet_hash, o.hash_size, o.hop_count, o.path_bytes, n.id AS sender_id, n.latitude, n.longitude
+FROM heard h
+JOIN packets p ON p.packet_hash = h.packet_hash
+JOIN nodes n ON n.public_key = p.origin_pubkey
+JOIN packet_observations o ON o.packet_hash = h.packet_hash
+WHERE o.iata = ANY(@to_iatas::bpchar[]) AND o.heard_at >= @since AND o.hop_count >= 1 AND o.path_bytes IS NOT NULL
+LIMIT @max_rows;
+
+-- Relays known in the areas whose key starts with one of the bytes.
+-- name: ListCarrierCandidates :many
+SELECT DISTINCT ON (n.id) n.id, n.name, s.prefix_4, n.latitude, n.longitude
+FROM node_short_ids s JOIN nodes n ON n.id = s.node_id
+WHERE s.iata = ANY(@iatas::bpchar[]) AND s.prefix_1 = ANY(@first_bytes::bytea[]) AND n.node_type <> 1
+ORDER BY n.id LIMIT @max_rows;
+
+-- name: ListIATACentres :many
+SELECT iata, approx_lat, approx_lng FROM iata_codes WHERE iata = ANY(@iatas::bpchar[]);
+
+-- Where the observers last heard in the areas are, for an area with no position of its own.
+-- name: ListAreaObserverPositions :many
+SELECT o.last_iata AS iata, n.latitude, n.longitude
+FROM observers o JOIN nodes n ON n.public_key = o.public_key
+WHERE o.last_iata = ANY(@iatas::bpchar[]) AND n.latitude IS NOT NULL AND n.longitude IS NOT NULL
+LIMIT @max_rows;
+
+-- Flood packets heard on both sides in the window, newest first.
+-- name: ListCrossingPackets :many
+SELECT ps.packet_hash FROM packet_sites ps
+WHERE ps.iata = ANY(@iatas::bpchar[]) AND ps.route_type IN (0, 1)
+  AND ps.site_heard_at >= @since AND ps.site_heard_at < @until
+GROUP BY ps.packet_hash
+HAVING bool_or(ps.iata = ANY(@side_a::bpchar[])) AND bool_or(ps.iata = ANY(@side_b::bpchar[]))
+ORDER BY max(ps.site_heard_at) DESC LIMIT @max_rows;
+
+-- What the two sides heard of those packets. A trace keeps SNR bytes in its path, not hop hashes.
+-- The area is compared as text so the planner reads the rows by packet alone: with a plain
+-- comparison it also walks the area's whole time index (millions of entries) to AND the two.
+-- name: ListCrossingObservations :many
+SELECT o.packet_hash, o.iata, o.hash_size, o.hop_count, o.path_bytes, o.observer_id
+FROM packet_observations o
+WHERE o.packet_hash = ANY(@hashes::bytea[]) AND o.iata::text = ANY(@iatas::text[])
+  AND o.payload_type IS DISTINCT FROM 9
+LIMIT @max_rows;
+
+-- Every node known in the areas, with the start of its key.
+-- name: ListAreaCandidates :many
+SELECT DISTINCT ON (n.id) n.id, n.name, n.node_type, s.prefix_4, n.latitude, n.longitude
+FROM node_short_ids s JOIN nodes n ON n.id = s.node_id
+WHERE s.iata = ANY(@iatas::bpchar[])
+ORDER BY n.id LIMIT @max_rows;
+
+-- An observer sits where the node with its key is; the catalogue says whether that node moves.
+-- name: ListObserverPlaces :many
+SELECT o.id, o.display_name, n.latitude, n.longitude,
+  COALESCE((SELECT (m.data->>'carpeater')::boolean FROM meshmapper_repeaters m
+     JOIN meshmapper_repeater_sources ms ON ms.source = m.source
+   WHERE m.public_key = o.public_key AND ms.checked_at IS NOT NULL
+   ORDER BY ms.checked_at DESC LIMIT 1), false)::boolean AS mobile
+FROM observers o LEFT JOIN nodes n ON n.public_key = o.public_key
+WHERE o.id = ANY(@ids::uuid[]);
+
+-- name: ListPlacedIATACentres :many
+SELECT iata, approx_lat, approx_lng FROM iata_codes WHERE approx_lat IS NOT NULL AND approx_lng IS NOT NULL;
+
+-- name: GetReachNode :one
+SELECT n.id, n.name, n.node_type, n.public_key, n.latitude, n.longitude,
+  COALESCE((SELECT array_agg(ni.iata::text) FROM node_iatas ni WHERE ni.node_id = n.id), '{}')::text[] AS iatas
+FROM nodes n WHERE n.id = @id;
+
+-- Other relays known in the areas whose key starts with the same byte.
+-- name: ListReachRivals :many
+SELECT DISTINCT ON (n.id) n.id, s.prefix_4, n.latitude, n.longitude
+FROM node_short_ids s JOIN nodes n ON n.id = s.node_id
+WHERE s.iata = ANY(@iatas::bpchar[]) AND s.prefix_1 = @first_byte::bytea AND n.node_type <> 1 AND n.id <> @id
+ORDER BY n.id LIMIT @max_rows;
+
+-- Flood packets heard in the areas, in the given hours, whose first hop has one of the hashes,
+-- newest first. Read through idx_observations_first_hop: the hours are the values of its first
+-- column, and the area is compared as text so no other index is drawn in.
+-- name: ListReachPackets :many
+SELECT o.packet_hash FROM packet_observations o
+JOIN packet_sites ps ON ps.packet_hash = o.packet_hash AND ps.iata = o.iata
+WHERE date_bin('1 hour', o.heard_at, TIMESTAMPTZ '2000-01-01 00:00:00+00') = ANY(@hours::timestamptz[])
+  AND substring(o.path_bytes from 1 for o.hash_size) = ANY(@first_hops::bytea[])
+  AND o.hop_count >= 1 AND o.path_bytes IS NOT NULL AND o.payload_type IS DISTINCT FROM 9
+  AND o.iata::text = ANY(@iatas::text[])
+  AND ps.route_type IN (0, 1)
+GROUP BY o.packet_hash ORDER BY max(o.heard_at) DESC LIMIT @max_rows;
+
+-- Everywhere those packets were heard with that first hop.
+-- name: ListReachObservations :many
+SELECT o.packet_hash, o.iata, o.hash_size, o.hop_count, o.path_bytes, o.observer_id
+FROM packet_observations o
+WHERE o.packet_hash = ANY(@hashes::bytea[]) AND o.hop_count >= 1 AND o.path_bytes IS NOT NULL
+  AND o.payload_type IS DISTINCT FROM 9
+  AND substring(o.path_bytes from 1 for o.hash_size) = ANY(@first_hops::bytea[])
+LIMIT @max_rows;

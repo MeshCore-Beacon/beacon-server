@@ -71,6 +71,10 @@ func (e errReader) ListObservers(ctx context.Context, iatas []string, observerTy
 	return v, e.err
 }
 
+func (e errReader) GetObserverBrokerSignal(context.Context, uuid.UUID) (v []api.BrokerSignal, err error) {
+	return v, e.err
+}
+
 func (e errReader) GetObserver(ctx context.Context, observerID uuid.UUID) (v *api.Observer, err error) {
 	return v, e.err
 }
@@ -240,4 +244,16 @@ func (e errReader) GetNodeNeighbors(ctx context.Context, nodeID uuid.UUID) (v []
 
 func (e errReader) SearchCrossIATARoutes(ctx context.Context, q api.CrossRouteSearch) (v []api.CrossIATARoute, err error) {
 	return v, e.err
+}
+
+func (e errReader) ListAreaCarriers(ctx context.Context, q api.AreaCarrierQuery) (*api.AreaCarriers, error) {
+	return nil, e.err
+}
+
+func (e errReader) AnalyzeCrossings(ctx context.Context, q api.CrossingQuery) (*api.Crossings, error) {
+	return nil, e.err
+}
+
+func (e errReader) GetNodeReach(ctx context.Context, q api.NodeReachQuery) (*api.NodeReach, error) {
+	return nil, e.err
 }

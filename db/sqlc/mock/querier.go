@@ -1568,6 +1568,21 @@ func (mr *MockQuerierMockRecorder) FillChannelMessageIATAsByObservations(ctx, ar
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FillChannelMessageIATAsByObservations", reflect.TypeOf((*MockQuerier)(nil).FillChannelMessageIATAsByObservations), ctx, arg)
 }
 
+// FillObservationSignal mocks base method.
+func (m *MockQuerier) FillObservationSignal(ctx context.Context, arg db.FillObservationSignalParams) (db.FillObservationSignalRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FillObservationSignal", ctx, arg)
+	ret0, _ := ret[0].(db.FillObservationSignalRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FillObservationSignal indicates an expected call of FillObservationSignal.
+func (mr *MockQuerierMockRecorder) FillObservationSignal(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FillObservationSignal", reflect.TypeOf((*MockQuerier)(nil).FillObservationSignal), ctx, arg)
+}
+
 // FillPacketSitesAudit mocks base method.
 func (m *MockQuerier) FillPacketSitesAudit(ctx context.Context, arg db.FillPacketSitesAuditParams) (int64, error) {
 	m.ctrl.T.Helper()
@@ -2313,6 +2328,21 @@ func (m *MockQuerier) GetRawDeletedBefore(ctx context.Context) (pgtype.Timestamp
 func (mr *MockQuerierMockRecorder) GetRawDeletedBefore(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetRawDeletedBefore", reflect.TypeOf((*MockQuerier)(nil).GetRawDeletedBefore), ctx)
+}
+
+// GetReachNode mocks base method.
+func (m *MockQuerier) GetReachNode(ctx context.Context, id uuid.UUID) (db.GetReachNodeRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetReachNode", ctx, id)
+	ret0, _ := ret[0].(db.GetReachNodeRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetReachNode indicates an expected call of GetReachNode.
+func (mr *MockQuerierMockRecorder) GetReachNode(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetReachNode", reflect.TypeOf((*MockQuerier)(nil).GetReachNode), ctx, id)
 }
 
 // GetRegion mocks base method.
@@ -3132,6 +3162,66 @@ func (mr *MockQuerierMockRecorder) ListAllChannelMessagesSince(ctx, arg any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAllChannelMessagesSince", reflect.TypeOf((*MockQuerier)(nil).ListAllChannelMessagesSince), ctx, arg)
 }
 
+// ListAreaCandidates mocks base method.
+func (m *MockQuerier) ListAreaCandidates(ctx context.Context, arg db.ListAreaCandidatesParams) ([]db.ListAreaCandidatesRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListAreaCandidates", ctx, arg)
+	ret0, _ := ret[0].([]db.ListAreaCandidatesRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListAreaCandidates indicates an expected call of ListAreaCandidates.
+func (mr *MockQuerierMockRecorder) ListAreaCandidates(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAreaCandidates", reflect.TypeOf((*MockQuerier)(nil).ListAreaCandidates), ctx, arg)
+}
+
+// ListAreaCarrierPaths mocks base method.
+func (m *MockQuerier) ListAreaCarrierPaths(ctx context.Context, arg db.ListAreaCarrierPathsParams) ([]db.ListAreaCarrierPathsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListAreaCarrierPaths", ctx, arg)
+	ret0, _ := ret[0].([]db.ListAreaCarrierPathsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListAreaCarrierPaths indicates an expected call of ListAreaCarrierPaths.
+func (mr *MockQuerierMockRecorder) ListAreaCarrierPaths(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAreaCarrierPaths", reflect.TypeOf((*MockQuerier)(nil).ListAreaCarrierPaths), ctx, arg)
+}
+
+// ListAreaObserverPositions mocks base method.
+func (m *MockQuerier) ListAreaObserverPositions(ctx context.Context, arg db.ListAreaObserverPositionsParams) ([]db.ListAreaObserverPositionsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListAreaObserverPositions", ctx, arg)
+	ret0, _ := ret[0].([]db.ListAreaObserverPositionsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListAreaObserverPositions indicates an expected call of ListAreaObserverPositions.
+func (mr *MockQuerierMockRecorder) ListAreaObserverPositions(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAreaObserverPositions", reflect.TypeOf((*MockQuerier)(nil).ListAreaObserverPositions), ctx, arg)
+}
+
+// ListCarrierCandidates mocks base method.
+func (m *MockQuerier) ListCarrierCandidates(ctx context.Context, arg db.ListCarrierCandidatesParams) ([]db.ListCarrierCandidatesRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListCarrierCandidates", ctx, arg)
+	ret0, _ := ret[0].([]db.ListCarrierCandidatesRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListCarrierCandidates indicates an expected call of ListCarrierCandidates.
+func (mr *MockQuerierMockRecorder) ListCarrierCandidates(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListCarrierCandidates", reflect.TypeOf((*MockQuerier)(nil).ListCarrierCandidates), ctx, arg)
+}
+
 // ListChannelCatalogues mocks base method.
 func (m *MockQuerier) ListChannelCatalogues(ctx context.Context) ([]db.MeshmapperChannelCatalogue, error) {
 	m.ctrl.T.Helper()
@@ -3327,6 +3417,36 @@ func (mr *MockQuerierMockRecorder) ListChannelsAfter(ctx, arg any) *gomock.Call 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListChannelsAfter", reflect.TypeOf((*MockQuerier)(nil).ListChannelsAfter), ctx, arg)
 }
 
+// ListCrossingObservations mocks base method.
+func (m *MockQuerier) ListCrossingObservations(ctx context.Context, arg db.ListCrossingObservationsParams) ([]db.ListCrossingObservationsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListCrossingObservations", ctx, arg)
+	ret0, _ := ret[0].([]db.ListCrossingObservationsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListCrossingObservations indicates an expected call of ListCrossingObservations.
+func (mr *MockQuerierMockRecorder) ListCrossingObservations(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListCrossingObservations", reflect.TypeOf((*MockQuerier)(nil).ListCrossingObservations), ctx, arg)
+}
+
+// ListCrossingPackets mocks base method.
+func (m *MockQuerier) ListCrossingPackets(ctx context.Context, arg db.ListCrossingPacketsParams) ([][]byte, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListCrossingPackets", ctx, arg)
+	ret0, _ := ret[0].([][]byte)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListCrossingPackets indicates an expected call of ListCrossingPackets.
+func (mr *MockQuerierMockRecorder) ListCrossingPackets(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListCrossingPackets", reflect.TypeOf((*MockQuerier)(nil).ListCrossingPackets), ctx, arg)
+}
+
 // ListDirtyRollupHours mocks base method.
 func (m *MockQuerier) ListDirtyRollupHours(ctx context.Context, limit int32) ([]pgtype.Timestamptz, error) {
 	m.ctrl.T.Helper()
@@ -3370,6 +3490,21 @@ func (m *MockQuerier) ListHeardIATAs(ctx context.Context) ([]string, error) {
 func (mr *MockQuerierMockRecorder) ListHeardIATAs(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListHeardIATAs", reflect.TypeOf((*MockQuerier)(nil).ListHeardIATAs), ctx)
+}
+
+// ListIATACentres mocks base method.
+func (m *MockQuerier) ListIATACentres(ctx context.Context, iatas []string) ([]db.ListIATACentresRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListIATACentres", ctx, iatas)
+	ret0, _ := ret[0].([]db.ListIATACentresRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListIATACentres indicates an expected call of ListIATACentres.
+func (mr *MockQuerierMockRecorder) ListIATACentres(ctx, iatas any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListIATACentres", reflect.TypeOf((*MockQuerier)(nil).ListIATACentres), ctx, iatas)
 }
 
 // ListIATAs mocks base method.
@@ -3640,6 +3775,21 @@ func (m *MockQuerier) ListObserverDirectory(ctx context.Context, arg db.ListObse
 func (mr *MockQuerierMockRecorder) ListObserverDirectory(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListObserverDirectory", reflect.TypeOf((*MockQuerier)(nil).ListObserverDirectory), ctx, arg)
+}
+
+// ListObserverPlaces mocks base method.
+func (m *MockQuerier) ListObserverPlaces(ctx context.Context, ids []uuid.UUID) ([]db.ListObserverPlacesRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListObserverPlaces", ctx, ids)
+	ret0, _ := ret[0].([]db.ListObserverPlacesRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListObserverPlaces indicates an expected call of ListObserverPlaces.
+func (mr *MockQuerierMockRecorder) ListObserverPlaces(ctx, ids any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListObserverPlaces", reflect.TypeOf((*MockQuerier)(nil).ListObserverPlaces), ctx, ids)
 }
 
 // ListObserverPollingTargets mocks base method.
@@ -4002,6 +4152,21 @@ func (mr *MockQuerierMockRecorder) ListPacketsWindowScoped(ctx, arg any) *gomock
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListPacketsWindowScoped", reflect.TypeOf((*MockQuerier)(nil).ListPacketsWindowScoped), ctx, arg)
 }
 
+// ListPlacedIATACentres mocks base method.
+func (m *MockQuerier) ListPlacedIATACentres(ctx context.Context) ([]db.ListPlacedIATACentresRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListPlacedIATACentres", ctx)
+	ret0, _ := ret[0].([]db.ListPlacedIATACentresRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListPlacedIATACentres indicates an expected call of ListPlacedIATACentres.
+func (mr *MockQuerierMockRecorder) ListPlacedIATACentres(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListPlacedIATACentres", reflect.TypeOf((*MockQuerier)(nil).ListPlacedIATACentres), ctx)
+}
+
 // ListPollingAdminStops mocks base method.
 func (m *MockQuerier) ListPollingAdminStops(ctx context.Context) ([]db.PollingAdminStop, error) {
 	m.ctrl.T.Helper()
@@ -4060,6 +4225,51 @@ func (m *MockQuerier) ListPollingTargets(ctx context.Context, arg db.ListPolling
 func (mr *MockQuerierMockRecorder) ListPollingTargets(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListPollingTargets", reflect.TypeOf((*MockQuerier)(nil).ListPollingTargets), ctx, arg)
+}
+
+// ListReachObservations mocks base method.
+func (m *MockQuerier) ListReachObservations(ctx context.Context, arg db.ListReachObservationsParams) ([]db.ListReachObservationsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListReachObservations", ctx, arg)
+	ret0, _ := ret[0].([]db.ListReachObservationsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListReachObservations indicates an expected call of ListReachObservations.
+func (mr *MockQuerierMockRecorder) ListReachObservations(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListReachObservations", reflect.TypeOf((*MockQuerier)(nil).ListReachObservations), ctx, arg)
+}
+
+// ListReachPackets mocks base method.
+func (m *MockQuerier) ListReachPackets(ctx context.Context, arg db.ListReachPacketsParams) ([][]byte, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListReachPackets", ctx, arg)
+	ret0, _ := ret[0].([][]byte)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListReachPackets indicates an expected call of ListReachPackets.
+func (mr *MockQuerierMockRecorder) ListReachPackets(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListReachPackets", reflect.TypeOf((*MockQuerier)(nil).ListReachPackets), ctx, arg)
+}
+
+// ListReachRivals mocks base method.
+func (m *MockQuerier) ListReachRivals(ctx context.Context, arg db.ListReachRivalsParams) ([]db.ListReachRivalsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListReachRivals", ctx, arg)
+	ret0, _ := ret[0].([]db.ListReachRivalsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListReachRivals indicates an expected call of ListReachRivals.
+func (mr *MockQuerierMockRecorder) ListReachRivals(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListReachRivals", reflect.TypeOf((*MockQuerier)(nil).ListReachRivals), ctx, arg)
 }
 
 // ListRegionState mocks base method.
@@ -4831,6 +5041,21 @@ func (m *MockQuerier) ObservationIDBelow(ctx context.Context, arg db.Observation
 func (mr *MockQuerierMockRecorder) ObservationIDBelow(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ObservationIDBelow", reflect.TypeOf((*MockQuerier)(nil).ObservationIDBelow), ctx, arg)
+}
+
+// ObserverBrokerSignal mocks base method.
+func (m *MockQuerier) ObserverBrokerSignal(ctx context.Context, publicKey []byte) ([]db.ObserverBrokerSignalRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ObserverBrokerSignal", ctx, publicKey)
+	ret0, _ := ret[0].([]db.ObserverBrokerSignalRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ObserverBrokerSignal indicates an expected call of ObserverBrokerSignal.
+func (mr *MockQuerierMockRecorder) ObserverBrokerSignal(ctx, publicKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ObserverBrokerSignal", reflect.TypeOf((*MockQuerier)(nil).ObserverBrokerSignal), ctx, publicKey)
 }
 
 // ObserverClaimRows mocks base method.

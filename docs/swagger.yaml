@@ -351,6 +351,76 @@ definitions:
       user:
         $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.User'
     type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarrier:
+    properties:
+      candidates:
+        items:
+          $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarrierNode'
+        type: array
+      hashes:
+        description: hex path hashes counted for it
+        items:
+          type: string
+        type: array
+      match:
+        description: |-
+          Match is exact (one relay has the hash), likely (one relay near these areas has it, or a
+          longer hash on the same paths names it) or ambiguous (see Candidates).
+        type: string
+      node:
+        $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarrierNode'
+      packets:
+        description: crossing adverts with it on their path
+        type: integer
+      pathPosition:
+        description: 'PathPosition is where it usually sits on the path: 0 next to
+          the sender, 1 next to the observer.'
+        type: number
+      share:
+        description: of all crossing adverts, 0-1
+        type: number
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarrierNode:
+    properties:
+      id:
+        type: string
+      latitude:
+        type: number
+      longitude:
+        type: number
+      name:
+        type: string
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarriers:
+    properties:
+      carriers:
+        items:
+          $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarrier'
+        type: array
+      fromIatas:
+        items:
+          type: string
+        type: array
+      hours:
+        type: integer
+      medianHops:
+        description: MedianHops is the usual path length of those adverts when they
+          were heard.
+        type: integer
+      packets:
+        description: adverts that made the crossing
+        type: integer
+      senders:
+        type: integer
+      toIatas:
+        items:
+          type: string
+        type: array
+      truncated:
+        description: Truncated is set when only the newest packets or paths of the
+          window were read.
+        type: boolean
+    type: object
   github_com_MeshCore-Beacon_beacon-server_internal_api.Atlas:
     properties:
       limit:
@@ -662,6 +732,169 @@ definitions:
       totalHops:
         type: integer
     type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingBridge:
+    properties:
+      from:
+        $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingPlace'
+      km:
+        type: number
+      packets:
+        type: integer
+      share:
+        type: number
+      to:
+        $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingPlace'
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingMap:
+    properties:
+      links:
+        items:
+          $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingMapLink'
+        type: array
+      nodes:
+        items:
+          $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingMapNode'
+        type: array
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingMapLink:
+    properties:
+      crossing:
+        type: boolean
+      from:
+        type: string
+      packets:
+        type: integer
+      to:
+        type: string
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingMapNode:
+    properties:
+      crossings:
+        description: packets it was the first far-side hop of
+        type: integer
+      id:
+        type: string
+      label:
+        description: 1-12, crossing points first
+        type: integer
+      lat:
+        type: number
+      lon:
+        type: number
+      name:
+        type: string
+      packets:
+        type: integer
+      side:
+        type: string
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingPlace:
+    properties:
+      id:
+        type: string
+      lat:
+        type: number
+      lon:
+        type: number
+      name:
+        type: string
+      type:
+        description: companion, repeater, room_server or sensor
+        type: string
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingRepeater:
+    properties:
+      id:
+        type: string
+      lat:
+        type: number
+      lon:
+        type: number
+      name:
+        type: string
+      packets:
+        type: integer
+      role:
+        type: string
+      share:
+        description: 0-1, of the count shareOf names
+        type: number
+      side:
+        description: A, B or unknown
+        type: string
+      type:
+        description: companion, repeater, room_server or sensor
+        type: string
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.Crossings:
+    properties:
+      aToB:
+        type: integer
+      bToA:
+        type: integer
+      bridges:
+        items:
+          $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingBridge'
+        type: array
+      crossingPackets:
+        type: integer
+      crossingPoints:
+        description: CrossingPoints are the first hops on the far side.
+        items:
+          $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingRepeater'
+        type: array
+      hopsMatched:
+        description: hops whose hash names exactly one node
+        type: integer
+      hopsMatchedShare:
+        description: HopsMatchedShare is hopsMatched / hopsRead, 0-1.
+        type: number
+      hopsRead:
+        type: integer
+      lastHopsBeforeCrossing:
+        items:
+          $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingRepeater'
+        type: array
+      map:
+        $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingMap'
+      notes:
+        items:
+          type: string
+        type: array
+      packetsWithCrossingStepSeen:
+        type: integer
+      packetsWithMatchedPaths:
+        type: integer
+      pathsRead:
+        description: paths recorded on the far side
+        type: integer
+      repeaters:
+        items:
+          $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingRepeater'
+        type: array
+      shareOf:
+        additionalProperties:
+          type: string
+        description: ShareOf names the count each list's share is a share of.
+        type: object
+      sideA:
+        items:
+          type: string
+        type: array
+      sideB:
+        items:
+          type: string
+        type: array
+      since:
+        description: epoch ms
+        type: integer
+      unclearDirection:
+        description: both sides heard it at the same hop count
+        type: integer
+      until:
+        description: epoch ms
+        type: integer
+    type: object
   github_com_MeshCore-Beacon_beacon-server_internal_api.DBStatement:
     properties:
       calls:
@@ -896,6 +1129,68 @@ definitions:
       updatedAt:
         type: integer
     type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRange:
+    properties:
+      computedAt:
+        description: epoch ms
+        type: integer
+      disc:
+        allOf:
+        - $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeStats'
+        description: 'Disc is from zero-hop discovery pings: a mobile at a known position
+          that the repeater answered directly.'
+      firstHop:
+        allOf:
+        - $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeStats'
+        description: FirstHop is from wardriving pings whose first hop was this repeater.
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeBand:
+    properties:
+      "n":
+        example: 120
+        type: integer
+      p50Km:
+        example: 1.1
+        type: number
+      p80Km:
+        example: 2.4
+        type: number
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeBySNR:
+    properties:
+      medium:
+        $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeBand'
+      strong:
+        $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeBand'
+      weak:
+        $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeBand'
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeStats:
+    properties:
+      bySnr:
+        allOf:
+        - $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRangeBySNR'
+        description: BySNR splits the samples by the signal the repeater measured;
+          discovery pings only.
+      maxKm:
+        example: 55
+        type: number
+      "n":
+        example: 412
+        type: integer
+      newest:
+        description: epoch ms of the newest sample
+        type: integer
+      p50Km:
+        example: 3.7
+        type: number
+      p80Km:
+        example: 9.2
+        type: number
+      p95Km:
+        example: 21.4
+        type: number
+    type: object
   github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRepeater:
     properties:
       admins:
@@ -913,6 +1208,11 @@ definitions:
       iata:
         description: region of its latest advert, per MeshMapper
         type: string
+      range:
+        allOf:
+        - $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperRange'
+        description: Range is how far away the repeater was measured hearing mobiles;
+          omitted when MeshMapper has no data for it.
       scopes:
         items:
           $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.MeshMapperScope'
@@ -1240,6 +1540,17 @@ definitions:
       readings24h:
         description: readings it delivered in the last 24 h
         type: integer
+      signalMissing:
+        description: |-
+          SignalMissing is true when every broker that delivered this observer's received packets in the last 24 hours
+          strips their RSSI and SNR: the server then cannot measure how well it hears a repeater.
+        type: boolean
+      strippingBrokers:
+        description: StrippingBrokers names each broker that strips them, sorted;
+          empty when none does.
+        items:
+          type: string
+        type: array
       targets:
         items:
           $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodePollerTarget'
@@ -1298,9 +1609,10 @@ definitions:
       claimedSnr:
         type: number
       evidenceCount:
+        description: zero-hop adverts heard, with or without SNR
         type: integer
       evidenceSnr:
-        description: as of the last election
+        description: as of the last election; null when no hearing carried an SNR
         type: number
       lastAttempt:
         description: epoch ms, null when never
@@ -1311,6 +1623,11 @@ definitions:
       latestReadingAt:
         description: newest reading this poller delivered, epoch ms
         type: integer
+      latestReadingRequested:
+        description: |-
+          LatestReadingRequested is what that reading, when signed, says of the repeater: polled on a request (true) or
+          as the poller's own (false). Null when it does not say: no reading, unsigned, or firmware older than the flag.
+        type: boolean
       latestReadingRssi:
         description: |-
           LatestReadingRssi is how strongly the poller heard the repeater's reply for that reading, in dBm. Null when
@@ -1399,6 +1716,108 @@ definitions:
       observerId:
         type: string
       rank:
+        type: integer
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReach:
+    properties:
+      areas:
+        items:
+          $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReachArea'
+        type: array
+      directions:
+        items:
+          $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReachDirection'
+        type: array
+      farthestKm:
+        description: FarthestKm is the distance to the farthest placed observer that
+          heard one.
+        type: number
+      hashSizesUsed:
+        description: |-
+          HashSizesUsed are the path hash sizes (bytes) at which no other nearby relay shares the
+          node's hash. Paths at other sizes are not counted.
+        items:
+          type: integer
+        type: array
+      hearings:
+        description: observer reports of those packets
+        type: integer
+      hopHistogram:
+        items:
+          $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReachHops'
+        type: array
+      maxHops:
+        description: MaxHops echoes the limit asked for; absent when there was none.
+        type: integer
+      node:
+        $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.CrossingPlace'
+      notes:
+        items:
+          type: string
+        type: array
+      observers:
+        description: Observers are the placed observers that heard one, farthest first,
+          at most 100.
+        items:
+          $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReachObserver'
+        type: array
+      packets:
+        type: integer
+      since:
+        description: epoch ms
+        type: integer
+      until:
+        description: epoch ms
+        type: integer
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReachArea:
+    properties:
+      iata:
+        type: string
+      km:
+        description: to where the area's observers are
+        type: number
+      medianHops:
+        type: integer
+      minHops:
+        type: integer
+      packets:
+        type: integer
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReachDirection:
+    properties:
+      direction:
+        description: N, NE, E, SE, S, SW, W or NW
+        type: string
+      observer:
+        $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReachObserver'
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReachHops:
+    properties:
+      hearings:
+        type: integer
+      hops:
+        type: integer
+      packets:
+        type: integer
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReachObserver:
+    properties:
+      iata:
+        type: string
+      id:
+        type: string
+      km:
+        type: number
+      lat:
+        type: number
+      lon:
+        type: number
+      minHops:
+        type: integer
+      name:
+        type: string
+      packets:
         type: integer
     type: object
   github_com_MeshCore-Beacon_beacon-server_internal_api.NodeSensor:
@@ -1775,6 +2194,11 @@ definitions:
       name:
         description: broker name e.g. "mqtt1"
         type: string
+      stripsSignal:
+        description: |-
+          StripsSignal is true when the broker delivered received packets from this observer in the last 24 hours and
+          none of them carried RSSI or SNR.
+        type: boolean
     type: object
   github_com_MeshCore-Beacon_beacon-server_internal_api.ObserverComparison:
     properties:
@@ -2462,9 +2886,11 @@ definitions:
       approved:
         type: boolean
       evidenceCount:
+        description: zero-hop adverts heard, with or without SNR
         type: integer
       evidenceSnr:
-        description: mean zero-hop advert SNR at the last election
+        description: mean zero-hop advert SNR at the last election; null when no hearing
+          carried one
         type: number
       keyMode:
         type: string
@@ -6654,7 +7080,9 @@ paths:
         when the node has no claim or polling is off; targets is then empty, unless
         the observer sent readings without a claim in the last 24 hours (a local poller),
         in which case it lists up to 32 repeaters those readings were for, newest
-        reading first, all unassigned.'
+        reading first, all unassigned. signalMissing and strippingBrokers say whether
+        the MQTT brokers that deliver this observer''s packets strip their RSSI and
+        SNR, over the last 24 hours; both are false and empty when polling is off.'
       parameters:
       - description: Node UUID
         in: path
@@ -6723,6 +7151,59 @@ paths:
           schema:
             $ref: '#/definitions/internal_api_handlers.APIError'
       summary: Get who polls a node
+      tags:
+      - Nodes
+  /nodes/{nodeId}/reach:
+    get:
+      description: |-
+        Counts flood packets whose first hop is this node: the first hash on a heard path is
+        the node's own, at a hash size where no other relay within 300 km shares it. For those
+        packets it reports the areas and observers that heard them, after how many hops (the
+        node itself is hop 1), and the farthest placed observer in each compass direction. It
+        shows where such packets were heard, not everything the node can reach; distances are
+        straight lines to observers.
+      parameters:
+      - description: Node UUID
+        in: path
+        name: nodeId
+        required: true
+        type: string
+      - description: Hours to look back, 1-72 (default 24)
+        in: query
+        name: hours
+        type: integer
+      - description: Only count hearings at up to this many hops, 1-63
+        in: query
+        name: maxHops
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.NodeReach'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
+        "422":
+          description: The node has no position, or there is too much traffic to read
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
+      summary: Where packets that started through a repeater were heard
       tags:
       - Nodes
   /nodes/{nodeId}/telemetry:
@@ -7566,6 +8047,54 @@ paths:
       summary: Get retained reports matching a full saved route prefix sequence
       tags:
       - Routes
+  /routes/carriers:
+    get:
+      description: |-
+        Ranks the relays on the paths of flood adverts sent on the "from" side and heard by
+        observers on the "to" side. A sender is on the "from" side when its position is nearer
+        to one of those areas than to any "to" area. It shows what carried traffic in the
+        window, not what would work if a relay failed.
+      parameters:
+      - description: IATA codes the traffic comes from, comma-separated (1-10)
+        in: query
+        name: fromIata
+        required: true
+        type: string
+      - description: IATA codes whose observers heard it, comma-separated (1-10)
+        in: query
+        name: toIata
+        required: true
+        type: string
+      - description: Hours to look back, 1-72 (default 24)
+        in: query
+        name: hours
+        type: integer
+      - description: Relays to return, 1-30 (default 15)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.AreaCarriers'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
+      summary: Relays that carry traffic from one area to another
+      tags:
+      - Routes
   /routes/cross:
     get:
       description: |-
@@ -7616,6 +8145,56 @@ paths:
           schema:
             $ref: '#/definitions/internal_api_handlers.APIError'
       summary: Search for routes that cross IATA boundaries
+      tags:
+      - Routes
+  /routes/crossings:
+    get:
+      description: |-
+        Reads the newest flood packets heard on both sides (at most 2000) and walks the paths
+        recorded on the far side of each. A packet starts on the side that heard it with the
+        fewest hops. A hop is matched to a node only when its hash names exactly one node known
+        on either side and within 300 km of them, so only part of the hops (often about a third)
+        can be read: the answer shows the paths that could be seen, not all traffic. Counts are
+        per packet. Map links are straight lines between adjacent matched hops, not radio paths.
+      parameters:
+      - description: IATA codes on one side, comma-separated (1-20)
+        in: query
+        name: sideA
+        required: true
+        type: string
+      - description: IATA codes on the other side, comma-separated (1-20)
+        in: query
+        name: sideB
+        required: true
+        type: string
+      - description: Hours to look back, 1-72 (default 24)
+        in: query
+        name: hours
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.Crossings'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
+        "422":
+          description: 'Too much traffic to read: use fewer hours or fewer areas'
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
+      summary: Repeaters that carry flood traffic between two groups of areas
       tags:
       - Routes
   /routes/search:

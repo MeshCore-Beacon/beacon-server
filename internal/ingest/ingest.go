@@ -14,6 +14,7 @@
 //  4. Upsert observers + observer_brokers + iata_codes
 //  5. Upsert packets row (ON CONFLICT bump last_heard_at)
 //  6. Insert packet_observations (ON CONFLICT DO NOTHING for cross-broker dedup)
+//     A duplicate with the same path fills the stored row's missing rssi/snr (some brokers strip them)
 //  7. Match transport codes against known scopes (TRANSPORT_FLOOD/DIRECT only)
 //  8. If INSERT succeeded: capability detection, payload-type side effects, fan-out
 //
@@ -92,6 +93,28 @@ type Config struct {
 // DefaultTelemetryResolution is how often an observer's status is stored as a telemetry snapshot.
 const DefaultTelemetryResolution = 15 * time.Minute
 
+// BrokerActivity is what one message says about an observer's link through a broker. Each level includes the
+// ones below it.
+type BrokerActivity uint8
+
+const (
+	BrokerSeen     BrokerActivity = iota // status or neighbours, no packet
+	BrokerPacket                         // a packet the observer sent, which never has signal
+	BrokerReceived                       // a received packet with no usable RSSI or SNR
+	BrokerSignal                         // a received packet with RSSI or SNR
+)
+
+// packetActivity classes a packet report. Only "tx" marks a sent packet; older observers give no direction.
+func packetActivity(direction string, rssi *int16, snr *float32) BrokerActivity {
+	switch {
+	case strings.EqualFold(strings.TrimSpace(direction), "tx"):
+		return BrokerPacket
+	case rssi != nil || snr != nil:
+		return BrokerSignal
+	}
+	return BrokerReceived
+}
+
 // DB is the minimal database interface the ingest pipeline depends on.
 // Wire in your real *pgxpool.Pool implementation here.
 type DB interface {
@@ -99,8 +122,8 @@ type DB interface {
 	// the Observer ID, Display Name and an error if any.
 	UpsertObserver(ctx context.Context, pubkey []byte, iata string) (uuid.UUID, string, error)
 
-	// UpsertObserverBroker records that this observer was seen on brokerName.
-	UpsertObserverBroker(ctx context.Context, observerID uuid.UUID, brokerName string, isPacket bool) error
+	// UpsertObserverBroker records that this observer was seen on brokerName, and what the message was.
+	UpsertObserverBroker(ctx context.Context, observerID uuid.UUID, brokerName string, activity BrokerActivity) error
 
 	// UpsertIATA auto-creates an iata_codes row if it doesn't exist yet.
 	UpsertIATA(ctx context.Context, iata string) error

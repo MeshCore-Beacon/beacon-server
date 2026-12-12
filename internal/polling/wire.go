@@ -76,8 +76,11 @@ type Reading struct {
 	PollRSSI *int
 	// Signed is true when the message carried a signature by the observer's key and it checked out.
 	Signed bool
-	Stats  Stats
-	LPP    []byte
+	// Requested is what a signed reading says of its target: polled on a request (true) or as the operator's own
+	// (false). Nil when it does not say: unsigned, or signed by firmware older than the flag.
+	Requested *bool
+	Stats     Stats
+	LPP       []byte
 	// Sensors is what the LPP's sensor channels carried; nil when it carried none.
 	Sensors    []Sensor
 	PacketHash []byte
@@ -106,19 +109,25 @@ type claimWire struct {
 	// Raw, so a key that is present and null is not taken for an absent one.
 	PollURL json.RawMessage `json:"poll_url"`
 	Sig     json.RawMessage `json:"sig"`
+	PollKey json.RawMessage `json:"poll_key"`
 	Nodes   []claimNodeWire `json:"nodes"`
+	// Only a reading or a key binding carries these; a signed claim with one is refused.
+	Readings   json.RawMessage `json:"readings"`
+	PollKeySig json.RawMessage `json:"poll_key_sig"`
 }
 
 type claimNodeWire struct {
-	NodeID      string   `json:"node_id"`
-	ReplyHops   *int     `json:"reply_hops"`
-	Key         string   `json:"key"`
-	SNR         *float32 `json:"snr"`
-	Requested   bool     `json:"requested"`
-	State       string   `json:"state"`
-	Misses      wireInt  `json:"misses"`
-	LastAttempt *string  `json:"last_attempt"`
-	LastOK      *string  `json:"last_ok"`
+	NodeID    string   `json:"node_id"`
+	ReplyHops *int     `json:"reply_hops"`
+	Key       string   `json:"key"`
+	SNR       *float32 `json:"snr"`
+	Requested bool     `json:"requested"`
+	State     string   `json:"state"`
+	// Raw, so a null or a non-string is not taken for an absent one.
+	Access      json.RawMessage `json:"access"`
+	Misses      wireInt         `json:"misses"`
+	LastAttempt *string         `json:"last_attempt"`
+	LastOK      *string         `json:"last_ok"`
 }
 
 type readingsWire struct {
@@ -350,7 +359,7 @@ func ParseReadings(raw []byte) ([]Reading, error) {
 	if len(w.Readings) == 0 || len(w.Readings) > maxReadings {
 		return nil, errors.New("readings: bad entry count")
 	}
-	signed, err := checkReadingSignature(raw, obs)
+	signed, requested, err := checkReadingSignature(raw, obs)
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +370,7 @@ func ParseReadings(raw []byte) ([]Reading, error) {
 		if err != nil {
 			return nil, err
 		}
-		r.Signed = signed
+		r.Signed, r.Requested = signed, requested
 		out = append(out, r)
 	}
 	return out, nil

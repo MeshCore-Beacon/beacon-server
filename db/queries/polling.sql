@@ -116,12 +116,12 @@ ORDER BY name, o.id;
 SELECT fc.received_at, fc.poll_host, fc.signed, ft.target_public_key, ft.state, ft.misses,
        n.id AS node_id, COALESCE(n.name, '')::text AS name,
        lr.sampled_at::timestamptz AS latest_reading_at, lr.poll_rssi AS latest_reading_rssi,
-       COALESCE(lr.signed, false)::boolean AS latest_reading_signed
+       COALESCE(lr.signed, false)::boolean AS latest_reading_signed, lr.requested AS latest_reading_requested
 FROM polling_foreign_claims fc
 LEFT JOIN polling_foreign_targets ft ON ft.observer_public_key = fc.observer_public_key
 LEFT JOIN nodes n ON n.public_key = ft.target_public_key
 LEFT JOIN LATERAL (
-    SELECT r.sampled_at, r.poll_rssi, r.signed FROM repeater_readings r
+    SELECT r.sampled_at, r.poll_rssi, r.signed, r.requested FROM repeater_readings r
     WHERE r.target_public_key = ft.target_public_key AND r.observer_public_key = fc.observer_public_key
     ORDER BY r.sampled_at DESC LIMIT 1
 ) lr ON true
@@ -133,14 +133,14 @@ ORDER BY lower(NULLIF(n.name, '')) NULLS LAST, ft.target_public_key;
 -- reading from that observer, newest first.
 SELECT t.target_public_key, n.id AS node_id, COALESCE(n.name, '')::text AS name,
        lr.sampled_at::timestamptz AS latest_reading_at, lr.poll_rssi AS latest_reading_rssi,
-       COALESCE(lr.signed, false)::boolean AS latest_reading_signed
+       COALESCE(lr.signed, false)::boolean AS latest_reading_signed, lr.requested AS latest_reading_requested
 FROM (
     SELECT DISTINCT r.target_public_key FROM repeater_readings r
     WHERE r.observer_public_key = sqlc.arg(observer_public_key) AND r.foreign_source AND r.received_at > sqlc.arg(readings_after)
 ) t
 LEFT JOIN nodes n ON n.public_key = t.target_public_key
 LEFT JOIN LATERAL (
-    SELECT r.sampled_at, r.poll_rssi, r.signed FROM repeater_readings r
+    SELECT r.sampled_at, r.poll_rssi, r.signed, r.requested FROM repeater_readings r
     WHERE r.target_public_key = t.target_public_key AND r.observer_public_key = sqlc.arg(observer_public_key)
     ORDER BY r.sampled_at DESC LIMIT 1
 ) lr ON true
@@ -172,7 +172,7 @@ ON CONFLICT (observer_public_key, target_public_key) DO NOTHING;
 -- method received after recent_after, or budget readings of any target received after budget_after.
 INSERT INTO repeater_readings (
     target_public_key, observer_public_key, observer_id, sampled_at, received_at, method, tag,
-    battery_mv, temperature_c, poll_snr, poll_rssi, signed,
+    battery_mv, temperature_c, poll_snr, poll_rssi, signed, requested,
     uptime_secs, packets_recv, packets_sent, recv_flood, recv_direct, sent_flood, sent_direct,
     tx_air_secs, rx_air_secs, recv_errors, noise_floor, last_rssi, tx_queue, flood_dups, direct_dups, err_events, last_snr,
     lpp, sensors, packet_hash, client, foreign_source, trusted)
@@ -180,6 +180,7 @@ SELECT
     sqlc.arg(target_public_key), sqlc.arg(observer_public_key),
     sqlc.arg(observer_id), sqlc.arg(sampled_at), sqlc.arg(received_at), sqlc.arg(method), sqlc.arg(tag),
     sqlc.narg(battery_mv), sqlc.narg(temperature_c), sqlc.narg(poll_snr), sqlc.narg(poll_rssi), sqlc.arg(signed),
+    sqlc.narg(requested)::boolean,
     sqlc.narg(uptime_secs), sqlc.narg(packets_recv), sqlc.narg(packets_sent), sqlc.narg(recv_flood), sqlc.narg(recv_direct),
     sqlc.narg(sent_flood), sqlc.narg(sent_direct), sqlc.narg(tx_air_secs), sqlc.narg(rx_air_secs), sqlc.narg(recv_errors),
     sqlc.narg(noise_floor), sqlc.narg(last_rssi), sqlc.narg(tx_queue), sqlc.narg(flood_dups), sqlc.narg(direct_dups),
@@ -192,7 +193,7 @@ SELECT
         WHERE t.target_public_key = sqlc.arg(target_public_key) AND t.observer_public_key = sqlc.arg(observer_public_key))),
     -- Same rule as latest_ts in PollingOwnerRows, frozen at insert time. A foreign observer holds no assignment, so
     -- its reading is trusted on the same evidence an election would have counted: zero-hop adverts of the target it
-    -- heard since evidence_since, missing signal left out.
+    -- heard since evidence_since, with or without signal (some brokers strip it); only the old 0/0 rows are left out.
     -- With polling.authority approved only an approved observer's readings count, foreign or not.
     CASE WHEN sqlc.arg(foreign_source)::boolean AND NOT EXISTS (
         SELECT 1 FROM polling_assignments t
@@ -204,8 +205,8 @@ SELECT
         SELECT 1 FROM packets p
         JOIN packet_observations o ON o.packet_hash = p.packet_hash
         WHERE p.origin_pubkey = sqlc.arg(target_public_key) AND p.payload_type = 4
-          AND o.observer_id = sqlc.arg(observer_id)::uuid AND o.hop_count = 0 AND o.snr IS NOT NULL
-          AND p.first_heard_at >= sqlc.arg(evidence_since)::timestamptz AND NOT (o.snr = 0 AND o.rssi = 0)
+          AND o.observer_id = sqlc.arg(observer_id)::uuid AND o.hop_count = 0
+          AND p.first_heard_at >= sqlc.arg(evidence_since)::timestamptz AND (o.snr = 0 AND o.rssi = 0) IS NOT TRUE
     ) ELSE EXISTS (
         SELECT 1 FROM polling_assignments t
         WHERE t.target_public_key = sqlc.arg(target_public_key) AND t.observer_public_key = sqlc.arg(observer_public_key)
@@ -246,20 +247,21 @@ SELECT target_public_key::bytea AS target_public_key FROM (
 ORDER BY target_public_key;
 
 -- name: ListPollingCandidates :many
--- Evidence: zero-hop adverts of the target this observer heard since $3, with missing signal (0/0) left out. mean_snr is 0 when n is 0.
+-- Evidence: zero-hop adverts of the target this observer heard since $3, old 0/0 signal rows left out. n counts
+-- every hearing, snr_n those with an SNR (a broker can strip it); mean_snr is 0 when snr_n is 0.
 SELECT c.observer_public_key, c.claimed_snr, c.state, c.misses, c.requested,
        COALESCE(po.blocked, false) AS blocked, COALESCE(po.approved, false) AS approved,
-       ev.n AS evidence_count, ev.mean_snr AS evidence_snr
+       ev.n AS evidence_count, ev.snr_n AS evidence_snr_count, ev.mean_snr AS evidence_snr
 FROM polling_candidates c
 JOIN polling_claims cl ON cl.observer_public_key = c.observer_public_key
 LEFT JOIN polling_observers po ON po.observer_public_key = c.observer_public_key
 LEFT JOIN LATERAL (
-    SELECT count(o.snr) AS n, COALESCE(avg(o.snr), 0)::float8 AS mean_snr
+    SELECT count(*) AS n, count(o.snr) AS snr_n, COALESCE(avg(o.snr), 0)::float8 AS mean_snr
     FROM packets p
     JOIN packet_observations o ON o.packet_hash = p.packet_hash
     WHERE p.origin_pubkey = c.target_public_key AND p.payload_type = 4
       AND o.observer_id = cl.observer_id AND o.hop_count = 0
-      AND p.first_heard_at >= $3 AND NOT (o.snr = 0 AND o.rssi = 0)
+      AND p.first_heard_at >= $3 AND (o.snr = 0 AND o.rssi = 0) IS NOT TRUE
 ) ev ON true
 WHERE c.target_public_key = $1 AND cl.received_at > $2
 ORDER BY c.observer_public_key;
@@ -334,18 +336,18 @@ VALUES ($1, $2, $3, $4, $5, $6, $7);
 
 -- name: ListRequestCandidates :many
 -- Observers that could take a requested target: a live claim that accepts requests and zero-hop advert evidence for
--- the target since first_heard_at (missing signal 0/0 left out). They need not name the target in their claim: a
+-- the target since first_heard_at (old 0/0 signal rows left out; a hearing without SNR counts). They need not name the target in their claim: a
 -- device learns of a requested target from the owners answer. held counts the requested targets the claim names;
 -- seats_elsewhere counts this observer's requested assignments to other still-requested targets whose oldest request
 -- is older than this target's, so seats go to the oldest requests first.
 WITH me AS (
     SELECT min(created_at) AS oldest FROM telemetry_requests WHERE target_public_key = sqlc.arg(target_public_key)
 ), ev AS (
-    SELECT o.observer_id, count(o.snr) AS n, COALESCE(avg(o.snr), 0)::float8 AS mean_snr
+    SELECT o.observer_id, count(*) AS n, count(o.snr) AS snr_n, COALESCE(avg(o.snr), 0)::float8 AS mean_snr
     FROM packets p
     JOIN packet_observations o ON o.packet_hash = p.packet_hash
     WHERE p.origin_pubkey = sqlc.arg(target_public_key) AND p.payload_type = 4
-      AND o.hop_count = 0 AND p.first_heard_at >= sqlc.arg(first_heard_at) AND NOT (o.snr = 0 AND o.rssi = 0)
+      AND o.hop_count = 0 AND p.first_heard_at >= sqlc.arg(first_heard_at) AND (o.snr = 0 AND o.rssi = 0) IS NOT TRUE
     GROUP BY o.observer_id
 )
 SELECT cl.observer_public_key, c.claimed_snr, COALESCE(c.state, '')::text AS state, COALESCE(c.misses, 0)::smallint AS misses,
@@ -361,7 +363,7 @@ SELECT cl.observer_public_key, c.claimed_snr, COALESCE(c.state, '')::text AS sta
         WHERE x.observer_public_key = cl.observer_public_key AND x.requested
           AND x.target_public_key <> sqlc.arg(target_public_key) AND q.oldest IS NOT NULL
           AND (q.oldest, x.target_public_key) < (me.oldest, sqlc.arg(target_public_key)::bytea))::int AS seats_elsewhere,
-       ev.n AS evidence_count, ev.mean_snr AS evidence_snr
+       ev.n AS evidence_count, ev.snr_n AS evidence_snr_count, ev.mean_snr AS evidence_snr
 FROM polling_claims cl
 CROSS JOIN me
 JOIN ev ON ev.observer_id = cl.observer_id AND ev.n > 0
@@ -590,7 +592,7 @@ ORDER BY a.rank, o.id;
 -- been handed, for a request still in use, that its claim does not name yet.
 -- Targets come assigned ones first by rank. rank is NULL when the observer holds no assignment for the target.
 -- Evidence is the assignment's, frozen at the election. latest_reading_at is the newest reading this observer
--- delivered for the target, trusted or not, with its reply rssi and whether it was signed. name is '' when the target has no node row or name.
+-- delivered for the target, trusted or not, with its reply rssi, whether it was signed and what it said of requested. name is '' when the target has no node row or name.
 WITH cl AS MATERIALIZED (
     SELECT p.observer_public_key, p.received_at, p.accepts_requests, p.request_slots::int AS request_slots,
            p.max_slots, p.poll_interval, p.poll_host, p.signed,
@@ -615,13 +617,13 @@ SELECT cl.received_at, cl.accepts_requests, cl.request_slots, cl.max_slots, cl.p
        a.rank, a.evidence_snr, COALESCE(a.evidence_count, 0)::int AS evidence_count,
        n.id AS node_id, COALESCE(n.name, '')::text AS name,
        lr.sampled_at::timestamptz AS latest_reading_at, lr.poll_rssi AS latest_reading_rssi,
-       COALESCE(lr.signed, false)::boolean AS latest_reading_signed
+       COALESCE(lr.signed, false)::boolean AS latest_reading_signed, lr.requested AS latest_reading_requested
 FROM cl
 LEFT JOIN polling_candidates c ON c.observer_public_key = cl.observer_public_key
 LEFT JOIN polling_assignments a ON a.target_public_key = c.target_public_key AND a.observer_public_key = c.observer_public_key
 LEFT JOIN nodes n ON n.public_key = c.target_public_key
 LEFT JOIN LATERAL (
-    SELECT r.sampled_at, r.poll_rssi, r.signed FROM repeater_readings r
+    SELECT r.sampled_at, r.poll_rssi, r.signed, r.requested FROM repeater_readings r
     WHERE r.target_public_key = c.target_public_key AND r.observer_public_key = c.observer_public_key
     ORDER BY r.sampled_at DESC LIMIT 1
 ) lr ON true

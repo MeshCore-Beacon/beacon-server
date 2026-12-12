@@ -479,6 +479,65 @@ func (q *Queries) DeleteRepeaterSource(ctx context.Context, source string) error
 	return err
 }
 
+const fillObservationSignal = `-- name: FillObservationSignal :one
+WITH prev AS (
+  SELECT po.id, po.rssi, po.snr, po.heard_at
+  FROM packet_observations po
+  WHERE po.packet_hash = $1 AND po.observer_id = $2
+    AND po.path_length_byte = $3 AND po.path_bytes IS NOT DISTINCT FROM $4
+    AND ((po.rssi IS NULL AND $5::smallint IS NOT NULL)
+      OR (po.snr IS NULL AND $6::real IS NOT NULL))
+  FOR UPDATE
+), upd AS (
+  UPDATE packet_observations po
+  SET rssi = COALESCE(po.rssi, $5::smallint), snr = COALESCE(po.snr, $6::real)
+  FROM prev WHERE po.id = prev.id
+  RETURNING po.rssi, po.snr
+)
+SELECT prev.heard_at, prev.rssi AS old_rssi, prev.snr AS old_snr, upd.rssi, upd.snr
+FROM prev CROSS JOIN upd
+`
+
+type FillObservationSignalParams struct {
+	PacketHash     []byte    `json:"packet_hash"`
+	ObserverID     uuid.UUID `json:"observer_id"`
+	PathLengthByte int16     `json:"path_length_byte"`
+	PathBytes      []byte    `json:"path_bytes"`
+	Rssi           *int16    `json:"rssi"`
+	Snr            *float32  `json:"snr"`
+}
+
+type FillObservationSignalRow struct {
+	HeardAt pgtype.Timestamptz `json:"heard_at"`
+	OldRssi *int16             `json:"old_rssi"`
+	OldSnr  *float32           `json:"old_snr"`
+	Rssi    *int16             `json:"rssi"`
+	Snr     *float32           `json:"snr"`
+}
+
+// Gives a stored observation the rssi and snr it lacks from another broker's copy of the same hearing (same
+// path); some brokers strip them. A stored value is never replaced. Run after the insert reported a duplicate,
+// as its own statement, so it sees a row a racing copy has just committed. No row: nothing was missing.
+func (q *Queries) FillObservationSignal(ctx context.Context, arg FillObservationSignalParams) (FillObservationSignalRow, error) {
+	row := q.db.QueryRow(ctx, fillObservationSignal,
+		arg.PacketHash,
+		arg.ObserverID,
+		arg.PathLengthByte,
+		arg.PathBytes,
+		arg.Rssi,
+		arg.Snr,
+	)
+	var i FillObservationSignalRow
+	err := row.Scan(
+		&i.HeardAt,
+		&i.OldRssi,
+		&i.OldSnr,
+		&i.Rssi,
+		&i.Snr,
+	)
+	return i, err
+}
+
 const fillReconfirmAmb = `-- name: FillReconfirmAmb :exec
 INSERT INTO reconfirm_amb (iata, len, prefix)
 SELECT iata::text AS iata, 1::int AS len, prefix_1 AS prefix FROM node_short_ids GROUP BY iata, prefix_1 HAVING COUNT(*) > 1
@@ -1428,7 +1487,7 @@ func (q *Queries) GetObserverActivityRaw(ctx context.Context, arg GetObserverAct
 }
 
 const getObserverBrokers = `-- name: GetObserverBrokers :many
-SELECT broker_name, last_seen, last_packet_at
+SELECT broker_name, last_seen, last_packet_at, last_rx_at, last_signal_at
 FROM observer_brokers
 WHERE observer_id = $1 AND last_seen > NOW() - INTERVAL '30 days'
 ORDER BY last_seen DESC
@@ -1438,6 +1497,8 @@ type GetObserverBrokersRow struct {
 	BrokerName   string             `json:"broker_name"`
 	LastSeen     pgtype.Timestamptz `json:"last_seen"`
 	LastPacketAt pgtype.Timestamptz `json:"last_packet_at"`
+	LastRxAt     pgtype.Timestamptz `json:"last_rx_at"`
+	LastSignalAt pgtype.Timestamptz `json:"last_signal_at"`
 }
 
 // A broker the observer has not been seen on for 30 days is no longer listed.
@@ -1450,7 +1511,13 @@ func (q *Queries) GetObserverBrokers(ctx context.Context, observerID uuid.UUID) 
 	items := []GetObserverBrokersRow{}
 	for rows.Next() {
 		var i GetObserverBrokersRow
-		if err := rows.Scan(&i.BrokerName, &i.LastSeen, &i.LastPacketAt); err != nil {
+		if err := rows.Scan(
+			&i.BrokerName,
+			&i.LastSeen,
+			&i.LastPacketAt,
+			&i.LastRxAt,
+			&i.LastSignalAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1901,6 +1968,37 @@ func (q *Queries) GetRawDeletedBefore(ctx context.Context) (pgtype.Timestamptz, 
 	var raw_deleted_before pgtype.Timestamptz
 	err := row.Scan(&raw_deleted_before)
 	return raw_deleted_before, err
+}
+
+const getReachNode = `-- name: GetReachNode :one
+SELECT n.id, n.name, n.node_type, n.public_key, n.latitude, n.longitude,
+  COALESCE((SELECT array_agg(ni.iata::text) FROM node_iatas ni WHERE ni.node_id = n.id), '{}')::text[] AS iatas
+FROM nodes n WHERE n.id = $1
+`
+
+type GetReachNodeRow struct {
+	ID        uuid.UUID `json:"id"`
+	Name      *string   `json:"name"`
+	NodeType  int16     `json:"node_type"`
+	PublicKey []byte    `json:"public_key"`
+	Latitude  *float64  `json:"latitude"`
+	Longitude *float64  `json:"longitude"`
+	Iatas     []string  `json:"iatas"`
+}
+
+func (q *Queries) GetReachNode(ctx context.Context, id uuid.UUID) (GetReachNodeRow, error) {
+	row := q.db.QueryRow(ctx, getReachNode, id)
+	var i GetReachNodeRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.NodeType,
+		&i.PublicKey,
+		&i.Latitude,
+		&i.Longitude,
+		&i.Iatas,
+	)
+	return i, err
 }
 
 const getRegion = `-- name: GetRegion :one
@@ -3417,6 +3515,210 @@ func (q *Queries) ListAllChannelMessages(ctx context.Context, arg ListAllChannel
 	return items, nil
 }
 
+const listAreaCandidates = `-- name: ListAreaCandidates :many
+SELECT DISTINCT ON (n.id) n.id, n.name, n.node_type, s.prefix_4, n.latitude, n.longitude
+FROM node_short_ids s JOIN nodes n ON n.id = s.node_id
+WHERE s.iata = ANY($1::bpchar[])
+ORDER BY n.id LIMIT $2
+`
+
+type ListAreaCandidatesParams struct {
+	Iatas   []string `json:"iatas"`
+	MaxRows int32    `json:"max_rows"`
+}
+
+type ListAreaCandidatesRow struct {
+	ID        uuid.UUID `json:"id"`
+	Name      *string   `json:"name"`
+	NodeType  int16     `json:"node_type"`
+	Prefix4   []byte    `json:"prefix_4"`
+	Latitude  *float64  `json:"latitude"`
+	Longitude *float64  `json:"longitude"`
+}
+
+// Every node known in the areas, with the start of its key.
+func (q *Queries) ListAreaCandidates(ctx context.Context, arg ListAreaCandidatesParams) ([]ListAreaCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listAreaCandidates, arg.Iatas, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAreaCandidatesRow{}
+	for rows.Next() {
+		var i ListAreaCandidatesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.NodeType,
+			&i.Prefix4,
+			&i.Latitude,
+			&i.Longitude,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAreaCarrierPaths = `-- name: ListAreaCarrierPaths :many
+WITH heard AS (
+  SELECT ps.packet_hash FROM packet_sites ps
+  WHERE ps.iata = ANY($1::bpchar[]) AND ps.payload_type = 4 AND ps.route_type IN (0, 1)
+    AND ps.site_heard_at >= $2
+  GROUP BY ps.packet_hash ORDER BY max(ps.site_heard_at) DESC LIMIT $4
+)
+SELECT o.packet_hash, o.hash_size, o.hop_count, o.path_bytes, n.id AS sender_id, n.latitude, n.longitude
+FROM heard h
+JOIN packets p ON p.packet_hash = h.packet_hash
+JOIN nodes n ON n.public_key = p.origin_pubkey
+JOIN packet_observations o ON o.packet_hash = h.packet_hash
+WHERE o.iata = ANY($1::bpchar[]) AND o.heard_at >= $2 AND o.hop_count >= 1 AND o.path_bytes IS NOT NULL
+LIMIT $3
+`
+
+type ListAreaCarrierPathsParams struct {
+	ToIatas    []string           `json:"to_iatas"`
+	Since      pgtype.Timestamptz `json:"since"`
+	MaxRows    int32              `json:"max_rows"`
+	MaxPackets int32              `json:"max_packets"`
+}
+
+type ListAreaCarrierPathsRow struct {
+	PacketHash []byte    `json:"packet_hash"`
+	HashSize   int16     `json:"hash_size"`
+	HopCount   int16     `json:"hop_count"`
+	PathBytes  []byte    `json:"path_bytes"`
+	SenderID   uuid.UUID `json:"sender_id"`
+	Latitude   *float64  `json:"latitude"`
+	Longitude  *float64  `json:"longitude"`
+}
+
+// Paths of flood adverts heard in the "to" areas, with where each sender says it is. The caller keeps the
+// senders that sit on the "from" side and tallies the hops.
+func (q *Queries) ListAreaCarrierPaths(ctx context.Context, arg ListAreaCarrierPathsParams) ([]ListAreaCarrierPathsRow, error) {
+	rows, err := q.db.Query(ctx, listAreaCarrierPaths,
+		arg.ToIatas,
+		arg.Since,
+		arg.MaxRows,
+		arg.MaxPackets,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAreaCarrierPathsRow{}
+	for rows.Next() {
+		var i ListAreaCarrierPathsRow
+		if err := rows.Scan(
+			&i.PacketHash,
+			&i.HashSize,
+			&i.HopCount,
+			&i.PathBytes,
+			&i.SenderID,
+			&i.Latitude,
+			&i.Longitude,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAreaObserverPositions = `-- name: ListAreaObserverPositions :many
+SELECT o.last_iata AS iata, n.latitude, n.longitude
+FROM observers o JOIN nodes n ON n.public_key = o.public_key
+WHERE o.last_iata = ANY($1::bpchar[]) AND n.latitude IS NOT NULL AND n.longitude IS NOT NULL
+LIMIT $2
+`
+
+type ListAreaObserverPositionsParams struct {
+	Iatas   []string `json:"iatas"`
+	MaxRows int32    `json:"max_rows"`
+}
+
+type ListAreaObserverPositionsRow struct {
+	Iata      *string  `json:"iata"`
+	Latitude  *float64 `json:"latitude"`
+	Longitude *float64 `json:"longitude"`
+}
+
+// Where the observers last heard in the areas are, for an area with no position of its own.
+func (q *Queries) ListAreaObserverPositions(ctx context.Context, arg ListAreaObserverPositionsParams) ([]ListAreaObserverPositionsRow, error) {
+	rows, err := q.db.Query(ctx, listAreaObserverPositions, arg.Iatas, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAreaObserverPositionsRow{}
+	for rows.Next() {
+		var i ListAreaObserverPositionsRow
+		if err := rows.Scan(&i.Iata, &i.Latitude, &i.Longitude); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCarrierCandidates = `-- name: ListCarrierCandidates :many
+SELECT DISTINCT ON (n.id) n.id, n.name, s.prefix_4, n.latitude, n.longitude
+FROM node_short_ids s JOIN nodes n ON n.id = s.node_id
+WHERE s.iata = ANY($1::bpchar[]) AND s.prefix_1 = ANY($2::bytea[]) AND n.node_type <> 1
+ORDER BY n.id LIMIT $3
+`
+
+type ListCarrierCandidatesParams struct {
+	Iatas      []string `json:"iatas"`
+	FirstBytes [][]byte `json:"first_bytes"`
+	MaxRows    int32    `json:"max_rows"`
+}
+
+type ListCarrierCandidatesRow struct {
+	ID        uuid.UUID `json:"id"`
+	Name      *string   `json:"name"`
+	Prefix4   []byte    `json:"prefix_4"`
+	Latitude  *float64  `json:"latitude"`
+	Longitude *float64  `json:"longitude"`
+}
+
+// Relays known in the areas whose key starts with one of the bytes.
+func (q *Queries) ListCarrierCandidates(ctx context.Context, arg ListCarrierCandidatesParams) ([]ListCarrierCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listCarrierCandidates, arg.Iatas, arg.FirstBytes, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCarrierCandidatesRow{}
+	for rows.Next() {
+		var i ListCarrierCandidatesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Prefix4,
+			&i.Latitude,
+			&i.Longitude,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChannelCatalogues = `-- name: ListChannelCatalogues :many
 SELECT iata, url, payload, etag, checked_at, attempted_at, next_attempt, last_error FROM meshmapper_channel_catalogues ORDER BY iata, attempted_at
 `
@@ -3781,6 +4083,105 @@ func (q *Queries) ListChannelsAfter(ctx context.Context, arg ListChannelsAfterPa
 	return items, nil
 }
 
+const listCrossingObservations = `-- name: ListCrossingObservations :many
+SELECT o.packet_hash, o.iata, o.hash_size, o.hop_count, o.path_bytes, o.observer_id
+FROM packet_observations o
+WHERE o.packet_hash = ANY($1::bytea[]) AND o.iata::text = ANY($2::text[])
+  AND o.payload_type IS DISTINCT FROM 9
+LIMIT $3
+`
+
+type ListCrossingObservationsParams struct {
+	Hashes  [][]byte `json:"hashes"`
+	Iatas   []string `json:"iatas"`
+	MaxRows int32    `json:"max_rows"`
+}
+
+type ListCrossingObservationsRow struct {
+	PacketHash []byte    `json:"packet_hash"`
+	Iata       string    `json:"iata"`
+	HashSize   int16     `json:"hash_size"`
+	HopCount   int16     `json:"hop_count"`
+	PathBytes  []byte    `json:"path_bytes"`
+	ObserverID uuid.UUID `json:"observer_id"`
+}
+
+// What the two sides heard of those packets. A trace keeps SNR bytes in its path, not hop hashes.
+// The area is compared as text so the planner reads the rows by packet alone: with a plain
+// comparison it also walks the area's whole time index (millions of entries) to AND the two.
+func (q *Queries) ListCrossingObservations(ctx context.Context, arg ListCrossingObservationsParams) ([]ListCrossingObservationsRow, error) {
+	rows, err := q.db.Query(ctx, listCrossingObservations, arg.Hashes, arg.Iatas, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCrossingObservationsRow{}
+	for rows.Next() {
+		var i ListCrossingObservationsRow
+		if err := rows.Scan(
+			&i.PacketHash,
+			&i.Iata,
+			&i.HashSize,
+			&i.HopCount,
+			&i.PathBytes,
+			&i.ObserverID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCrossingPackets = `-- name: ListCrossingPackets :many
+SELECT ps.packet_hash FROM packet_sites ps
+WHERE ps.iata = ANY($1::bpchar[]) AND ps.route_type IN (0, 1)
+  AND ps.site_heard_at >= $2 AND ps.site_heard_at < $3
+GROUP BY ps.packet_hash
+HAVING bool_or(ps.iata = ANY($4::bpchar[])) AND bool_or(ps.iata = ANY($5::bpchar[]))
+ORDER BY max(ps.site_heard_at) DESC LIMIT $6
+`
+
+type ListCrossingPacketsParams struct {
+	Iatas   []string           `json:"iatas"`
+	Since   pgtype.Timestamptz `json:"since"`
+	Until   pgtype.Timestamptz `json:"until"`
+	SideA   []string           `json:"side_a"`
+	SideB   []string           `json:"side_b"`
+	MaxRows int32              `json:"max_rows"`
+}
+
+// Flood packets heard on both sides in the window, newest first.
+func (q *Queries) ListCrossingPackets(ctx context.Context, arg ListCrossingPacketsParams) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, listCrossingPackets,
+		arg.Iatas,
+		arg.Since,
+		arg.Until,
+		arg.SideA,
+		arg.SideB,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var packet_hash []byte
+		if err := rows.Scan(&packet_hash); err != nil {
+			return nil, err
+		}
+		items = append(items, packet_hash)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listHeardIATAs = `-- name: ListHeardIATAs :many
 SELECT DISTINCT last_iata::text AS iata FROM observers WHERE last_iata IS NOT NULL ORDER BY 1
 `
@@ -3798,6 +4199,36 @@ func (q *Queries) ListHeardIATAs(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		items = append(items, iata)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIATACentres = `-- name: ListIATACentres :many
+SELECT iata, approx_lat, approx_lng FROM iata_codes WHERE iata = ANY($1::bpchar[])
+`
+
+type ListIATACentresRow struct {
+	Iata      string   `json:"iata"`
+	ApproxLat *float64 `json:"approx_lat"`
+	ApproxLng *float64 `json:"approx_lng"`
+}
+
+func (q *Queries) ListIATACentres(ctx context.Context, iatas []string) ([]ListIATACentresRow, error) {
+	rows, err := q.db.Query(ctx, listIATACentres, iatas)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIATACentresRow{}
+	for rows.Next() {
+		var i ListIATACentresRow
+		if err := rows.Scan(&i.Iata, &i.ApproxLat, &i.ApproxLng); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -4903,6 +5334,51 @@ func (q *Queries) ListObserverBrokerNames(ctx context.Context) ([]string, error)
 			return nil, err
 		}
 		items = append(items, broker_name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listObserverPlaces = `-- name: ListObserverPlaces :many
+SELECT o.id, o.display_name, n.latitude, n.longitude,
+  COALESCE((SELECT (m.data->>'carpeater')::boolean FROM meshmapper_repeaters m
+     JOIN meshmapper_repeater_sources ms ON ms.source = m.source
+   WHERE m.public_key = o.public_key AND ms.checked_at IS NOT NULL
+   ORDER BY ms.checked_at DESC LIMIT 1), false)::boolean AS mobile
+FROM observers o LEFT JOIN nodes n ON n.public_key = o.public_key
+WHERE o.id = ANY($1::uuid[])
+`
+
+type ListObserverPlacesRow struct {
+	ID          uuid.UUID `json:"id"`
+	DisplayName *string   `json:"display_name"`
+	Latitude    *float64  `json:"latitude"`
+	Longitude   *float64  `json:"longitude"`
+	Mobile      bool      `json:"mobile"`
+}
+
+// An observer sits where the node with its key is; the catalogue says whether that node moves.
+func (q *Queries) ListObserverPlaces(ctx context.Context, ids []uuid.UUID) ([]ListObserverPlacesRow, error) {
+	rows, err := q.db.Query(ctx, listObserverPlaces, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListObserverPlacesRow{}
+	for rows.Next() {
+		var i ListObserverPlacesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.DisplayName,
+			&i.Latitude,
+			&i.Longitude,
+			&i.Mobile,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -6157,6 +6633,186 @@ func (q *Queries) ListPacketsWindowScoped(ctx context.Context, arg ListPacketsWi
 	return items, nil
 }
 
+const listPlacedIATACentres = `-- name: ListPlacedIATACentres :many
+SELECT iata, approx_lat, approx_lng FROM iata_codes WHERE approx_lat IS NOT NULL AND approx_lng IS NOT NULL
+`
+
+type ListPlacedIATACentresRow struct {
+	Iata      string   `json:"iata"`
+	ApproxLat *float64 `json:"approx_lat"`
+	ApproxLng *float64 `json:"approx_lng"`
+}
+
+func (q *Queries) ListPlacedIATACentres(ctx context.Context) ([]ListPlacedIATACentresRow, error) {
+	rows, err := q.db.Query(ctx, listPlacedIATACentres)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPlacedIATACentresRow{}
+	for rows.Next() {
+		var i ListPlacedIATACentresRow
+		if err := rows.Scan(&i.Iata, &i.ApproxLat, &i.ApproxLng); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReachObservations = `-- name: ListReachObservations :many
+SELECT o.packet_hash, o.iata, o.hash_size, o.hop_count, o.path_bytes, o.observer_id
+FROM packet_observations o
+WHERE o.packet_hash = ANY($1::bytea[]) AND o.hop_count >= 1 AND o.path_bytes IS NOT NULL
+  AND o.payload_type IS DISTINCT FROM 9
+  AND substring(o.path_bytes from 1 for o.hash_size) = ANY($2::bytea[])
+LIMIT $3
+`
+
+type ListReachObservationsParams struct {
+	Hashes    [][]byte `json:"hashes"`
+	FirstHops [][]byte `json:"first_hops"`
+	MaxRows   int32    `json:"max_rows"`
+}
+
+type ListReachObservationsRow struct {
+	PacketHash []byte    `json:"packet_hash"`
+	Iata       string    `json:"iata"`
+	HashSize   int16     `json:"hash_size"`
+	HopCount   int16     `json:"hop_count"`
+	PathBytes  []byte    `json:"path_bytes"`
+	ObserverID uuid.UUID `json:"observer_id"`
+}
+
+// Everywhere those packets were heard with that first hop.
+func (q *Queries) ListReachObservations(ctx context.Context, arg ListReachObservationsParams) ([]ListReachObservationsRow, error) {
+	rows, err := q.db.Query(ctx, listReachObservations, arg.Hashes, arg.FirstHops, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReachObservationsRow{}
+	for rows.Next() {
+		var i ListReachObservationsRow
+		if err := rows.Scan(
+			&i.PacketHash,
+			&i.Iata,
+			&i.HashSize,
+			&i.HopCount,
+			&i.PathBytes,
+			&i.ObserverID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReachPackets = `-- name: ListReachPackets :many
+SELECT o.packet_hash FROM packet_observations o
+JOIN packet_sites ps ON ps.packet_hash = o.packet_hash AND ps.iata = o.iata
+WHERE date_bin('1 hour', o.heard_at, TIMESTAMPTZ '2000-01-01 00:00:00+00') = ANY($1::timestamptz[])
+  AND substring(o.path_bytes from 1 for o.hash_size) = ANY($2::bytea[])
+  AND o.hop_count >= 1 AND o.path_bytes IS NOT NULL AND o.payload_type IS DISTINCT FROM 9
+  AND o.iata::text = ANY($3::text[])
+  AND ps.route_type IN (0, 1)
+GROUP BY o.packet_hash ORDER BY max(o.heard_at) DESC LIMIT $4
+`
+
+type ListReachPacketsParams struct {
+	Hours     []pgtype.Timestamptz `json:"hours"`
+	FirstHops [][]byte             `json:"first_hops"`
+	Iatas     []string             `json:"iatas"`
+	MaxRows   int32                `json:"max_rows"`
+}
+
+// Flood packets heard in the areas, in the given hours, whose first hop has one of the hashes,
+// newest first. Read through idx_observations_first_hop: the hours are the values of its first
+// column, and the area is compared as text so no other index is drawn in.
+func (q *Queries) ListReachPackets(ctx context.Context, arg ListReachPacketsParams) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, listReachPackets,
+		arg.Hours,
+		arg.FirstHops,
+		arg.Iatas,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var packet_hash []byte
+		if err := rows.Scan(&packet_hash); err != nil {
+			return nil, err
+		}
+		items = append(items, packet_hash)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReachRivals = `-- name: ListReachRivals :many
+SELECT DISTINCT ON (n.id) n.id, s.prefix_4, n.latitude, n.longitude
+FROM node_short_ids s JOIN nodes n ON n.id = s.node_id
+WHERE s.iata = ANY($1::bpchar[]) AND s.prefix_1 = $2::bytea AND n.node_type <> 1 AND n.id <> $3
+ORDER BY n.id LIMIT $4
+`
+
+type ListReachRivalsParams struct {
+	Iatas     []string  `json:"iatas"`
+	FirstByte []byte    `json:"first_byte"`
+	ID        uuid.UUID `json:"id"`
+	MaxRows   int32     `json:"max_rows"`
+}
+
+type ListReachRivalsRow struct {
+	ID        uuid.UUID `json:"id"`
+	Prefix4   []byte    `json:"prefix_4"`
+	Latitude  *float64  `json:"latitude"`
+	Longitude *float64  `json:"longitude"`
+}
+
+// Other relays known in the areas whose key starts with the same byte.
+func (q *Queries) ListReachRivals(ctx context.Context, arg ListReachRivalsParams) ([]ListReachRivalsRow, error) {
+	rows, err := q.db.Query(ctx, listReachRivals,
+		arg.Iatas,
+		arg.FirstByte,
+		arg.ID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReachRivalsRow{}
+	for rows.Next() {
+		var i ListReachRivalsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Prefix4,
+			&i.Latitude,
+			&i.Longitude,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRegionState = `-- name: ListRegionState :many
 SELECT r.slug, r.name, COALESCE(r.display_order, 0)::int AS display_order, r.imported, r.center_lat, r.center_lng,
     COALESCE(array_agg(ri.iata::text ORDER BY ri.iata) FILTER (WHERE ri.iata IS NOT NULL), '{}')::text[] AS iatas
@@ -6534,6 +7190,41 @@ func (q *Queries) ListZoneLists(ctx context.Context) ([]MeshmapperZoneList, erro
 			&i.NextAttempt,
 			&i.LastError,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const observerBrokerSignal = `-- name: ObserverBrokerSignal :many
+SELECT ob.broker_name, ob.last_rx_at, ob.last_signal_at
+FROM observers o
+JOIN observer_brokers ob ON ob.observer_id = o.id
+WHERE o.public_key = $1
+ORDER BY ob.broker_name
+`
+
+type ObserverBrokerSignalRow struct {
+	BrokerName   string             `json:"broker_name"`
+	LastRxAt     pgtype.Timestamptz `json:"last_rx_at"`
+	LastSignalAt pgtype.Timestamptz `json:"last_signal_at"`
+}
+
+// Per broker, when it last delivered a packet the observer received and one that carried signal.
+func (q *Queries) ObserverBrokerSignal(ctx context.Context, publicKey []byte) ([]ObserverBrokerSignalRow, error) {
+	rows, err := q.db.Query(ctx, observerBrokerSignal, publicKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ObserverBrokerSignalRow{}
+	for rows.Next() {
+		var i ObserverBrokerSignalRow
+		if err := rows.Scan(&i.BrokerName, &i.LastRxAt, &i.LastSignalAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -7803,12 +8494,16 @@ func (q *Queries) TouchChannelHashOnly(ctx context.Context, arg TouchChannelHash
 const touchObserverBrokers = `-- name: TouchObserverBrokers :exec
 UPDATE observer_brokers ob SET
   last_seen      = GREATEST(ob.last_seen, v.seen),
-  last_packet_at = GREATEST(ob.last_packet_at, v.packet)
+  last_packet_at = GREATEST(ob.last_packet_at, v.packet),
+  last_rx_at     = GREATEST(ob.last_rx_at, v.rx),
+  last_signal_at = GREATEST(ob.last_signal_at, v.signal)
 FROM (
   SELECT unnest($1::uuid[]) AS observer_id,
          unnest($2::text[]) AS broker_name,
          unnest($3::timestamptz[]) AS seen,
-         unnest($4::timestamptz[]) AS packet
+         unnest($4::timestamptz[]) AS packet,
+         unnest($5::timestamptz[]) AS rx,
+         unnest($6::timestamptz[]) AS signal
 ) v
 WHERE ob.observer_id = v.observer_id AND ob.broker_name = v.broker_name
 `
@@ -7818,6 +8513,8 @@ type TouchObserverBrokersParams struct {
 	Column2 []string             `json:"column_2"`
 	Column3 []pgtype.Timestamptz `json:"column_3"`
 	Column4 []pgtype.Timestamptz `json:"column_4"`
+	Column5 []pgtype.Timestamptz `json:"column_5"`
+	Column6 []pgtype.Timestamptz `json:"column_6"`
 }
 
 func (q *Queries) TouchObserverBrokers(ctx context.Context, arg TouchObserverBrokersParams) error {
@@ -7826,6 +8523,8 @@ func (q *Queries) TouchObserverBrokers(ctx context.Context, arg TouchObserverBro
 		arg.Column2,
 		arg.Column3,
 		arg.Column4,
+		arg.Column5,
+		arg.Column6,
 	)
 	return err
 }
@@ -8446,24 +9145,38 @@ func (q *Queries) UpsertObserver(ctx context.Context, arg UpsertObserverParams) 
 
 const upsertObserverBroker = `-- name: UpsertObserverBroker :exec
 
-INSERT INTO observer_brokers (observer_id, broker_name, last_seen, last_packet_at)
-VALUES ($1, $2, NOW(), CASE WHEN $3::boolean THEN NOW() END)
+INSERT INTO observer_brokers (observer_id, broker_name, last_seen, last_packet_at, last_rx_at, last_signal_at)
+VALUES ($1, $2, NOW(), CASE WHEN $3::boolean THEN NOW() END,
+        CASE WHEN $4::boolean THEN NOW() END, CASE WHEN $5::boolean THEN NOW() END)
 ON CONFLICT (observer_id, broker_name) DO UPDATE SET
   last_seen = NOW(),
-  last_packet_at = COALESCE(EXCLUDED.last_packet_at, observer_brokers.last_packet_at)
+  last_packet_at = COALESCE(EXCLUDED.last_packet_at, observer_brokers.last_packet_at),
+  -- GREATEST skips NULL and keeps a newer stored time when a delayed write lands late.
+  last_rx_at = GREATEST(observer_brokers.last_rx_at, EXCLUDED.last_rx_at),
+  last_signal_at = GREATEST(observer_brokers.last_signal_at, EXCLUDED.last_signal_at)
 `
 
 type UpsertObserverBrokerParams struct {
 	ObserverID uuid.UUID `json:"observer_id"`
 	BrokerName string    `json:"broker_name"`
 	IsPacket   bool      `json:"is_packet"`
+	IsReceived bool      `json:"is_received"`
+	HasSignal  bool      `json:"has_signal"`
 }
 
 // ============================================================
 // OBSERVER BROKERS
 // ============================================================
+// last_rx_at is the newest packet the observer received through the broker, last_signal_at the newest of those
+// that carried RSSI or SNR.
 func (q *Queries) UpsertObserverBroker(ctx context.Context, arg UpsertObserverBrokerParams) error {
-	_, err := q.db.Exec(ctx, upsertObserverBroker, arg.ObserverID, arg.BrokerName, arg.IsPacket)
+	_, err := q.db.Exec(ctx, upsertObserverBroker,
+		arg.ObserverID,
+		arg.BrokerName,
+		arg.IsPacket,
+		arg.IsReceived,
+		arg.HasSignal,
+	)
 	return err
 }
 

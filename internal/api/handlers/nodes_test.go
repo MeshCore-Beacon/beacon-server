@@ -853,3 +853,41 @@ func TestListNodes_InvalidPoller(t *testing.T) {
 		t.Errorf("body = %s", w.Body.String())
 	}
 }
+
+func TestGetNodeReach(t *testing.T) {
+	id := uuid.New()
+	var got api.NodeReachQuery
+	answer, fail := &api.NodeReach{Areas: []api.NodeReachArea{}}, error(nil)
+	r := chi.NewRouter()
+	r.Get("/nodes/{nodeId}/reach", getNodeReach(stubReader{
+		getNodeReach: func(_ context.Context, q api.NodeReachQuery) (*api.NodeReach, error) {
+			got = q
+			return answer, fail
+		},
+	}))
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		return w
+	}
+	base := "/nodes/" + id.String() + "/reach"
+	if w := get(base); w.Code != http.StatusOK || got.NodeID != id || got.Hours != 24 || got.MaxHops != 0 || !strings.Contains(w.Body.String(), `"areas":[]`) {
+		t.Fatalf("%d %+v %s", w.Code, got, w.Body.String())
+	}
+	if get(base + "?hours=72&maxHops=3"); got.Hours != 72 || got.MaxHops != 3 {
+		t.Errorf("%+v", got)
+	}
+	for _, bad := range []string{"/nodes/nope/reach", base + "?hours=0", base + "?hours=73", base + "?hours=x", base + "?maxHops=0", base + "?maxHops=64"} {
+		if w := get(bad); w.Code != http.StatusBadRequest {
+			t.Errorf("%q: %d", bad, w.Code)
+		}
+	}
+	fail = api.ErrNodeWithoutPosition
+	if w := get(base); w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("no position: %d", w.Code)
+	}
+	answer, fail = nil, nil
+	if w := get(base); w.Code != http.StatusNotFound {
+		t.Errorf("unknown node: %d", w.Code)
+	}
+}

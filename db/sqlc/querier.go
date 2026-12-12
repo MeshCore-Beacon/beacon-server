@@ -209,6 +209,10 @@ type Querier interface {
 	// The site of every group-text observation in (after_id, through_id] whose packet has a message.
 	// An untyped observation is checked too: older rows may have no payload type.
 	FillChannelMessageIATAsByObservations(ctx context.Context, arg FillChannelMessageIATAsByObservationsParams) (int64, error)
+	// Gives a stored observation the rssi and snr it lacks from another broker's copy of the same hearing (same
+	// path); some brokers strip them. A stored value is never replaced. Run after the insert reported a duplicate,
+	// as its own statement, so it sees a row a racing copy has just committed. No row: nothing was missing.
+	FillObservationSignal(ctx context.Context, arg FillObservationSignalParams) (FillObservationSignalRow, error)
 	// The audit's fill: each (packet, site) of the observations in (after_id, through_id], at its latest hearing there
 	// among all of the packet's observations, so a pair heard again in a later slice comes back at that hearing.
 	FillPacketSitesAudit(ctx context.Context, arg FillPacketSitesAuditParams) (int64, error)
@@ -316,6 +320,7 @@ type Querier interface {
 	GetRadioPresets(ctx context.Context, arg GetRadioPresetsParams) ([]MvRadioPreset, error)
 	// The newest packet time retention has deleted; observations heard after it plus 30 minutes are all still stored.
 	GetRawDeletedBefore(ctx context.Context) (pgtype.Timestamptz, error)
+	GetReachNode(ctx context.Context, id uuid.UUID) (GetReachNodeRow, error)
 	GetRegion(ctx context.Context, id int32) (GetRegionRow, error)
 	GetRegionBySlug(ctx context.Context, slug string) (GetRegionBySlugRow, error)
 	GetRegionIATAs(ctx context.Context, regionID int32) ([]string, error)
@@ -454,6 +459,15 @@ type Querier interface {
 	ListAllChannelMessagesPlainScoped(ctx context.Context, arg ListAllChannelMessagesPlainScopedParams) ([]ListAllChannelMessagesPlainScopedRow, error)
 	// Every channel with since, optionally by scope (no sites): a walk by id.
 	ListAllChannelMessagesSince(ctx context.Context, arg ListAllChannelMessagesSinceParams) ([]ListAllChannelMessagesSinceRow, error)
+	// Every node known in the areas, with the start of its key.
+	ListAreaCandidates(ctx context.Context, arg ListAreaCandidatesParams) ([]ListAreaCandidatesRow, error)
+	// Paths of flood adverts heard in the "to" areas, with where each sender says it is. The caller keeps the
+	// senders that sit on the "from" side and tallies the hops.
+	ListAreaCarrierPaths(ctx context.Context, arg ListAreaCarrierPathsParams) ([]ListAreaCarrierPathsRow, error)
+	// Where the observers last heard in the areas are, for an area with no position of its own.
+	ListAreaObserverPositions(ctx context.Context, arg ListAreaObserverPositionsParams) ([]ListAreaObserverPositionsRow, error)
+	// Relays known in the areas whose key starts with one of the bytes.
+	ListCarrierCandidates(ctx context.Context, arg ListCarrierCandidatesParams) ([]ListCarrierCandidatesRow, error)
 	ListChannelCatalogues(ctx context.Context) ([]MeshmapperChannelCatalogue, error)
 	// Every channel key and its id, preloaded at boot for the ingest write-through.
 	ListChannelIDs(ctx context.Context) ([]ListChannelIDsRow, error)
@@ -489,6 +503,12 @@ type Querier interface {
 	// Keep the non-null tuple boundary separate from the legacy optional cursor so
 	// generic prepared plans see a plain row comparison on (last_seen, id).
 	ListChannelsAfter(ctx context.Context, arg ListChannelsAfterParams) ([]Channel, error)
+	// What the two sides heard of those packets. A trace keeps SNR bytes in its path, not hop hashes.
+	// The area is compared as text so the planner reads the rows by packet alone: with a plain
+	// comparison it also walks the area's whole time index (millions of entries) to AND the two.
+	ListCrossingObservations(ctx context.Context, arg ListCrossingObservationsParams) ([]ListCrossingObservationsRow, error)
+	// Flood packets heard on both sides in the window, newest first.
+	ListCrossingPackets(ctx context.Context, arg ListCrossingPacketsParams) ([][]byte, error)
 	// Only complete hours whose raw rows are still intact can be re-rolled. Queued missing hours
 	// wait: their first roll consumes the entry only if the entry predates its snapshot.
 	ListDirtyRollupHours(ctx context.Context, limit int32) ([]pgtype.Timestamptz, error)
@@ -496,6 +516,7 @@ type Querier interface {
 	// newest reading it delivered for the target. An observer without a row is left out.
 	ListForeignReporters(ctx context.Context, arg ListForeignReportersParams) ([]ListForeignReportersRow, error)
 	ListHeardIATAs(ctx context.Context) ([]string, error)
+	ListIATACentres(ctx context.Context, iatas []string) ([]ListIATACentresRow, error)
 	ListIATAs(ctx context.Context) ([]IataCode, error)
 	// iata as a range keeps it in the pathkeys, so only idx_known_routes_iata_keyset returns rows in
 	// order; with = a generic plan may walk the global keyset. No cursor: NULL ts and id 0.
@@ -544,6 +565,8 @@ type Querier interface {
 	// $13..$18 are the ingest process's live counts (obscount): for an hour from $13 on, the whole
 	// minutes before $14 come from the counts and only [$14, slice end) is read raw.
 	ListObserverDirectory(ctx context.Context, arg ListObserverDirectoryParams) (string, error)
+	// An observer sits where the node with its key is; the catalogue says whether that node moves.
+	ListObserverPlaces(ctx context.Context, ids []uuid.UUID) ([]ListObserverPlacesRow, error)
 	// Every target the observer's own claim names or it holds an assignment for: what leaving the elections touches.
 	ListObserverPollingTargets(ctx context.Context, observerPublicKey []byte) ([][]byte, error)
 	// The observer's requested assignments to other targets that are still requested, with the age of each target's
@@ -623,14 +646,24 @@ type Querier interface {
 	ListPacketsWindow(ctx context.Context, arg ListPacketsWindowParams) ([]ListPacketsWindowRow, error)
 	// ListPacketsWindow with branch 1 run once per named scope and branch 2 limited to those scopes.
 	ListPacketsWindowScoped(ctx context.Context, arg ListPacketsWindowScopedParams) ([]ListPacketsWindowScopedRow, error)
+	ListPlacedIATACentres(ctx context.Context) ([]ListPlacedIATACentresRow, error)
 	ListPollingAdminStops(ctx context.Context) ([]PollingAdminStop, error)
-	// Evidence: zero-hop adverts of the target this observer heard since $3, with missing signal (0/0) left out. mean_snr is 0 when n is 0.
+	// Evidence: zero-hop adverts of the target this observer heard since $3, old 0/0 signal rows left out. n counts
+	// every hearing, snr_n those with an SNR (a broker can strip it); mean_snr is 0 when snr_n is 0.
 	ListPollingCandidates(ctx context.Context, arg ListPollingCandidatesParams) ([]ListPollingCandidatesRow, error)
 	ListPollingObservers(ctx context.Context) ([]PollingObserver, error)
 	// A target with only expired claims is still listed while it has assignment rows, so the caller can clear them. A
 	// requested target is always listed, so its requests move between waiting and active. An observer that sent status
 	// since status_after is never polled, so a claim alone does not list one; leftover assignments still do, to clear them.
 	ListPollingTargets(ctx context.Context, arg ListPollingTargetsParams) ([][]byte, error)
+	// Everywhere those packets were heard with that first hop.
+	ListReachObservations(ctx context.Context, arg ListReachObservationsParams) ([]ListReachObservationsRow, error)
+	// Flood packets heard in the areas, in the given hours, whose first hop has one of the hashes,
+	// newest first. Read through idx_observations_first_hop: the hours are the values of its first
+	// column, and the area is compared as text so no other index is drawn in.
+	ListReachPackets(ctx context.Context, arg ListReachPacketsParams) ([][]byte, error)
+	// Other relays known in the areas whose key starts with the same byte.
+	ListReachRivals(ctx context.Context, arg ListReachRivalsParams) ([]ListReachRivalsRow, error)
 	// Every region with its members, for reconciling imported MeshMapper groups.
 	ListRegionState(ctx context.Context) ([]ListRegionStateRow, error)
 	// ============================================================
@@ -640,7 +673,7 @@ type Querier interface {
 	ListRegions(ctx context.Context) ([]ListRegionsRow, error)
 	ListRepeaterSources(ctx context.Context) ([]MeshmapperRepeaterSource, error)
 	// Observers that could take a requested target: a live claim that accepts requests and zero-hop advert evidence for
-	// the target since first_heard_at (missing signal 0/0 left out). They need not name the target in their claim: a
+	// the target since first_heard_at (old 0/0 signal rows left out; a hearing without SNR counts). They need not name the target in their claim: a
 	// device learns of a requested target from the owners answer. held counts the requested targets the claim names;
 	// seats_elsewhere counts this observer's requested assignments to other still-requested targets whose oldest request
 	// is older than this target's, so seats go to the oldest requests first.
@@ -737,7 +770,7 @@ type Querier interface {
 	// been handed, for a request still in use, that its claim does not name yet.
 	// Targets come assigned ones first by rank. rank is NULL when the observer holds no assignment for the target.
 	// Evidence is the assignment's, frozen at the election. latest_reading_at is the newest reading this observer
-	// delivered for the target, trusted or not, with its reply rssi and whether it was signed. name is '' when the target has no node row or name.
+	// delivered for the target, trusted or not, with its reply rssi, whether it was signed and what it said of requested. name is '' when the target has no node row or name.
 	NodePoller(ctx context.Context, arg NodePollerParams) ([]NodePollerRow, error)
 	// Assigned observers of one target by rank. An assignment whose observer has no row is left out.
 	NodePollingAssignments(ctx context.Context, targetPublicKey []byte) ([]NodePollingAssignmentsRow, error)
@@ -747,6 +780,8 @@ type Querier interface {
 	// The id that bounds the newest n observations at or below through_id from below: (id, through_id] holds exactly n
 	// of them. 0 when fewer than n + 1 remain.
 	ObservationIDBelow(ctx context.Context, arg ObservationIDBelowParams) (int64, error)
+	// Per broker, when it last delivered a packet the observer received and one that carried signal.
+	ObserverBrokerSignal(ctx context.Context, publicKey []byte) ([]ObserverBrokerSignalRow, error)
 	// The claims the observer has stored: at most one of its own and one foreign, normally one in all. Read under
 	// LockPollingSeats to decide whether a new claim may replace them.
 	ObserverClaimRows(ctx context.Context, observerPublicKey []byte) ([]ObserverClaimRowsRow, error)
@@ -1025,6 +1060,8 @@ type Querier interface {
 	// ============================================================
 	// OBSERVER BROKERS
 	// ============================================================
+	// last_rx_at is the newest packet the observer received through the broker, last_signal_at the newest of those
+	// that carried RSSI or SNR.
 	UpsertObserverBroker(ctx context.Context, arg UpsertObserverBrokerParams) error
 	UpsertObserverScope(ctx context.Context, arg UpsertObserverScopeParams) error
 	// ============================================================

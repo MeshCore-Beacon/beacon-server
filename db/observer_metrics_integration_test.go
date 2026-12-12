@@ -5,6 +5,7 @@ package db
 import (
 	"encoding/json"
 	sqlc "github.com/MeshCore-Beacon/beacon-server/db/sqlc"
+	"github.com/MeshCore-Beacon/beacon-server/internal/ingest"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"testing"
@@ -111,6 +112,7 @@ func TestObserverActivityRollupBacklogPostgres(t *testing.T) {
 func TestObserverMetricsPostgres(t *testing.T) {
 	ctx, tx := retentionTx(t)
 	applyBaseline(t, ctx, tx)
+	applyMigrationsTx(t, ctx, tx, "100_observer_broker_signal.sql")
 	if _, err := tx.Exec(ctx, `
  INSERT INTO observers (id,public_key) VALUES ('00000000-0000-0000-0000-000000000001','\x01');
  INSERT INTO packets(packet_hash,payload_type,payload_version,route_type,raw_payload,raw_header,last_heard_at,first_heard_at) SELECT int4send(i),4,0,1,'\x00','\x00',NOW()-interval '5 days',NOW()-interval '5 days' FROM generate_series(1,3) i;
@@ -155,7 +157,7 @@ func TestObserverMetricsPostgres(t *testing.T) {
 	if raw.Summary.RecordedPackets != 1 || raw.Summary.LastCompleteHour != 1 || raw.Summary.LatestRecordedAt == nil || raw.PayloadTypes[0].PayloadType != -1 {
 		t.Fatalf("raw/duplicate: %+v", raw)
 	}
-	if err := store.UpsertObserverBroker(ctx, id, "one", false); err != nil {
+	if err := store.UpsertObserverBroker(ctx, id, "one", ingest.BrokerSeen); err != nil {
 		t.Fatal(err)
 	}
 	var packet pgtype.Timestamptz
@@ -163,10 +165,10 @@ func TestObserverMetricsPostgres(t *testing.T) {
 	if packet.Valid {
 		t.Fatal("status created a packet timestamp")
 	}
-	if err := store.UpsertObserverBroker(ctx, id, "one", true); err != nil {
+	if err := store.UpsertObserverBroker(ctx, id, "one", ingest.BrokerPacket); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.TouchObserverBrokers(ctx, []uuid.UUID{id}, []string{"one"}, []time.Time{until.Add(time.Hour)}, []time.Time{{}}); err != nil {
+	if err := store.TouchObserverBrokers(ctx, []uuid.UUID{id}, []string{"one"}, []time.Time{until.Add(time.Hour)}, []time.Time{{}}, []time.Time{{}}, []time.Time{{}}); err != nil {
 		t.Fatal(err)
 	}
 	tx.QueryRow(ctx, "SELECT last_packet_at FROM observer_brokers").Scan(&packet)

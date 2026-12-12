@@ -777,6 +777,8 @@ func main() {
 	if usersService != nil {
 		usersAdmin = maintStore
 	}
+	// Load already validated the section, so this cannot fail.
+	resolvedMCP, _ := cfg.MCP.Resolve()
 	r := router.New(h, reader, []*ingest.Worker{broker1, broker2}, router.Options{
 		MaxConnsPerIP:        resolved.MaxConnsPerIP,
 		MaxConnectsPerMinute: resolved.MaxConnectsPerMinute,
@@ -807,6 +809,7 @@ func main() {
 		Accounts: accountsSvc, AuthOptions: authOptions, MeMounts: meMounts, TelemetryRequests: requestsSvc != nil,
 		Guards:        guard,
 		APIPlanLayout: string(layout),
+		MCP:           resolvedMCP, MCPWebURL: config.EnvPublicHosts().WebURL(),
 	})
 
 	srv := newHTTPServer(addr, r)

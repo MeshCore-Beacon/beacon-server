@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"math/big"
 	"regexp"
 	"sort"
 	"strconv"
@@ -20,12 +21,24 @@ import (
 // ErrReadingSignature marks a reading message whose signature is present and does not check out.
 var ErrReadingSignature = errors.New("readings: signature does not check out")
 
-const readingSigPrefix = "corescope-reading/v1"
+const (
+	readingSigPrefix   = "corescope-reading/v2"
+	readingSigPrefixV1 = "corescope-reading/v1"
+	maxSigNumberLen    = 32
+)
+
+// What a login can be granted, and what a reading's login presented.
+var (
+	signedAccess      = map[string]bool{"guest": true, "read_only": true, "read_write": true}
+	signedReadingKeys = map[string]bool{"own": true, "password": true}
+)
 
 var (
 	sigIntRe  = regexp.MustCompile(`^(0|-?[1-9][0-9]*)$`)
 	sigTimeRe = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}\+00:00$`)
 	sigHexRe  = regexp.MustCompile(`^([0-9a-fA-F]{2})*$`)
+	// A scaled number: short, and with a small exponent, so reading it exactly stays cheap.
+	sigDecRe = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]{1,2})?$`)
 )
 
 // The status fields a signed reading may carry.
@@ -36,27 +49,37 @@ var signedStatNames = map[string]bool{
 	"recv_errors": true, "err_events": true,
 }
 
-// checkReadingSignature reports whether a reading message is signed. One without "sig" is not, and is handled as
-// before. One with it must hold exactly one reading and verify against the observer's key over
+// checkReadingSignature reports whether a reading message is signed, and what it says of requested: nil when it is
+// unsigned or signed by firmware older than the flag. One without "sig" is not signed, and is handled as before. One with it must hold exactly one reading and verify against the observer's key over
 //
-//	corescope-reading/v1|v|origin_id|timestamp|node_id|method|sampled_at|battery_mv|temperature_c x10|snr x10|
-//	  rssi|reply_hops|tag|packet_hash|lpp|stats
+//	corescope-reading/v2|v|origin_id|timestamp|node_id|method|sampled_at|battery_mv|temperature_c x10|snr x10|
+//	  rssi|reply_hops|tag|packet_hash|lpp|stats|requested|poll_key|access|key
 //
 // built from the fields as sent: ids and hex in lowercase, an absent field as the empty string, numbers as
-// integers, and stats as name=value sorted by name with last_snr x100. The shapes are checked first, so no field
-// can carry a separator and the line reads one way only.
-func checkReadingSignature(raw []byte, observer []byte) (bool, error) {
+// integers, stats as name=value sorted by name with last_snr x100, and requested as 1 or 0. The shapes are checked
+// first, so no field can carry a separator and the line reads one way only.
+// Poll firmware before 2026-12-03 signs corescope-reading/v1, which ends at requested (1 or empty), and before
+// 2026-12-01 without that part. Those are tried only for a reading with no poll_key, access, key or requested
+// false, so none of them can be added to an old reading unsigned.
+func checkReadingSignature(raw []byte, observer []byte) (bool, *bool, error) {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(raw, &top) != nil {
-		return false, nil // not an object: the ordinary parse reports it
+		return false, nil, nil // not an object: the ordinary parse reports it
 	}
 	if _, has := top["sig"]; !has {
-		return false, nil
+		return false, nil, nil
 	}
+	bad := func() (bool, *bool, error) { return false, nil, ErrReadingSignature }
 	if hasDuplicateKeys(raw) {
-		return false, ErrReadingSignature
+		return bad()
 	}
-	bad := func() (bool, error) { return false, ErrReadingSignature }
+	// A reading is not also a claim or a key binding.
+	if _, has := top["nodes"]; has {
+		return bad()
+	}
+	if _, has := top["poll_key_sig"]; has {
+		return bad()
+	}
 	sigHex, ok := sigString(top["sig"])
 	sig, err := hex.DecodeString(sigHex)
 	if !ok || err != nil || len(sig) != ed25519.SignatureSize {
@@ -76,16 +99,20 @@ func checkReadingSignature(raw []byte, observer []byte) (bool, error) {
 	nodeID, ok1 := sigString(r["node_id"])
 	method, ok2 := sigString(r["method"])
 	sampled, ok3 := sigString(r["sampled_at"])
-	hops := string(r["reply_hops"])
+	// A poller that cannot see the hop count leaves reply_hops out.
+	hops, hasHops := "", false
+	if rawHops, has := r["reply_hops"]; has {
+		hops, hasHops = string(rawHops), true
+	}
 	if !ok1 || !ok2 || !ok3 || len(nodeID) != 64 || !sigHexRe.MatchString(nodeID) || (method != "status" && method != "telemetry") ||
-		!sigTimeRe.MatchString(sampled) || !sigIntRe.MatchString(hops) || strings.HasPrefix(hops, "-") {
+		!sigTimeRe.MatchString(sampled) || (hasHops && (!sigIntRe.MatchString(hops) || strings.HasPrefix(hops, "-"))) {
 		return bad()
 	}
-	parts := []string{readingSigPrefix, v, strings.ToLower(originID), stamp, strings.ToLower(nodeID), method, sampled}
+	parts := []string{"", v, strings.ToLower(originID), stamp, strings.ToLower(nodeID), method, sampled}
 	// battery_mv, then the two scaled numbers, then rssi.
 	for _, f := range []struct {
 		key   string
-		scale float64
+		scale int64
 	}{{"battery_mv", 0}, {"temperature_c", 10}, {"snr", 10}, {"rssi", 0}} {
 		s, ok := sigNumber(r, f.key, f.scale)
 		if !ok {
@@ -129,7 +156,7 @@ func checkReadingSignature(raw []byte, observer []byte) (bool, error) {
 		sort.Strings(names)
 		pairs := make([]string, 0, len(names))
 		for _, name := range names {
-			scale := 0.0
+			scale := int64(0)
 			if name == "last_snr" {
 				scale = 100
 			}
@@ -142,10 +169,67 @@ func checkReadingSignature(raw []byte, observer []byte) (bool, error) {
 		stats = strings.Join(pairs, ",")
 	}
 	parts = append(parts, stats)
-	if !ed25519.Verify(ed25519.PublicKey(observer), []byte(strings.Join(parts, "|")), sig) {
+	// requested is 1, 0 or absent. Before v2 it was 1 or absent.
+	requested := ""
+	if rawReq, has := r["requested"]; has {
+		switch string(rawReq) {
+		case "true":
+			requested = "1"
+		case "false":
+			requested = "0"
+		default:
+			return bad()
+		}
+	}
+	pollKey, hasPollKey := "", false
+	if rawKey, has := r["poll_key"]; has {
+		if pollKey, ok = sigString(rawKey); !ok || len(pollKey) != 64 || !sigHexRe.MatchString(pollKey) {
+			return bad()
+		}
+		hasPollKey = true
+	}
+	rawAccess, hasAccess := r["access"]
+	rawKeyMode, hasKeyMode := r["key"]
+	access, keyMode := "", ""
+	if hasAccess != hasKeyMode {
 		return bad()
 	}
-	return true, nil
+	if hasAccess {
+		var ok1, ok2 bool
+		access, ok1 = sigString(rawAccess)
+		keyMode, ok2 = sigString(rawKeyMode)
+		if !ok1 || !ok2 || !signedAccess[access] || !signedReadingKeys[keyMode] {
+			return bad()
+		}
+	}
+	key := ed25519.PublicKey(observer)
+	line := func(prefix string, more ...string) []byte {
+		parts[0] = prefix
+		return []byte(strings.Join(append(parts[:len(parts):len(parts)], more...), "|"))
+	}
+	said := func() *bool {
+		if requested == "" {
+			return nil
+		}
+		b := requested == "1"
+		return &b
+	}
+	if ed25519.Verify(key, line(readingSigPrefix, requested, strings.ToLower(pollKey), access, keyMode), sig) {
+		return true, said(), nil
+	}
+	if requested == "0" || hasPollKey || hasAccess {
+		return bad()
+	}
+	// v1 writes an own target as an empty part, so a reading that verifies here does say.
+	if ed25519.Verify(key, line(readingSigPrefixV1, requested), sig) {
+		own := requested == "1"
+		return true, &own, nil
+	}
+	// The line of the earliest poll firmware, which has no requested part.
+	if requested == "" && ed25519.Verify(key, line(readingSigPrefixV1), sig) {
+		return true, nil, nil
+	}
+	return bad()
 }
 
 // sigString reads a JSON string; null and anything else is not one.
@@ -162,8 +246,8 @@ func sigString(raw json.RawMessage) (string, bool) {
 
 // sigNumber is how a number enters a signed line: "" when the key is absent; an integer as sent when scale is 0;
 // otherwise the value times scale, which must come out whole, since anything finer could be moved inside one
-// rounding step without breaking the signature.
-func sigNumber(obj map[string]json.RawMessage, key string, scale float64) (string, bool) {
+// rounding step without breaking the signature. That is judged on the number as written, not on its float.
+func sigNumber(obj map[string]json.RawMessage, key string, scale int64) (string, bool) {
 	raw, has := obj[key]
 	if !has {
 		return "", true
@@ -172,19 +256,21 @@ func sigNumber(obj map[string]json.RawMessage, key string, scale float64) (strin
 	if scale == 0 {
 		return tok, sigIntRe.MatchString(tok)
 	}
-	if len(tok) == 0 || tok[0] == '"' || tok == "null" || tok == "true" || tok == "false" {
+	if len(tok) > maxSigNumberLen || !sigDecRe.MatchString(tok) {
 		return "", false
 	}
 	f, err := strconv.ParseFloat(tok, 64)
 	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || math.Abs(f) > 1e9 {
 		return "", false
 	}
-	scaled := f * scale
-	whole := math.RoundToEven(scaled)
-	if math.Abs(scaled-whole) > 1e-6 {
+	scaled, ok := new(big.Rat).SetString(tok)
+	if !ok {
 		return "", false
 	}
-	return strconv.FormatInt(int64(whole), 10), true
+	if scaled.Mul(scaled, big.NewRat(scale, 1)); !scaled.IsInt() {
+		return "", false
+	}
+	return scaled.Num().String(), true
 }
 
 // hasDuplicateKeys reports whether any object in the JSON text names a key twice, or one that is not plain

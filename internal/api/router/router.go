@@ -20,6 +20,7 @@ import (
 	"github.com/MeshCore-Beacon/beacon-server/internal/guards"
 	"github.com/MeshCore-Beacon/beacon-server/internal/hub"
 	"github.com/MeshCore-Beacon/beacon-server/internal/ingest"
+	"github.com/MeshCore-Beacon/beacon-server/internal/mcp"
 	"github.com/MeshCore-Beacon/beacon-server/internal/ws"
 	"github.com/MeshCore-Beacon/beacon-server/internal/wsticket"
 	httpSwagger "github.com/swaggo/http-swagger"
@@ -174,19 +175,7 @@ func New(h *hub.Hub, reader api.Reader, workers []*ingest.Worker, opts Options) 
 			if opts.Guards != nil {
 				r.Use(guards.Middleware(opts.Guards))
 			}
-			r.Mount("/packets", handlers.PacketsRouter(reader))
-			r.Mount("/nodes", handlers.NodesRouter(reader, opts.PollingEnabled))
-			r.Mount("/brokers", handlers.BrokersRouter(workers, reader))
-			r.Mount("/observers", handlers.ObserversRouter(reader))
-			r.Mount("/channels", handlers.ChannelsRouter(reader))
-			r.Mount("/messages", handlers.MessagesRouter(reader))
-			r.Mount("/iatas", handlers.IATAsRouter(reader))
-			r.Mount("/regions", handlers.RegionsRouter(reader))
-			r.Mount("/routes", handlers.RoutesRouter(reader))
-			r.Mount("/scopes", handlers.ScopesRouter(reader, opts.Scopes))
-			r.Mount("/stats", handlers.StatsRouter(reader, handlers.StatsOptions{Scopes: opts.Scopes, SeriesWindow: opts.RollupRetention}))
-			r.Mount("/traces", handlers.TracesRouter(reader))
-			r.Mount("/info", handlers.InfoRouter(info))
+			mountPublicReads(r, reader, workers, opts, info)
 			r.Mount("/ws-ticket", handlers.WSTicketRouter(tickets))
 			r.Mount("/auth", handlers.AuthRouter(opts.Accounts, opts.AuthOptions))
 			r.Mount("/me", handlers.MeRouter(opts.Accounts, opts.AuthOptions, opts.MeMounts...))
@@ -196,5 +185,44 @@ func New(h *hub.Hub, reader api.Reader, workers []*ingest.Worker, opts Options) 
 		r.Mount("/admin", mw.BearerAuth(opts.Auth.APIKey, handlers.AdminRouter(runtimeConfig, opts.AdminRoutes)))
 	})
 
+	if opts.MCP.Enabled {
+		r.Handle("/mcp", mcp.New(mcp.Options{
+			Config: opts.MCP, Reads: publicReads(reader, workers, opts, info), Hub: h,
+			ServerVersion: opts.ServerVersion, WebURL: opts.MCPWebURL,
+		}))
+	}
+
+	return r
+}
+
+// mountPublicReads mounts the read-only routes anyone may call. MCP dispatches to the same set, so a
+// route added here must also be classified in mcp.Catalog (TestPublicReadsAreClassified).
+func mountPublicReads(r chi.Router, reader api.Reader, workers []*ingest.Worker, opts Options, info api.Info) {
+	r.Mount("/packets", handlers.PacketsRouter(reader))
+	r.Mount("/nodes", handlers.NodesRouter(reader, opts.PollingEnabled))
+	r.Mount("/brokers", handlers.BrokersRouter(workers, reader))
+	r.Mount("/observers", handlers.ObserversRouter(reader))
+	r.Mount("/channels", handlers.ChannelsRouter(reader))
+	r.Mount("/messages", handlers.MessagesRouter(reader))
+	r.Mount("/iatas", handlers.IATAsRouter(reader))
+	r.Mount("/regions", handlers.RegionsRouter(reader))
+	r.Mount("/routes", handlers.RoutesRouter(reader))
+	r.Mount("/scopes", handlers.ScopesRouter(reader, opts.Scopes))
+	r.Mount("/stats", handlers.StatsRouter(reader, handlers.StatsOptions{Scopes: opts.Scopes, SeriesWindow: opts.RollupRetention}))
+	r.Mount("/traces", handlers.TracesRouter(reader))
+	r.Mount("/info", handlers.InfoRouter(info))
+}
+
+// publicReads is the handler MCP tools call in-process: the public reads with the same parameter
+// limits and guards as REST, and none of the account, ticket or admin routes.
+func publicReads(reader api.Reader, workers []*ingest.Worker, opts Options, info api.Info) chi.Router {
+	r := chi.NewRouter()
+	r.Route("/api/v1", func(r chi.Router) {
+		r.Use(mw.LimitListParams)
+		if opts.Guards != nil {
+			r.Use(guards.Middleware(opts.Guards))
+		}
+		mountPublicReads(r, reader, workers, opts, info)
+	})
 	return r
 }

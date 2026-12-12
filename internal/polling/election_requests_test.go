@@ -31,6 +31,8 @@ func TestElectRequestedRules(t *testing.T) {
 	notDirect.State = "not_direct"
 	approved := rcand('I', 2)
 	approved.Approved = true
+	snrLess := rcand('J', 0)
+	snrLess.EvidenceSNR = nil
 
 	tests := []struct {
 		name     string
@@ -47,6 +49,8 @@ func TestElectRequestedRules(t *testing.T) {
 		{"nobody eligible", []Candidate{stopped, noEv}, false, "", ReasonNoObserver},
 		{"everybody full", []Candidate{noSeat}, false, "", ReasonNoSeat},
 		{"no candidates", nil, false, "", ReasonNoObserver},
+		{"heard without SNR is a candidate", []Candidate{snrLess}, false, "J", ""},
+		{"SNR evidence leads one heard without", []Candidate{snrLess, rcand('K', -20)}, false, "KJ", ""},
 		{"poller and two standbys at most", []Candidate{rcand('A', 5), rcand('B', 4), rcand('C', 3), rcand('D', 2)}, false, "ABC", ""},
 	}
 	for _, tc := range tests {
@@ -61,6 +65,26 @@ func TestElectRequestedRules(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestElectRequestedSNRLessTier(t *testing.T) {
+	a, b := rcand('A', 0), rcand('B', 0)
+	a.EvidenceSNR, b.EvidenceSNR = nil, nil
+	if out, _ := ElectRequested([]Candidate{a, b}, []byte{'B'}, false); string(order(out)) != "BA" {
+		t.Fatalf("holder lost the seat: %q", order(out))
+	}
+	if out, _ := ElectRequested([]Candidate{a, b, rcand('C', -9)}, []byte{'B'}, false); string(order(out)) != "CAB" {
+		t.Fatalf("SNR evidence did not take the seat: %q", order(out))
+	}
+	c := rcand('C', 5)
+	c.Misses = MissLimit
+	if out, _ := ElectRequested([]Candidate{a, c}, []byte{'C'}, false); string(order(out)) != "AC" {
+		t.Fatalf("failing SNR holder kept the seat: %q", order(out))
+	}
+	b.Misses = MissLimit
+	if out, _ := ElectRequested([]Candidate{a, b}, []byte{'B'}, false); string(order(out)) != "AB" {
+		t.Fatalf("failing holder kept the seat: %q", order(out))
 	}
 }
 

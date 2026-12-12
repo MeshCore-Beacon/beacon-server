@@ -353,7 +353,7 @@ func storeReading(ctx context.Context, q *sqlc.Queries, r polling.Reading, obser
 		SampledAt: ts(r.SampledAt), ReceivedAt: ts(receivedAt),
 		Method: r.Method, Tag: tag,
 		BatteryMv: ptrConv(r.BatteryMV, i32), TemperatureC: ptrConv(r.TemperatureC, f32), PollSnr: ptrConv(r.PollSNR, f32),
-		PollRssi: ptrConv(r.PollRSSI, func(v int) int16 { return int16(v) }), Signed: r.Signed,
+		PollRssi: ptrConv(r.PollRSSI, func(v int) int16 { return int16(v) }), Signed: r.Signed, Requested: r.Requested,
 		UptimeSecs: st.UptimeSecs, PacketsRecv: st.PacketsRecv, PacketsSent: st.PacketsSent,
 		RecvFlood: st.RecvFlood, RecvDirect: st.RecvDirect, SentFlood: st.SentFlood, SentDirect: st.SentDirect,
 		TxAirSecs: st.TxAirSecs, RxAirSecs: st.RxAirSecs, RecvErrors: st.RecvErrors,
@@ -403,13 +403,18 @@ func listPollingCandidates(ctx context.Context, q sqlc.Querier, target []byte, r
 	for _, r := range rows {
 		c := polling.Candidate{Observer: r.ObserverPublicKey, EvidenceCount: int(r.EvidenceCount),
 			ClaimedSNR: r.ClaimedSnr, State: r.State, Misses: int(r.Misses), Blocked: r.Blocked, Approved: r.Approved, Requested: r.Requested}
-		if r.EvidenceCount > 0 {
-			v := r.EvidenceSnr
-			c.EvidenceSNR = &v
-		}
+		c.EvidenceSNR = evidenceSNR(r.EvidenceSnr, r.EvidenceSnrCount)
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// evidenceSNR is the mean SNR of the hearings that had one, nil when none did.
+func evidenceSNR(mean float64, withSNR int64) *float64 {
+	if withSNR == 0 {
+		return nil
+	}
+	return &mean
 }
 
 // CurrentPoller returns the rank-0 observer key for the target, nil when there is none.
@@ -643,9 +648,8 @@ func listRequestCandidates(ctx context.Context, q sqlc.Querier, target []byte, r
 	}
 	out := make([]polling.Candidate, 0, len(rows))
 	for _, r := range rows {
-		ev := r.EvidenceSnr
 		out = append(out, polling.Candidate{
-			Observer: r.ObserverPublicKey, EvidenceSNR: &ev, EvidenceCount: int(r.EvidenceCount),
+			Observer: r.ObserverPublicKey, EvidenceSNR: evidenceSNR(r.EvidenceSnr, r.EvidenceSnrCount), EvidenceCount: int(r.EvidenceCount),
 			ClaimedSNR: r.ClaimedSnr, State: r.State, Misses: int(r.Misses), Blocked: r.Blocked, Approved: r.Approved,
 			Requested: r.Requested, RequestSlots: int(r.RequestSlots), MaxSlots: int(r.MaxSlots), Held: int(r.Held),
 			AdminStopped: r.AdminStopped, SeatsElsewhere: int(r.SeatsElsewhere),
@@ -981,6 +985,9 @@ func (s *Store) GetNodePoller(ctx context.Context, nodeID uuid.UUID) (*api.NodeP
 	}
 	out := &api.NodePoller{Targets: []api.NodePollerTarget{}}
 	now := time.Now()
+	if out.SignalMissing, out.StrippingBrokers, err = s.observerSignal(ctx, key, now); err != nil {
+		return nil, err
+	}
 	rows, err := s.q.NodePoller(ctx, sqlc.NodePollerParams{ObserverPublicKey: key, ReadingsAfter: ts(now.Add(-24 * time.Hour))})
 	if err != nil {
 		return nil, err
@@ -998,7 +1005,7 @@ func (s *Store) GetNodePoller(ctx context.Context, nodeID uuid.UUID) (*api.NodeP
 			LastAttempt: epochMs(r.LastAttempt), LastOk: epochMs(r.LastOk),
 			ClaimedSnr: r.ClaimedSnr, EvidenceSnr: r.EvidenceSnr, EvidenceCount: int(r.EvidenceCount),
 			LatestReadingAt: epochMs(r.LatestReadingAt), LatestReadingRssi: ptrConv(r.LatestReadingRssi, func(v int16) int { return int(v) }),
-			LatestReadingSigned: r.LatestReadingSigned,
+			LatestReadingSigned: r.LatestReadingSigned, LatestReadingRequested: r.LatestReadingRequested,
 		}
 		if r.State != nil {
 			t.State = *r.State
@@ -1080,7 +1087,7 @@ func (s *Store) foreignPoller(ctx context.Context, key []byte, out *api.NodePoll
 			continue
 		}
 		t := api.NodePollerTarget{PublicKey: hex.EncodeToString(r.TargetPublicKey), Role: "unassigned", LatestReadingAt: epochMs(r.LatestReadingAt),
-			LatestReadingRssi: ptrConv(r.LatestReadingRssi, func(v int16) int { return int(v) }), LatestReadingSigned: r.LatestReadingSigned}
+			LatestReadingRssi: ptrConv(r.LatestReadingRssi, func(v int16) int { return int(v) }), LatestReadingSigned: r.LatestReadingSigned, LatestReadingRequested: r.LatestReadingRequested}
 		if r.State != nil {
 			t.State = *r.State
 		}
@@ -1123,7 +1130,7 @@ func (s *Store) localPollerTargets(ctx context.Context, key []byte, out *api.Nod
 	}
 	for _, r := range rows {
 		t := api.NodePollerTarget{PublicKey: hex.EncodeToString(r.TargetPublicKey), Role: "unassigned", LatestReadingAt: epochMs(r.LatestReadingAt),
-			LatestReadingRssi: ptrConv(r.LatestReadingRssi, func(v int16) int { return int(v) }), LatestReadingSigned: r.LatestReadingSigned}
+			LatestReadingRssi: ptrConv(r.LatestReadingRssi, func(v int16) int { return int(v) }), LatestReadingSigned: r.LatestReadingSigned, LatestReadingRequested: r.LatestReadingRequested}
 		if r.NodeID.Valid {
 			id := uuid.UUID(r.NodeID.Bytes)
 			t.NodeID = &id
