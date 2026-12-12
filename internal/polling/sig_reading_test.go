@@ -62,6 +62,8 @@ func TestTamperedSignedReadingIsRefused(t *testing.T) {
 		"battery removed":    func(_, r map[string]any) { delete(r, "battery_mv") },
 		"temperature":        func(_, r map[string]any) { r["temperature_c"] = 17.5 },
 		"temperature finer":  func(_, r map[string]any) { r["temperature_c"] = 16.54 },
+		"temperature a hair": func(_, r map[string]any) { r["temperature_c"] = 16.50000001 },
+		"snr a hair finer":   func(_, r map[string]any) { r["snr"] = 9.20000001 },
 		"snr":                func(_, r map[string]any) { r["snr"] = 9.3 },
 		"rssi":               func(_, r map[string]any) { r["rssi"] = -60 },
 		"rssi removed":       func(_, r map[string]any) { delete(r, "rssi") },
@@ -98,6 +100,20 @@ func TestTamperedSignedReadingIsRefused(t *testing.T) {
 		if _, err := ParseReadings(editReading(t, firmwareStatus, edit)); !errors.Is(err, ErrReadingSignature) {
 			t.Errorf("status %s: %v", name, err)
 		}
+	}
+}
+
+// Precision is judged on the number as written, so the same value in another spelling still verifies.
+func TestSignedNumberSpellings(t *testing.T) {
+	for _, spelling := range []string{"16.50", "1.65e1", "165e-1"} {
+		raw := strings.Replace(firmwareTelemetry, `"temperature_c":16.5,`, `"temperature_c":`+spelling+`,`, 1)
+		if rs, err := ParseReadings([]byte(raw)); err != nil || !rs[0].Signed {
+			t.Errorf("%s: %v", spelling, err)
+		}
+	}
+	raw := strings.Replace(firmwareStatus, `"last_snr":1.25,`, `"last_snr":1.250000001,`, 1)
+	if _, err := ParseReadings([]byte(raw)); !errors.Is(err, ErrReadingSignature) {
+		t.Errorf("last_snr a hair finer: %v", err)
 	}
 }
 

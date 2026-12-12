@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"math/big"
 	"regexp"
 	"sort"
 	"strconv"
@@ -108,7 +109,7 @@ func checkReadingSignature(raw []byte, observer []byte) (bool, *bool, error) {
 	// battery_mv, then the two scaled numbers, then rssi.
 	for _, f := range []struct {
 		key   string
-		scale float64
+		scale int64
 	}{{"battery_mv", 0}, {"temperature_c", 10}, {"snr", 10}, {"rssi", 0}} {
 		s, ok := sigNumber(r, f.key, f.scale)
 		if !ok {
@@ -152,7 +153,7 @@ func checkReadingSignature(raw []byte, observer []byte) (bool, *bool, error) {
 		sort.Strings(names)
 		pairs := make([]string, 0, len(names))
 		for _, name := range names {
-			scale := 0.0
+			scale := int64(0)
 			if name == "last_snr" {
 				scale = 100
 			}
@@ -242,8 +243,8 @@ func sigString(raw json.RawMessage) (string, bool) {
 
 // sigNumber is how a number enters a signed line: "" when the key is absent; an integer as sent when scale is 0;
 // otherwise the value times scale, which must come out whole, since anything finer could be moved inside one
-// rounding step without breaking the signature.
-func sigNumber(obj map[string]json.RawMessage, key string, scale float64) (string, bool) {
+// rounding step without breaking the signature. That is judged on the number as written, not on its float.
+func sigNumber(obj map[string]json.RawMessage, key string, scale int64) (string, bool) {
 	raw, has := obj[key]
 	if !has {
 		return "", true
@@ -259,12 +260,14 @@ func sigNumber(obj map[string]json.RawMessage, key string, scale float64) (strin
 	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || math.Abs(f) > 1e9 {
 		return "", false
 	}
-	scaled := f * scale
-	whole := math.RoundToEven(scaled)
-	if math.Abs(scaled-whole) > 1e-6 {
+	scaled, ok := new(big.Rat).SetString(tok)
+	if !ok {
 		return "", false
 	}
-	return strconv.FormatInt(int64(whole), 10), true
+	if scaled.Mul(scaled, big.NewRat(scale, 1)); !scaled.IsInt() {
+		return "", false
+	}
+	return scaled.Num().String(), true
 }
 
 // hasDuplicateKeys reports whether any object in the JSON text names a key twice, or one that is not plain
