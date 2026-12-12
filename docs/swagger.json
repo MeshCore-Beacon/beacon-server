@@ -10057,6 +10057,13 @@
                     "description": "ForeignReadings24h is how many of those were stored as foreign: delivered without a claim of this server's\nown behind them. An observer in local mode sends readings and no claim, so it has these and a null claim.",
                     "type": "integer"
                 },
+                "pollKey": {
+                    "description": "PollKey is the key the observer polls with, 64 hex characters, omitted when it has named none.\nPollKeyVerified is true once it proved it holds that key.",
+                    "type": "string"
+                },
+                "pollKeyVerified": {
+                    "type": "boolean"
+                },
                 "readings24h": {
                     "description": "readings it delivered in the last 24 h",
                     "type": "integer"
@@ -10141,6 +10148,15 @@
         "github_com_MeshCore-Beacon_beacon-server_internal_api.NodePollerTarget": {
             "type": "object",
             "properties": {
+                "access": {
+                    "description": "Access is what the repeater's last answered login gave the poller's key, and KeyMode whether that login used\nthe key alone or a password. Omitted when no signed reading said.",
+                    "type": "string",
+                    "enum": [
+                        "guest",
+                        "read_only",
+                        "read_write"
+                    ]
+                },
                 "claimedSnr": {
                     "type": "number"
                 },
@@ -10151,6 +10167,13 @@
                 "evidenceSnr": {
                     "description": "as of the last election; null when no hearing carried an SNR",
                     "type": "number"
+                },
+                "keyMode": {
+                    "type": "string",
+                    "enum": [
+                        "own",
+                        "password"
+                    ]
                 },
                 "lastAttempt": {
                     "description": "epoch ms, null when never",
@@ -10276,11 +10299,33 @@
         "github_com_MeshCore-Beacon_beacon-server_internal_api.NodePollingObserver": {
             "type": "object",
             "properties": {
+                "access": {
+                    "type": "string",
+                    "enum": [
+                        "guest",
+                        "read_only",
+                        "read_write"
+                    ]
+                },
+                "keyMode": {
+                    "type": "string",
+                    "enum": [
+                        "own",
+                        "password"
+                    ]
+                },
                 "name": {
                     "type": "string"
                 },
                 "observerId": {
                     "type": "string"
+                },
+                "pollKey": {
+                    "description": "PollKey is the key the poller logs in to the node with, 64 hex characters, and PollKeyVerified whether the\npoller proved it holds that key. Access is what the node's last answered login gave the key and KeyMode\nwhether that login used the key alone or a password. Set on the poller only, each omitted when not known.",
+                    "type": "string"
+                },
+                "pollKeyVerified": {
+                    "type": "boolean"
                 },
                 "rank": {
                     "type": "integer"

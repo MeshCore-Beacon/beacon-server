@@ -94,3 +94,4 @@ type sinkFunc func(ctx context.Context)
 
 func (f sinkFunc) HandleClaim(ctx context.Context, _, _ string, _ []byte) { f(ctx) }
 func (f sinkFunc) HandleReading(ctx context.Context, _ string, _ []byte)  { f(ctx) }
+func (f sinkFunc) HandlePollKey(ctx context.Context, _ string, _ []byte)  { f(ctx) }

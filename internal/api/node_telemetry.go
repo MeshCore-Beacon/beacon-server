@@ -404,6 +404,13 @@ type NodePollingObserver struct {
 	ObserverID uuid.UUID `json:"observerId"`
 	Name       string    `json:"name"`
 	Rank       int       `json:"rank,omitempty"`
+	// PollKey is the key the poller logs in to the node with, 64 hex characters, and PollKeyVerified whether the
+	// poller proved it holds that key. Access is what the node's last answered login gave the key and KeyMode
+	// whether that login used the key alone or a password. Set on the poller only, each omitted when not known.
+	PollKey         string `json:"pollKey,omitempty"`
+	PollKeyVerified bool   `json:"pollKeyVerified,omitempty"`
+	Access          string `json:"access,omitempty" enums:"guest,read_only,read_write"`
+	KeyMode         string `json:"keyMode,omitempty" enums:"own,password"`
 }
 
 // NodePollingForeign is an observer this server does not manage that checks a node: it follows another server, or
@@ -485,6 +492,10 @@ type NodePollerTarget struct {
 	// LatestReadingRequested is what that reading, when signed, says of the repeater: polled on a request (true) or
 	// as the poller's own (false). Null when it does not say: no reading, unsigned, or firmware older than the flag.
 	LatestReadingRequested *bool `json:"latestReadingRequested"`
+	// Access is what the repeater's last answered login gave the poller's key, and KeyMode whether that login used
+	// the key alone or a password. Omitted when no signed reading said.
+	Access  string `json:"access,omitempty" enums:"guest,read_only,read_write"`
+	KeyMode string `json:"keyMode,omitempty" enums:"own,password"`
 }
 
 // NodePoller is what a node polls as an observer. Claim is null when the node has no polling claim; Targets then
@@ -501,6 +512,10 @@ type NodePoller struct {
 	SignalMissing bool `json:"signalMissing"`
 	// StrippingBrokers names each broker that strips them, sorted; empty when none does.
 	StrippingBrokers []string `json:"strippingBrokers"`
+	// PollKey is the key the observer polls with, 64 hex characters, omitted when it has named none.
+	// PollKeyVerified is true once it proved it holds that key.
+	PollKey         string `json:"pollKey,omitempty"`
+	PollKeyVerified bool   `json:"pollKeyVerified,omitempty"`
 }
 
 // NodeLatestReading is the newest trusted battery and temperature of one polled node. SampledAt is the later of

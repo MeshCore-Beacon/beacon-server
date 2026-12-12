@@ -11,6 +11,7 @@ type PollingSink interface {
 	// sourceHost is the broker host a rebroadcaster named for the message, "" on a direct connection.
 	HandleClaim(ctx context.Context, topicPubkeyHex, sourceHost string, raw []byte)
 	HandleReading(ctx context.Context, topicPubkeyHex string, raw []byte)
+	HandlePollKey(ctx context.Context, topicPubkeyHex string, raw []byte)
 }
 
 // SetPolling installs the sink. Called once at startup before Start, so no locking.

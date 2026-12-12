@@ -65,6 +65,8 @@ type Querier interface {
 	// untyped rows it picked, how many it typed, and the last picked id (0 when it picked none).
 	BackfillObservationPayloadTypes(ctx context.Context, arg BackfillObservationPayloadTypesParams) (BackfillObservationPayloadTypesRow, error)
 	BeginAlertPass(ctx context.Context, passID uuid.UUID) error
+	// A verified binding. It confirms the stored key, or replaces it when the binding is newer.
+	BindPollKey(ctx context.Context, arg BindPollKeyParams) (int64, error)
 	// Counts a failed mail and holds it back for a minute, doubling with each earlier failure; the last allowed failure
 	// ends the channel.
 	BumpAlertEmailAttempts(ctx context.Context, arg BumpAlertEmailAttemptsParams) error
@@ -120,6 +122,7 @@ type Querier interface {
 	// A finished notice that ran out of attempts on a channel is dropped.
 	DeleteExhaustedAlerts(ctx context.Context, arg DeleteExhaustedAlertsParams) (int64, error)
 	DeleteExpiredForeignClaims(ctx context.Context, receivedAt pgtype.Timestamptz) error
+	DeleteExpiredPollAccess(ctx context.Context, sampledAt pgtype.Timestamptz) error
 	DeleteExpiredPollingClaims(ctx context.Context, receivedAt pgtype.Timestamptz) error
 	DeleteExpiredPortalStates(ctx context.Context, cutoff pgtype.Timestamptz) error
 	DeleteExpiredRepeaterReadings(ctx context.Context, receivedAt pgtype.Timestamptz) error
@@ -163,6 +166,7 @@ type Querier interface {
 	// Keeps the trace IATA filter in step with packet retention.
 	DeleteOldTraceIATAs(ctx context.Context, lastHeard pgtype.Timestamptz) error
 	DeleteOldTraceTags(ctx context.Context, lastHeardAt pgtype.Timestamptz) error
+	DeleteOrphanPollKeys(ctx context.Context, receivedAt pgtype.Timestamptz) error
 	// Run under LockPollingTarget, so it cannot interleave with an election of the target.
 	DeleteOrphanPollingAssignments(ctx context.Context, targetPublicKey []byte) error
 	DeletePollingAdminStop(ctx context.Context, arg DeletePollingAdminStopParams) (int64, error)
@@ -772,9 +776,14 @@ type Querier interface {
 	// Evidence is the assignment's, frozen at the election. latest_reading_at is the newest reading this observer
 	// delivered for the target, trusted or not, with its reply rssi, whether it was signed and what it said of requested. name is '' when the target has no node row or name.
 	NodePoller(ctx context.Context, arg NodePollerParams) ([]NodePollerRow, error)
+	// The assigned poller's key and what the node gave it. access is '' when no reading with this key said.
+	NodePollerAccess(ctx context.Context, targetPublicKey []byte) ([]NodePollerAccessRow, error)
 	// Assigned observers of one target by rank. An assignment whose observer has no row is left out.
 	NodePollingAssignments(ctx context.Context, targetPublicKey []byte) ([]NodePollingAssignmentsRow, error)
 	NodePublicKey(ctx context.Context, id uuid.UUID) ([]byte, error)
+	// The key a signed reading names. It replaces another key only when the reading is newer than what is stored, and
+	// the new key starts unverified.
+	NotePollKey(ctx context.Context, arg NotePollKeyParams) error
 	// The id skip + 1 observations above after_id: (after_id, id] holds exactly skip + 1 of them. 0 when fewer remain.
 	ObservationIDAbove(ctx context.Context, arg ObservationIDAboveParams) (int64, error)
 	// The id that bounds the newest n observations at or below through_id from below: (id, through_id] holds exactly n
@@ -787,6 +796,9 @@ type Querier interface {
 	ObserverClaimRows(ctx context.Context, observerPublicKey []byte) ([]ObserverClaimRowsRow, error)
 	ObserverIDsByKeys(ctx context.Context, dollar_1 [][]byte) ([]ObserverIDsByKeysRow, error)
 	ObserverKeysByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]ObserverKeysByIDsRow, error)
+	// Access per target for the observer's current key; what an earlier key was given no longer counts.
+	ObserverPollAccess(ctx context.Context, observerPublicKey []byte) ([]ObserverPollAccessRow, error)
+	ObserverPollKey(ctx context.Context, observerPublicKey []byte) ([]ObserverPollKeyRow, error)
 	// Targets with a waiting or active request that are observers which sent status since status_after.
 	ObserverRequestTargets(ctx context.Context, statusAfter pgtype.Timestamptz) ([][]byte, error)
 	// Targets with a waiting or active request whose node no observer has heard since cutoff and whose newest such
@@ -1070,6 +1082,7 @@ type Querier interface {
 	// A new TRACE packet adds itself to its tag summary in the same statement, so the summary
 	// can't miss a stored packet. 'TRACE' > 'PING'; the longest path keeps the best payload.
 	UpsertPacket(ctx context.Context, arg UpsertPacketParams) (UpsertPacketRow, error)
+	UpsertPollAccess(ctx context.Context, arg UpsertPollAccessParams) error
 	// Applies only a claim newer than the stored one and received at least the claim interval after it, checked in
 	// this statement so concurrent claims cannot both pass. Zero rows means it was ignored.
 	UpsertPollingClaim(ctx context.Context, arg UpsertPollingClaimParams) (int64, error)

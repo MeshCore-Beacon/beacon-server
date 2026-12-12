@@ -65,6 +65,8 @@ type Store interface {
 	// approvedOnly, the operator approved the observer. An observer this server assigned the target keeps its
 	// reading as its own. The same spacing and budget apply as in InsertRepeaterReading.
 	InsertForeignReading(ctx context.Context, r Reading, observerID uuid.UUID, receivedAt, evidenceSince time.Time, approvedOnly bool) (bool, error)
+	// StorePollKeyBinding keeps a verified key binding; the newest per observer wins.
+	StorePollKeyBinding(ctx context.Context, b PollKeyBinding, receivedAt time.Time) error
 }
 
 // Service takes in claims and readings, runs the election and answers the firmware's questions.
@@ -348,6 +350,29 @@ func (s *Service) HandleReading(ctx context.Context, topicPubkeyHex string, raw 
 		if _, err := s.store.InsertRepeaterReading(ctx, r, id, now); err != nil {
 			s.log.Warn("polling reading store", "observer", obs, "err", err)
 		}
+	}
+}
+
+// HandlePollKey stores a key binding published under the observer's own topic. It is retained, so it may be old.
+func (s *Service) HandlePollKey(ctx context.Context, topicPubkeyHex string, raw []byte) {
+	if !s.cfg.Enabled {
+		return
+	}
+	b, err := ParsePollKeyBinding(raw)
+	if err != nil {
+		s.refuse(topicPrefix(topicPubkeyHex), "poll key binding does not check out")
+		return
+	}
+	if !topicMatches(topicPubkeyHex, b.Observer) {
+		s.log.Debug("polling key binding topic mismatch")
+		return
+	}
+	now := s.now()
+	if b.Timestamp.After(now.Add(PollKeyFutureMax)) || s.blocked(ctx, b.Observer) {
+		return
+	}
+	if err := s.store.StorePollKeyBinding(ctx, b, now); err != nil {
+		s.log.Warn("polling key binding store", "observer", short(b.Observer), "err", err)
 	}
 }
 

@@ -12,6 +12,37 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const bindPollKey = `-- name: BindPollKey :execrows
+INSERT INTO observer_poll_keys (observer_public_key, poll_key, verified, as_of, received_at)
+VALUES ($1, $2, true, $3, $4)
+ON CONFLICT (observer_public_key) DO UPDATE
+SET poll_key = EXCLUDED.poll_key, verified = true, as_of = GREATEST(observer_poll_keys.as_of, EXCLUDED.as_of),
+    received_at = EXCLUDED.received_at
+WHERE (observer_poll_keys.poll_key = EXCLUDED.poll_key AND NOT observer_poll_keys.verified)
+   OR observer_poll_keys.as_of < EXCLUDED.as_of
+`
+
+type BindPollKeyParams struct {
+	ObserverPublicKey []byte             `json:"observer_public_key"`
+	PollKey           []byte             `json:"poll_key"`
+	AsOf              pgtype.Timestamptz `json:"as_of"`
+	ReceivedAt        pgtype.Timestamptz `json:"received_at"`
+}
+
+// A verified binding. It confirms the stored key, or replaces it when the binding is newer.
+func (q *Queries) BindPollKey(ctx context.Context, arg BindPollKeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, bindPollKey,
+		arg.ObserverPublicKey,
+		arg.PollKey,
+		arg.AsOf,
+		arg.ReceivedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const compactTargetAssignments = `-- name: CompactTargetAssignments :exec
 UPDATE polling_assignments a SET rank = r.new_rank
 FROM (
@@ -137,6 +168,15 @@ func (q *Queries) DeleteExpiredForeignClaims(ctx context.Context, receivedAt pgt
 	return err
 }
 
+const deleteExpiredPollAccess = `-- name: DeleteExpiredPollAccess :exec
+DELETE FROM polling_access WHERE sampled_at < $1
+`
+
+func (q *Queries) DeleteExpiredPollAccess(ctx context.Context, sampledAt pgtype.Timestamptz) error {
+	_, err := q.db.Exec(ctx, deleteExpiredPollAccess, sampledAt)
+	return err
+}
+
 const deleteExpiredPollingClaims = `-- name: DeleteExpiredPollingClaims :exec
 DELETE FROM polling_claims WHERE received_at < $1
 `
@@ -192,6 +232,16 @@ func (q *Queries) DeleteObserverTargetAssignment(ctx context.Context, arg Delete
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteOrphanPollKeys = `-- name: DeleteOrphanPollKeys :exec
+DELETE FROM observer_poll_keys k
+WHERE k.received_at < $1 AND NOT EXISTS (SELECT 1 FROM observers o WHERE o.public_key = k.observer_public_key)
+`
+
+func (q *Queries) DeleteOrphanPollKeys(ctx context.Context, receivedAt pgtype.Timestamptz) error {
+	_, err := q.db.Exec(ctx, deleteOrphanPollKeys, receivedAt)
+	return err
 }
 
 const deleteOrphanPollingAssignments = `-- name: DeleteOrphanPollingAssignments :exec
@@ -1574,6 +1624,48 @@ func (q *Queries) NodePoller(ctx context.Context, arg NodePollerParams) ([]NodeP
 	return items, nil
 }
 
+const nodePollerAccess = `-- name: NodePollerAccess :many
+SELECT k.poll_key, k.verified, COALESCE(x.access, '')::text AS access, COALESCE(x.key_mode, '')::text AS key_mode
+FROM polling_assignments a
+JOIN observer_poll_keys k ON k.observer_public_key = a.observer_public_key
+LEFT JOIN polling_access x ON x.observer_public_key = a.observer_public_key
+    AND x.target_public_key = a.target_public_key AND x.poll_key = k.poll_key
+WHERE a.target_public_key = $1 AND a.rank = 0
+`
+
+type NodePollerAccessRow struct {
+	PollKey  []byte `json:"poll_key"`
+	Verified bool   `json:"verified"`
+	Access   string `json:"access"`
+	KeyMode  string `json:"key_mode"`
+}
+
+// The assigned poller's key and what the node gave it. access is ” when no reading with this key said.
+func (q *Queries) NodePollerAccess(ctx context.Context, targetPublicKey []byte) ([]NodePollerAccessRow, error) {
+	rows, err := q.db.Query(ctx, nodePollerAccess, targetPublicKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NodePollerAccessRow{}
+	for rows.Next() {
+		var i NodePollerAccessRow
+		if err := rows.Scan(
+			&i.PollKey,
+			&i.Verified,
+			&i.Access,
+			&i.KeyMode,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nodePollingAssignments = `-- name: NodePollingAssignments :many
 SELECT o.id AS observer_id, a.rank::int AS rank,
        COALESCE(NULLIF(o.display_name, ''), left(encode(o.public_key, 'hex'), 8))::text AS name
@@ -1621,6 +1713,33 @@ func (q *Queries) NodePublicKey(ctx context.Context, id uuid.UUID) ([]byte, erro
 	return public_key, err
 }
 
+const notePollKey = `-- name: NotePollKey :exec
+INSERT INTO observer_poll_keys (observer_public_key, poll_key, verified, as_of, received_at)
+VALUES ($1, $2, false, $3, $4)
+ON CONFLICT (observer_public_key) DO UPDATE
+SET poll_key = EXCLUDED.poll_key, verified = false, as_of = EXCLUDED.as_of, received_at = EXCLUDED.received_at
+WHERE observer_poll_keys.poll_key <> EXCLUDED.poll_key AND observer_poll_keys.as_of < EXCLUDED.as_of
+`
+
+type NotePollKeyParams struct {
+	ObserverPublicKey []byte             `json:"observer_public_key"`
+	PollKey           []byte             `json:"poll_key"`
+	AsOf              pgtype.Timestamptz `json:"as_of"`
+	ReceivedAt        pgtype.Timestamptz `json:"received_at"`
+}
+
+// The key a signed reading names. It replaces another key only when the reading is newer than what is stored, and
+// the new key starts unverified.
+func (q *Queries) NotePollKey(ctx context.Context, arg NotePollKeyParams) error {
+	_, err := q.db.Exec(ctx, notePollKey,
+		arg.ObserverPublicKey,
+		arg.PollKey,
+		arg.AsOf,
+		arg.ReceivedAt,
+	)
+	return err
+}
+
 const observerClaimRows = `-- name: ObserverClaimRows :many
 SELECT false AS is_foreign, pc.claimed_at, pc.received_at, pc.signed
 FROM polling_claims pc WHERE pc.observer_public_key = $1
@@ -1653,6 +1772,69 @@ func (q *Queries) ObserverClaimRows(ctx context.Context, observerPublicKey []byt
 			&i.ReceivedAt,
 			&i.Signed,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const observerPollAccess = `-- name: ObserverPollAccess :many
+SELECT x.target_public_key, x.access, x.key_mode
+FROM polling_access x
+JOIN observer_poll_keys k ON k.observer_public_key = x.observer_public_key AND k.poll_key = x.poll_key
+WHERE x.observer_public_key = $1
+`
+
+type ObserverPollAccessRow struct {
+	TargetPublicKey []byte `json:"target_public_key"`
+	Access          string `json:"access"`
+	KeyMode         string `json:"key_mode"`
+}
+
+// Access per target for the observer's current key; what an earlier key was given no longer counts.
+func (q *Queries) ObserverPollAccess(ctx context.Context, observerPublicKey []byte) ([]ObserverPollAccessRow, error) {
+	rows, err := q.db.Query(ctx, observerPollAccess, observerPublicKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ObserverPollAccessRow{}
+	for rows.Next() {
+		var i ObserverPollAccessRow
+		if err := rows.Scan(&i.TargetPublicKey, &i.Access, &i.KeyMode); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const observerPollKey = `-- name: ObserverPollKey :many
+SELECT poll_key, verified FROM observer_poll_keys WHERE observer_public_key = $1
+`
+
+type ObserverPollKeyRow struct {
+	PollKey  []byte `json:"poll_key"`
+	Verified bool   `json:"verified"`
+}
+
+func (q *Queries) ObserverPollKey(ctx context.Context, observerPublicKey []byte) ([]ObserverPollKeyRow, error) {
+	rows, err := q.db.Query(ctx, observerPollKey, observerPublicKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ObserverPollKeyRow{}
+	for rows.Next() {
+		var i ObserverPollKeyRow
+		if err := rows.Scan(&i.PollKey, &i.Verified); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2051,6 +2233,35 @@ func (q *Queries) UpsertForeignClaim(ctx context.Context, arg UpsertForeignClaim
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const upsertPollAccess = `-- name: UpsertPollAccess :exec
+INSERT INTO polling_access (observer_public_key, target_public_key, poll_key, access, key_mode, sampled_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (observer_public_key, target_public_key) DO UPDATE
+SET poll_key = EXCLUDED.poll_key, access = EXCLUDED.access, key_mode = EXCLUDED.key_mode, sampled_at = EXCLUDED.sampled_at
+WHERE polling_access.sampled_at < EXCLUDED.sampled_at
+`
+
+type UpsertPollAccessParams struct {
+	ObserverPublicKey []byte             `json:"observer_public_key"`
+	TargetPublicKey   []byte             `json:"target_public_key"`
+	PollKey           []byte             `json:"poll_key"`
+	Access            string             `json:"access"`
+	KeyMode           string             `json:"key_mode"`
+	SampledAt         pgtype.Timestamptz `json:"sampled_at"`
+}
+
+func (q *Queries) UpsertPollAccess(ctx context.Context, arg UpsertPollAccessParams) error {
+	_, err := q.db.Exec(ctx, upsertPollAccess,
+		arg.ObserverPublicKey,
+		arg.TargetPublicKey,
+		arg.PollKey,
+		arg.Access,
+		arg.KeyMode,
+		arg.SampledAt,
+	)
+	return err
 }
 
 const upsertPollingClaim = `-- name: UpsertPollingClaim :execrows

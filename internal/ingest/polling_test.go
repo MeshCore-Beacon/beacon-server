@@ -24,13 +24,17 @@ func (f *fakeSink) HandleReading(_ context.Context, key string, raw []byte) {
 	f.calls = append(f.calls, sinkCall{"reading", key, raw})
 }
 
+func (f *fakeSink) HandlePollKey(_ context.Context, key string, raw []byte) {
+	f.calls = append(f.calls, sinkCall{"pollkey", key, raw})
+}
+
 func pollingMsg(iata, key, sub string) queuedTestMessage {
 	return queuedTestMessage{malformedTopicMessage{"meshcore/" + iata + "/" + key + "/" + sub}, []byte(`{"x":1}`)}
 }
 
 func TestPollingTopicsReachSink(t *testing.T) {
 	key := strings.Repeat("aB", 32)
-	for sub, kind := range map[string]string{"polling": "claim", "telemetry": "reading", "battery": "reading"} {
+	for sub, kind := range map[string]string{"polling": "claim", "telemetry": "reading", "battery": "reading", "pollkey": "pollkey"} {
 		t.Run(sub, func(t *testing.T) {
 			w, _ := newTestWorker()
 			w.db = nil // the sink path must not touch the DB
@@ -51,7 +55,7 @@ func TestPollingTopicsReachSink(t *testing.T) {
 func TestPollingTopicsIgnoredWithoutSink(t *testing.T) {
 	w, _ := newTestWorker()
 	w.db = nil
-	for _, sub := range []string{"polling", "telemetry", "battery"} {
+	for _, sub := range []string{"polling", "telemetry", "battery", "pollkey"} {
 		w.handleMessage(pollingMsg("YOW", strings.Repeat("ab", 32), sub))
 	}
 }

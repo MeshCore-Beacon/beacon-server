@@ -460,6 +460,14 @@ type ObserverOwner struct {
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 }
 
+type ObserverPollKey struct {
+	ObserverPublicKey []byte             `json:"observer_public_key"`
+	PollKey           []byte             `json:"poll_key"`
+	Verified          bool               `json:"verified"`
+	AsOf              pgtype.Timestamptz `json:"as_of"`
+	ReceivedAt        pgtype.Timestamptz `json:"received_at"`
+}
+
 type ObserverScope struct {
 	ObserverID uuid.UUID          `json:"observer_id"`
 	ScopeID    int32              `json:"scope_id"`
@@ -533,6 +541,15 @@ type PacketSite struct {
 	PayloadType  int16              `json:"payload_type"`
 	RouteType    int16              `json:"route_type"`
 	ScopeID      *int32             `json:"scope_id"`
+}
+
+type PollingAccess struct {
+	ObserverPublicKey []byte             `json:"observer_public_key"`
+	TargetPublicKey   []byte             `json:"target_public_key"`
+	PollKey           []byte             `json:"poll_key"`
+	Access            string             `json:"access"`
+	KeyMode           string             `json:"key_mode"`
+	SampledAt         pgtype.Timestamptz `json:"sampled_at"`
 }
 
 type PollingAdminStop struct {

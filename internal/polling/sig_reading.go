@@ -49,6 +49,15 @@ var signedStatNames = map[string]bool{
 	"recv_errors": true, "err_events": true,
 }
 
+// readingSig is what a reading's signature covers beyond its values. Only a v2 signature carries the last three.
+type readingSig struct {
+	signed    bool
+	requested *bool
+	pollKey   []byte // the key the observer says it polls with, nil when not named
+	access    string // "guest", "read_only", "read_write" or ""
+	keyMode   string // "own", "password" or ""
+}
+
 // checkReadingSignature reports whether a reading message is signed, and what it says of requested: nil when it is
 // unsigned or signed by firmware older than the flag. One without "sig" is not signed, and is handled as before. One with it must hold exactly one reading and verify against the observer's key over
 //
@@ -61,15 +70,15 @@ var signedStatNames = map[string]bool{
 // Poll firmware before 2026-12-03 signs corescope-reading/v1, which ends at requested (1 or empty), and before
 // 2026-12-01 without that part. Those are tried only for a reading with no poll_key, access, key or requested
 // false, so none of them can be added to an old reading unsigned.
-func checkReadingSignature(raw []byte, observer []byte) (bool, *bool, error) {
+func checkReadingSignature(raw []byte, observer []byte) (readingSig, error) {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(raw, &top) != nil {
-		return false, nil, nil // not an object: the ordinary parse reports it
+		return readingSig{}, nil // not an object: the ordinary parse reports it
 	}
 	if _, has := top["sig"]; !has {
-		return false, nil, nil
+		return readingSig{}, nil
 	}
-	bad := func() (bool, *bool, error) { return false, nil, ErrReadingSignature }
+	bad := func() (readingSig, error) { return readingSig{}, ErrReadingSignature }
 	if hasDuplicateKeys(raw) {
 		return bad()
 	}
@@ -215,7 +224,9 @@ func checkReadingSignature(raw []byte, observer []byte) (bool, *bool, error) {
 		return &b
 	}
 	if ed25519.Verify(key, line(readingSigPrefix, requested, strings.ToLower(pollKey), access, keyMode), sig) {
-		return true, said(), nil
+		out := readingSig{signed: true, requested: said(), access: access, keyMode: keyMode}
+		out.pollKey, _ = hex.DecodeString(pollKey)
+		return out, nil
 	}
 	if requested == "0" || hasPollKey || hasAccess {
 		return bad()
@@ -223,11 +234,11 @@ func checkReadingSignature(raw []byte, observer []byte) (bool, *bool, error) {
 	// v1 writes an own target as an empty part, so a reading that verifies here does say.
 	if ed25519.Verify(key, line(readingSigPrefixV1, requested), sig) {
 		own := requested == "1"
-		return true, &own, nil
+		return readingSig{signed: true, requested: &own}, nil
 	}
 	// The line of the earliest poll firmware, which has no requested part.
 	if requested == "" && ed25519.Verify(key, line(readingSigPrefixV1), sig) {
-		return true, nil, nil
+		return readingSig{signed: true}, nil
 	}
 	return bad()
 }

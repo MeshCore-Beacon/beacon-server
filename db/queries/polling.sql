@@ -657,3 +657,55 @@ LEFT JOIN LATERAL (
 WHERE (b.sampled_at IS NOT NULL OR t.sampled_at IS NOT NULL)
   AND (COALESCE(cardinality(@iatas::bpchar[]), 0) = 0 OR n.id IN (SELECT node_id FROM node_iatas WHERE iata = ANY(@iatas::bpchar[])))
 ORDER BY n.id;
+
+-- name: NotePollKey :exec
+-- The key a signed reading names. It replaces another key only when the reading is newer than what is stored, and
+-- the new key starts unverified.
+INSERT INTO observer_poll_keys (observer_public_key, poll_key, verified, as_of, received_at)
+VALUES ($1, $2, false, $3, $4)
+ON CONFLICT (observer_public_key) DO UPDATE
+SET poll_key = EXCLUDED.poll_key, verified = false, as_of = EXCLUDED.as_of, received_at = EXCLUDED.received_at
+WHERE observer_poll_keys.poll_key <> EXCLUDED.poll_key AND observer_poll_keys.as_of < EXCLUDED.as_of;
+
+-- name: BindPollKey :execrows
+-- A verified binding. It confirms the stored key, or replaces it when the binding is newer.
+INSERT INTO observer_poll_keys (observer_public_key, poll_key, verified, as_of, received_at)
+VALUES ($1, $2, true, $3, $4)
+ON CONFLICT (observer_public_key) DO UPDATE
+SET poll_key = EXCLUDED.poll_key, verified = true, as_of = GREATEST(observer_poll_keys.as_of, EXCLUDED.as_of),
+    received_at = EXCLUDED.received_at
+WHERE (observer_poll_keys.poll_key = EXCLUDED.poll_key AND NOT observer_poll_keys.verified)
+   OR observer_poll_keys.as_of < EXCLUDED.as_of;
+
+-- name: UpsertPollAccess :exec
+INSERT INTO polling_access (observer_public_key, target_public_key, poll_key, access, key_mode, sampled_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (observer_public_key, target_public_key) DO UPDATE
+SET poll_key = EXCLUDED.poll_key, access = EXCLUDED.access, key_mode = EXCLUDED.key_mode, sampled_at = EXCLUDED.sampled_at
+WHERE polling_access.sampled_at < EXCLUDED.sampled_at;
+
+-- name: ObserverPollKey :many
+SELECT poll_key, verified FROM observer_poll_keys WHERE observer_public_key = $1;
+
+-- name: ObserverPollAccess :many
+-- Access per target for the observer's current key; what an earlier key was given no longer counts.
+SELECT x.target_public_key, x.access, x.key_mode
+FROM polling_access x
+JOIN observer_poll_keys k ON k.observer_public_key = x.observer_public_key AND k.poll_key = x.poll_key
+WHERE x.observer_public_key = $1;
+
+-- name: NodePollerAccess :many
+-- The assigned poller's key and what the node gave it. access is '' when no reading with this key said.
+SELECT k.poll_key, k.verified, COALESCE(x.access, '')::text AS access, COALESCE(x.key_mode, '')::text AS key_mode
+FROM polling_assignments a
+JOIN observer_poll_keys k ON k.observer_public_key = a.observer_public_key
+LEFT JOIN polling_access x ON x.observer_public_key = a.observer_public_key
+    AND x.target_public_key = a.target_public_key AND x.poll_key = k.poll_key
+WHERE a.target_public_key = $1 AND a.rank = 0;
+
+-- name: DeleteExpiredPollAccess :exec
+DELETE FROM polling_access WHERE sampled_at < $1;
+
+-- name: DeleteOrphanPollKeys :exec
+DELETE FROM observer_poll_keys k
+WHERE k.received_at < $1 AND NOT EXISTS (SELECT 1 FROM observers o WHERE o.public_key = k.observer_public_key);

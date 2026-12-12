@@ -489,6 +489,10 @@ func (w *Worker) handleMessageContext(parent context.Context, msg message) {
 		if w.polling != nil {
 			w.polling.HandleReading(ctx, pubkeyHex, msg.Payload())
 		}
+	case "pollkey":
+		if w.polling != nil {
+			w.polling.HandlePollKey(ctx, pubkeyHex, msg.Payload())
+		}
 	}
 }
 
