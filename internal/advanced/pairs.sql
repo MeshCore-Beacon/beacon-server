@@ -24,8 +24,9 @@ WHERE w.position IS NOT NULL OR l.position IS NOT NULL;
 ANALYZE selected;
 CREATE TEMP TABLE distribution ON COMMIT DROP AS
 SELECT src,dst,assigned,site,f.regions,world_rank,local_rank,count(*) packets,sum(s.n) receptions
-FROM selected f JOIN sites s USING(t,hash)
+FROM selected f JOIN sites s USING(hash)
 GROUP BY src,dst,assigned,site,f.regions,world_rank,local_rank;
+ANALYZE distribution;
 INSERT INTO result SELECT 'assigned',coalesce(assigned,''),to_jsonb(d)-'assigned'||'{"metric":"pair_hearing"}'::jsonb FROM distribution d;
 INSERT INTO result SELECT 'assigned',coalesce(assigned,''),to_jsonb(r)-'assigned' FROM (
  SELECT 'pair_reach' metric,assigned,src,dst,regions,world_rank,local_rank,count(*) packets,sum(n) receptions

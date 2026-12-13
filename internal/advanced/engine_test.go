@@ -205,7 +205,7 @@ func BenchmarkCapture(b *testing.B) {
 	}
 }
 
-// BenchmarkWindow isolates closure from hourly capture. Use a disposable database.
+// BenchmarkWindow uses two days of distinct branches at the named daily volume.
 func BenchmarkWindow(b *testing.B) {
 	for _, packets := range []int{3000, 1500000} {
 		b.Run(fmt.Sprint(packets), func(b *testing.B) {
@@ -214,10 +214,13 @@ func BenchmarkWindow(b *testing.B) {
 			end := time.Now().UTC().Truncate(24 * time.Hour)
 			_, err := e.Pool.Exec(ctx, `INSERT INTO advanced_installation DEFAULT VALUES;
  INSERT INTO advanced_packets(t,hash,pt,rt,hdr,payload,decoded)
- SELECT $1::timestamptz-interval '24 hours'+(i-1)*interval '24 hours'/$2,
- decode(md5(i::text),'hex'),(i%10)::smallint,((i/10)%4)::smallint,1,110,false FROM generate_series(1,$2)i;
+ SELECT $1::timestamptz-interval '48 hours'+(i-1)*interval '24 hours'/$2,
+ decode(md5(i::text),'hex'),CASE WHEN i%3=0 THEN 5 ELSE i%10 END,
+ CASE WHEN i%11=0 THEN 2 ELSE i%2 END,1,110,false FROM generate_series(1,2*$2)i;
  INSERT INTO advanced_hearings
- SELECT t,t,hash,CASE WHEN k<4 THEN 'AAA' ELSE 'BBB' END,100,'valid',8,1,substring(hash from 1 for 8),false
+ SELECT t,t,hash,CASE WHEN k=8 AND get_byte(hash,0)<32 THEN ''
+ ELSE ((get_byte(hash,0)*256+get_byte(hash,1)+k/5)%620)::text END,
+ 100,'valid',8,1,substring(hash from k for 8),false
  FROM advanced_packets CROSS JOIN generate_series(1,8)k;
  ANALYZE advanced_packets; ANALYZE advanced_hearings;`, pgx.QueryExecModeSimpleProtocol, end, packets)
 			if err != nil {
@@ -226,7 +229,7 @@ func BenchmarkWindow(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				for _, f := range e.families() {
-					if f.Name != "paths" && f.Name != "geography" {
+					if f.Name != "paths" && f.Name != "geography" && f.Name != "comparison" {
 						continue
 					}
 					start := time.Now()

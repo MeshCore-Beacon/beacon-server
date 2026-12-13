@@ -18,8 +18,11 @@ SELECT p.first_heard_at,p.packet_hash,p.payload_type,p.route_type,p.origin_pubke
  THEN coalesce(p.parsed_payload->>'subType',p.parsed_payload->>'type') END,
  CASE WHEN compare AND p.payload_type=11 AND length(p.parsed_payload->>'tag') BETWEEN 1 AND 64 THEN p.parsed_payload->>'tag' END,
  p.last_heard_at,p.observation_count
-FROM packets p LEFT JOIN channel_messages m ON p.payload_type=5 AND m.packet_hash=p.packet_hash,bounds
-WHERE p.first_heard_at>=lo AND p.first_heard_at<hi;
+FROM packets p LEFT JOIN LATERAL (
+ SELECT packet_hash,channel_id,content FROM channel_messages
+ WHERE p.payload_type=5 AND packet_hash=p.packet_hash LIMIT 1
+) m ON true,bounds
+WHERE p.first_heard_at>=(SELECT lo FROM bounds) AND p.first_heard_at<(SELECT hi FROM bounds);
 
 INSERT INTO result
 SELECT 'world','',to_jsonb(r) FROM (

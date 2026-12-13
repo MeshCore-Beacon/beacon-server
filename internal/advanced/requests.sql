@@ -2,10 +2,12 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 
 CREATE TEMP TABLE floods ON COMMIT DROP AS
-SELECT f.*,date_trunc('hour',t) AS hour,
+SELECT t,hash,src,dst,n,regions,assigned,date_trunc('hour',t) AS hour,
  CASE WHEN src IS NOT NULL AND dst IS NOT NULL AND assigned IS NOT NULL
  THEN extract(epoch FROM t-lag(t) OVER(PARTITION BY assigned,src,dst ORDER BY t,hash)) END gap
 FROM facts f WHERE pt=0 AND rt IN(0,1);
+
+ANALYZE floods;
 
 INSERT INTO result SELECT CASE WHEN grouping(assigned)=1 THEN 'world' ELSE 'assigned' END,coalesce(assigned,''),
  jsonb_build_object('metric','pair','src',src,'dst',dst,'packets',count(*),'receptions',sum(n),

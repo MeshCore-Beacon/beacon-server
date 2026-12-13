@@ -315,8 +315,8 @@ func (e Engine) ReadPage(ctx context.Context, cursor int64, page int) (Page, err
 		return p, pgx.ErrNoRows
 	}
 	err := e.Pool.QueryRow(ctx, `SELECT greatest(1,(rows_n+199)/200),coalesce(data,'[]'::jsonb)
- FROM advanced_batches LEFT JOIN advanced_pages USING(cursor_id) WHERE cursor_id=$1 AND definition=$2
- AND finish>$3 AND (page=$4 OR (rows_n=0 AND $4=0))`, cursor, e.version(), time.Now().Add(-e.Config.Retention), page).Scan(&p.Pages, &p.Rows)
+ FROM advanced_batches b LEFT JOIN advanced_pages p ON p.cursor_id=b.cursor_id AND p.page=$4
+ WHERE b.cursor_id=$1 AND definition=$2 AND finish>$3 AND (p.page IS NOT NULL OR (rows_n=0 AND $4=0))`, cursor, e.version(), time.Now().Add(-e.Config.Retention), page).Scan(&p.Pages, &p.Rows)
 	return p, err
 }
 

@@ -9,14 +9,21 @@ FROM (
  FROM facts GROUP BY pt,rt
  UNION ALL
  SELECT 'matrix',s.site,p.pt,p.rt,count(*),count(*),sum(s.n),sum(s.timed),sum(s.ms)
- FROM sites s JOIN cohort p USING(t,hash) GROUP BY s.site,p.pt,p.rt
+ FROM sites s JOIN cohort p USING(hash) GROUP BY s.site,p.pt,p.rt
 ) r;
+-- Collapse hearing bins once. Only the small set of bins is grouped again for world.
+WITH depth AS MATERIALIZED (
+ SELECT CASE WHEN job<>'modes' THEN site END site,pt,rt,validity,
+ CASE WHEN validity='valid' THEN depth END hops,CASE WHEN validity='valid' THEN width END hash_bytes,
+ count(*) receptions,count(ms) timed,sum(ms) airtime_ms
+ FROM observations,bounds GROUP BY 1,2,3,4,5,6
+)
 INSERT INTO result
 SELECT CASE WHEN site IS NULL THEN 'world' ELSE 'hearing' END,coalesce(site,''),to_jsonb(r)-'site' FROM (
- SELECT 'cohort_depth' metric,site,pt,rt,validity,CASE WHEN validity='valid' THEN depth END hops,
- CASE WHEN validity='valid' THEN width END hash_bytes,count(*) receptions,count(ms) timed,sum(ms) airtime_ms
- FROM observations,bounds GROUP BY GROUPING SETS ((2,3,4,5,6,7),(3,4,5,6,7)),hours
- HAVING grouping(site)=1 OR hours IN(24,48)
+ SELECT 'cohort_depth' metric,d.* FROM depth d
+ UNION ALL
+ SELECT 'cohort_depth',NULL,pt,rt,validity,hops,hash_bytes,sum(receptions),sum(timed),sum(airtime_ms)
+ FROM depth WHERE site IS NOT NULL GROUP BY 3,4,5,6,7
 ) r;
 
 INSERT INTO result SELECT 'world','',to_jsonb(r) FROM (

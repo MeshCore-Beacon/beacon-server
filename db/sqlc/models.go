@@ -46,10 +46,11 @@ type AdvancedHearing struct {
 }
 
 type AdvancedInstallation struct {
-	Singleton    bool      `json:"singleton"`
-	Installation uuid.UUID `json:"installation"`
-	Secret       uuid.UUID `json:"secret"`
-	Expired      int64     `json:"expired"`
+	Singleton    bool               `json:"singleton"`
+	Installation uuid.UUID          `json:"installation"`
+	Secret       uuid.UUID          `json:"secret"`
+	Expired      int64              `json:"expired"`
+	SweptBefore  pgtype.Timestamptz `json:"swept_before"`
 }
 
 type AdvancedJob struct {
@@ -84,6 +85,15 @@ type AdvancedPage struct {
 	CursorID int64           `json:"cursor_id"`
 	Page     int32           `json:"page"`
 	Data     json.RawMessage `json:"data"`
+}
+
+type AdvancedRetry struct {
+	Definition string             `json:"definition"`
+	Family     string             `json:"family"`
+	Finish     pgtype.Timestamptz `json:"finish"`
+	Source     string             `json:"source"`
+	Attempts   int32              `json:"attempts"`
+	RetryAt    pgtype.Timestamptz `json:"retry_at"`
 }
 
 type AlertOutbox struct {

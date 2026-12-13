@@ -68,8 +68,32 @@ func (e Engine) next(ctx context.Context, tx pgx.Tx) (*job, error) {
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
+	blocked := map[key]string{}
+	retryRows, err := tx.Query(ctx, "SELECT family,finish,source FROM advanced_retries WHERE definition=$1 AND retry_at>now()", e.version())
+	if err != nil {
+		return nil, err
+	}
+	for retryRows.Next() {
+		var k key
+		var stamp string
+		if err := retryRows.Scan(&k.name, &k.end, &stamp); err != nil {
+			retryRows.Close()
+			return nil, err
+		}
+		k.end = k.end.UTC()
+		blocked[k] = stamp
+	}
+	if err := retryRows.Err(); err != nil {
+		return nil, err
+	}
+	// A late family in the list can need older staging than the first one.
+	var pending *job
+	var oldest time.Time
 families:
 	for _, f := range e.families() {
+		if f.Hours == 1 && pending != nil {
+			return pending, nil
+		}
 		var firstSample *time.Time
 		candidates := ends
 		if f.Name == "telemetry" {
@@ -154,10 +178,21 @@ families:
 				}
 				stamp = fmt.Sprintf("%x", hash.Sum(nil))
 			}
-			if done[key{f.Name, end}] != stamp {
-				return &job{f, end, stamp}, nil
+			k := key{f.Name, end}
+			if done[k] == stamp || blocked[k] == stamp {
+				continue
 			}
+			candidate := &job{f, end, stamp}
+			if f.Hours == 1 {
+				return candidate, nil
+			}
+			// Adverts use core only. Candidates need 168h of core but just 65h of staging.
+			input := start.Add(-time.Duration(f.Warm) * time.Hour)
+			if pending == nil || (f.Name != "adverts" && (pending.Name == "adverts" || input.Before(oldest))) {
+				pending, oldest = candidate, input
+			}
+			break
 		}
 	}
-	return nil, nil
+	return pending, nil
 }

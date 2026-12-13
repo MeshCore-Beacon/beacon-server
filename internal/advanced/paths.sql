@@ -17,6 +17,6 @@ INSERT INTO result SELECT 'hearing',site,to_jsonb(r)-'site' FROM (
  SELECT 'local_path' metric,site,pt,rt,nearest,deepest,diversity,
  count(*) packets,sum(n) receptions,sum(timed) timed,sum(ms) airtime_ms,
  sum(null_paths) null_paths,sum(empty_paths) empty_paths
- FROM sites JOIN cohort USING(t,hash) WHERE rt IN(0,1) AND pt<>9
+ FROM sites JOIN cohort USING(hash) WHERE rt IN(0,1) AND pt<>9
  GROUP BY site,pt,rt,nearest,deepest,diversity
 ) r;

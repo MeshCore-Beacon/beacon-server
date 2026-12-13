@@ -4,10 +4,10 @@
 -- Preaggregate each advertised key once per hearing site for both cohorts.
 CREATE TEMP TABLE advertised ON COMMIT DROP AS
 SELECT upper(trim(iata)) site,encode(substring(origin_pubkey FROM 1 FOR 1),'hex') prefix,origin_pubkey,
- sum(observations) receptions,CASE WHEN labels THEN max(name) END label
+ sum(observations) receptions,max(name) FILTER(WHERE labels) label
 FROM analytics_hourly_advert_hearings,bounds
 WHERE hour>=hi-interval '168 hours' AND hour<hi AND trim(iata)<>''
-GROUP BY 1,2,3,labels;
+GROUP BY 1,2,3;
 ANALYZE advertised;
 
 -- Every assigned pair contributes once per side, including zero matches.

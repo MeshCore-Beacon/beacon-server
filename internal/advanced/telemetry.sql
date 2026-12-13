@@ -9,8 +9,8 @@ WITH samples AS (
  WINDOW w AS (PARTITION BY observer_id ORDER BY reported_at)
 ), coverage AS (
  SELECT observer_id,count(*) samples,count(status_site) site_samples,
- CASE WHEN count(DISTINCT status_site)>1 THEN 'moving' WHEN count(status_site)=count(*) THEN 'status_topic' ELSE 'unknown' END assignment,
- CASE WHEN count(DISTINCT status_site)=1 AND count(status_site)=count(*) THEN min(status_site) END site,count(uptime_seconds) uptime_n,count(airtime_rx_secs) rx_n,count(airtime_tx_secs) tx_n,
+ CASE WHEN min(status_site)<>max(status_site) THEN 'moving' WHEN count(status_site)=count(*) THEN 'status_topic' ELSE 'unknown' END assignment,
+ CASE WHEN min(status_site)=max(status_site) AND count(status_site)=count(*) THEN min(status_site) END site,count(uptime_seconds) uptime_n,count(airtime_rx_secs) rx_n,count(airtime_tx_secs) tx_n,
  count(*) FILTER(WHERE uptime_seconds<up OR airtime_rx_secs<rx OR airtime_tx_secs<tx) resets,
  max(extract(epoch FROM reported_at-prev)) max_gap_s,count(prev) intervals,
  count(DISTINCT floor(extract(epoch FROM reported_at-lo)/cadence)) slots

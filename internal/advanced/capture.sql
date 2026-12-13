@@ -2,7 +2,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 
 CREATE TEMP TABLE heard ON COMMIT DROP AS
-SELECT o.heard_at heard,p.first_heard_at t,p.packet_hash hash,upper(trim(o.iata)) site,
+SELECT o.heard_at heard,p.first_heard_at t,o.packet_hash hash,upper(trim(o.iata)) site,
  CASE WHEN o.airtime_ms >= 0 AND o.airtime_ms < 'Infinity'::real THEN o.airtime_ms::float8 END ms,
  CASE WHEN p.payload_type=9 THEN 'trace'
  WHEN (o.path_length_byte BETWEEN 0 AND 191) IS NOT TRUE THEN 'length'
@@ -12,8 +12,12 @@ SELECT o.heard_at heard,p.first_heard_at t,p.packet_hash hash,upper(trim(o.iata)
  WHEN coalesce(octet_length(o.path_bytes),0)<>o.hash_size::int*o.hop_count THEN 'bytes'
  ELSE 'valid' END validity, o.hop_count depth,o.hash_size width,o.path_bytes path,
  o.observer_id,p.payload_type pt,p.route_type rt,o.airtime_ms IS NOT NULL supplied
-FROM packet_observations o JOIN packets p USING(packet_hash), bounds
-WHERE o.heard_at>=lo AND o.heard_at<hi;
+-- Probe the packet key for this hour only. The lateral lookup lets PostgreSQL
+-- memoize repeated hashes without hashing the entire retained packet table.
+FROM packet_observations o JOIN LATERAL (
+ SELECT first_heard_at,payload_type,route_type FROM packets WHERE packet_hash=o.packet_hash LIMIT 1
+) p ON true
+WHERE o.heard_at>=(SELECT lo FROM bounds) AND o.heard_at<(SELECT hi FROM bounds);
 
 INSERT INTO result
 SELECT 'hearing',site,to_jsonb(r)-'site' FROM (

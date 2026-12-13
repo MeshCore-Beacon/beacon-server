@@ -35,7 +35,7 @@ FROM adverts GROUP BY rt,floor(extract(epoch FROM t-prev));
 INSERT INTO result SELECT 'hearing',site,to_jsonb(r)-'site' FROM (
  SELECT 'first_advert' metric,site,pg_temp.alias(origin::text) node,rt,count(*) packets,
  count(DISTINCT date_trunc('hour',t)) active_hours,sum(n) receptions
- FROM sites JOIN cohort USING(t,hash),bounds WHERE pt=4 AND job='traffic' GROUP BY site,origin,rt
+ FROM sites JOIN cohort USING(hash),bounds WHERE pt=4 AND job='traffic' GROUP BY site,origin,rt
 ) r;
 
 INSERT INTO result SELECT 'world','',to_jsonb(r) FROM (
