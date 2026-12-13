@@ -1402,6 +1402,174 @@
                 }
             }
         },
+        "/advanced/batches/{cursor}": {
+            "get": {
+                "security": [
+                    {
+                        "StatisticsKey": []
+                    }
+                ],
+                "tags": [
+                    "Advanced"
+                ],
+                "summary": "Read one page of an immutable aggregate revision",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Batch cursor",
+                        "name": "cursor",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Zero-based page",
+                        "name": "page",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_advanced.Page"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/advanced/capabilities": {
+            "get": {
+                "security": [
+                    {
+                        "StatisticsKey": []
+                    }
+                ],
+                "tags": [
+                    "Advanced"
+                ],
+                "summary": "List sealed advanced statistics windows and collection status",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_advanced.Capabilities"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/advanced/changes": {
+            "get": {
+                "security": [
+                    {
+                        "StatisticsKey": []
+                    }
+                ],
+                "tags": [
+                    "Advanced"
+                ],
+                "summary": "Read current batch revisions in cursor order",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Exclusive cursor",
+                        "name": "after",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive batch end (RFC3339)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exclusive batch end (RFC3339)",
+                        "name": "until",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_advanced.Manifest"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/auth/app/code": {
             "post": {
                 "description": "Needs the web cookie session. The code lasts 5 minutes and is bound to the PKCE challenge (S256). redirectUri is always meshcorebeacon://auth.",
@@ -13112,6 +13280,134 @@
                 }
             }
         },
+        "internal_advanced.Availability": {
+            "type": "object",
+            "properties": {
+                "dimensions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "earliest_start": {
+                    "type": "string"
+                },
+                "family": {
+                    "type": "string"
+                },
+                "hours": {
+                    "type": "integer"
+                },
+                "last_sealed_end": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "sealed_windows": {
+                    "type": "integer"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "tail_minutes": {
+                    "type": "integer"
+                },
+                "warmup_hours": {
+                    "type": "integer"
+                }
+            }
+        },
+        "internal_advanced.Capabilities": {
+            "type": "object",
+            "properties": {
+                "bases": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "clock": {
+                    "type": "string"
+                },
+                "definition": {
+                    "type": "string"
+                },
+                "expired_through": {
+                    "type": "integer"
+                },
+                "families": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_advanced.Availability"
+                    }
+                },
+                "installation": {
+                    "type": "string"
+                },
+                "missing_request_ms": {
+                    "type": "integer"
+                },
+                "public_labels": {
+                    "type": "boolean"
+                },
+                "retention_seconds": {
+                    "type": "integer"
+                },
+                "rule_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "schema": {
+                    "type": "integer"
+                },
+                "span_edges_s": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
+        "internal_advanced.Manifest": {
+            "type": "object",
+            "properties": {
+                "batches": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
+                },
+                "installation": {
+                    "type": "string"
+                },
+                "next_cursor": {
+                    "type": "integer"
+                }
+            }
+        },
+        "internal_advanced.Page": {
+            "type": "object",
+            "properties": {
+                "cursor": {
+                    "type": "integer"
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "pages": {
+                    "type": "integer"
+                },
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
+                }
+            }
+        },
         "internal_api_handlers.APIError": {
             "type": "object",
             "properties": {
@@ -13152,6 +13448,12 @@
     "securityDefinitions": {
         "AdminKey": {
             "description": "Enter Bearer followed by the configured operator key. Use HTTPS.",
+            "type": "apiKey",
+            "name": "Authorization",
+            "in": "header"
+        },
+        "StatisticsKey": {
+            "description": "Bearer followed by the dedicated statistics export token.",
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"

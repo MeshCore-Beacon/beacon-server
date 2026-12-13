@@ -15,6 +15,7 @@ import (
 // Options names the startup settings used by the router. Adding an optional
 // route does not change New's signature or require unrelated callers to change.
 type Options struct {
+	Advanced             http.Handler
 	MaxConnsPerIP        int
 	MaxConnectsPerMinute int
 	WSSendBytesPerSecond int

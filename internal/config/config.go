@@ -425,6 +425,7 @@ type PacketsConfig struct {
 
 // AnalyticsConfig controls hourly rollup retention behaviour.
 type AnalyticsConfig struct {
+	Advanced Advanced `yaml:"advanced"`
 	// RollupRetention is how long hourly rollups are kept and the longest window /stats/series accepts. Defaults to 2160h (90 days).
 	RollupRetention duration `yaml:"rollup_retention"`
 }
@@ -577,6 +578,9 @@ func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
+			if err := cfg.Analytics.Advanced.Validate(); err != nil {
+				return nil, err
+			}
 			cfg.MeshMapper.APIKey = strings.TrimSpace(os.Getenv("MESHMAPPER_API_KEY"))
 			cfg.Auth.APIKey = os.Getenv("BEACON_API_KEY")
 			if err := cfg.validateAPIKey(); err != nil {
@@ -632,6 +636,9 @@ func Load(path string) (*Config, error) {
 	}
 	if d := cfg.Packets.Retention.Duration; d != 0 && d < 24*time.Hour {
 		return nil, fmt.Errorf("packets.retention must be at least 24h")
+	}
+	if err := cfg.Analytics.Advanced.Validate(); err != nil {
+		return nil, err
 	}
 	if d := cfg.Analytics.RollupRetention.Duration; d != 0 && d < 24*time.Hour {
 		return nil, fmt.Errorf("analytics.rollup_retention must be at least 24h")

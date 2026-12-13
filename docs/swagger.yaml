@@ -3729,6 +3729,90 @@ definitions:
         example: AAABmZ1s4CgLBvU1n1yN3v8hQm9YtVq2
         type: string
     type: object
+  internal_advanced.Availability:
+    properties:
+      dimensions:
+        items:
+          type: string
+        type: array
+      earliest_start:
+        type: string
+      family:
+        type: string
+      hours:
+        type: integer
+      last_sealed_end:
+        type: string
+      reason:
+        type: string
+      sealed_windows:
+        type: integer
+      state:
+        type: string
+      tail_minutes:
+        type: integer
+      warmup_hours:
+        type: integer
+    type: object
+  internal_advanced.Capabilities:
+    properties:
+      bases:
+        items:
+          type: string
+        type: array
+      clock:
+        type: string
+      definition:
+        type: string
+      expired_through:
+        type: integer
+      families:
+        items:
+          $ref: '#/definitions/internal_advanced.Availability'
+        type: array
+      installation:
+        type: string
+      missing_request_ms:
+        type: integer
+      public_labels:
+        type: boolean
+      retention_seconds:
+        type: integer
+      rule_ids:
+        items:
+          type: string
+        type: array
+      schema:
+        type: integer
+      span_edges_s:
+        items:
+          type: integer
+        type: array
+    type: object
+  internal_advanced.Manifest:
+    properties:
+      batches:
+        items:
+          type: object
+        type: array
+      installation:
+        type: string
+      next_cursor:
+        type: integer
+    type: object
+  internal_advanced.Page:
+    properties:
+      cursor:
+        type: integer
+      page:
+        type: integer
+      pages:
+        type: integer
+      rows:
+        items:
+          type: object
+        type: array
+    type: object
   internal_api_handlers.APIError:
     properties:
       code:
@@ -4714,6 +4798,115 @@ paths:
       summary: Disable or enable a user
       tags:
       - Admin
+  /advanced/batches/{cursor}:
+    get:
+      parameters:
+      - description: Batch cursor
+        in: path
+        name: cursor
+        required: true
+        type: integer
+      - description: Zero-based page
+        in: query
+        name: page
+        type: integer
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_advanced.Page'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties: true
+            type: object
+        "410":
+          description: Gone
+          schema:
+            additionalProperties: true
+            type: object
+        "503":
+          description: Service Unavailable
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - StatisticsKey: []
+      summary: Read one page of an immutable aggregate revision
+      tags:
+      - Advanced
+  /advanced/capabilities:
+    get:
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_advanced.Capabilities'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties: true
+            type: object
+        "503":
+          description: Service Unavailable
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - StatisticsKey: []
+      summary: List sealed advanced statistics windows and collection status
+      tags:
+      - Advanced
+  /advanced/changes:
+    get:
+      parameters:
+      - description: Exclusive cursor
+        in: query
+        name: after
+        type: integer
+      - description: Inclusive batch end (RFC3339)
+        in: query
+        name: from
+        type: string
+      - description: Exclusive batch end (RFC3339)
+        in: query
+        name: until
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_advanced.Manifest'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties: true
+            type: object
+        "410":
+          description: Gone
+          schema:
+            additionalProperties: true
+            type: object
+        "503":
+          description: Service Unavailable
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - StatisticsKey: []
+      summary: Read current batch revisions in cursor order
+      tags:
+      - Advanced
   /auth/app/code:
     post:
       consumes:
@@ -9218,6 +9411,11 @@ schemes:
 securityDefinitions:
   AdminKey:
     description: Enter Bearer followed by the configured operator key. Use HTTPS.
+    in: header
+    name: Authorization
+    type: apiKey
+  StatisticsKey:
+    description: Bearer followed by the dedicated statistics export token.
     in: header
     name: Authorization
     type: apiKey

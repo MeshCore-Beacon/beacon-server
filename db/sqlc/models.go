@@ -18,6 +18,72 @@ type Account struct {
 	DeactivatedAt pgtype.Timestamptz `json:"deactivated_at"`
 }
 
+type AdvancedBatch struct {
+	Family     string             `json:"family"`
+	StartAt    pgtype.Timestamptz `json:"start_at"`
+	Finish     pgtype.Timestamptz `json:"finish"`
+	Basis      string             `json:"basis"`
+	Region     string             `json:"region"`
+	Definition string             `json:"definition"`
+	Revision   int64              `json:"revision"`
+	CursorID   int64              `json:"cursor_id"`
+	Checksum   string             `json:"checksum"`
+	RowsN      int64              `json:"rows_n"`
+}
+
+type AdvancedHearing struct {
+	Heard    pgtype.Timestamptz `json:"heard"`
+	T        pgtype.Timestamptz `json:"t"`
+	Hash     []byte             `json:"hash"`
+	Site     *string            `json:"site"`
+	Ms       *float64           `json:"ms"`
+	Validity string             `json:"validity"`
+	Depth    *int16             `json:"depth"`
+	Width    *int16             `json:"width"`
+	Path     []byte             `json:"path"`
+}
+
+type AdvancedInstallation struct {
+	Singleton    bool      `json:"singleton"`
+	Installation uuid.UUID `json:"installation"`
+	Secret       uuid.UUID `json:"secret"`
+	Expired      int64     `json:"expired"`
+}
+
+type AdvancedJob struct {
+	Family     string             `json:"family"`
+	Finish     pgtype.Timestamptz `json:"finish"`
+	Source     string             `json:"source"`
+	Definition string             `json:"definition"`
+	Completed  pgtype.Timestamptz `json:"completed"`
+}
+
+type AdvancedPacket struct {
+	T             pgtype.Timestamptz `json:"t"`
+	Hash          []byte             `json:"hash"`
+	Pt            *int16             `json:"pt"`
+	Rt            *int16             `json:"rt"`
+	Origin        []byte             `json:"origin"`
+	ScopeID       *int32             `json:"scope_id"`
+	Hdr           *int32             `json:"hdr"`
+	Payload       *int32             `json:"payload"`
+	Channel       *string            `json:"channel"`
+	Decoded       *bool              `json:"decoded"`
+	Rule          *string            `json:"rule"`
+	Src           *string            `json:"src"`
+	Dst           *string            `json:"dst"`
+	Subtype       *string            `json:"subtype"`
+	Tag           *string            `json:"tag"`
+	SnapshotLast  pgtype.Timestamptz `json:"snapshot_last"`
+	SnapshotCount *int64             `json:"snapshot_count"`
+}
+
+type AdvancedPage struct {
+	CursorID int64           `json:"cursor_id"`
+	Page     int32           `json:"page"`
+	Data     json.RawMessage `json:"data"`
+}
+
 type AlertOutbox struct {
 	ID                 int64              `json:"id"`
 	UserID             uuid.UUID          `json:"user_id"`

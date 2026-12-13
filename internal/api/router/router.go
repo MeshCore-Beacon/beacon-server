@@ -182,6 +182,9 @@ func New(h *hub.Hub, reader api.Reader, workers []*ingest.Worker, opts Options) 
 		})
 
 		// Protect the entire subtree, including its root and unknown paths.
+		if opts.Advanced != nil {
+			r.Mount("/advanced", opts.Advanced)
+		}
 		r.Mount("/admin", mw.BearerAuth(opts.Auth.APIKey, handlers.AdminRouter(runtimeConfig, opts.AdminRoutes)))
 	})
 

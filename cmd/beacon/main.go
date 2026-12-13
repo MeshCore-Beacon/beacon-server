@@ -22,6 +22,7 @@ import (
 	pgdata "github.com/MeshCore-Beacon/beacon-server/db/planguard"
 	"github.com/MeshCore-Beacon/beacon-server/db/planpolicy"
 	"github.com/MeshCore-Beacon/beacon-server/docs"
+	"github.com/MeshCore-Beacon/beacon-server/internal/advanced"
 	"github.com/MeshCore-Beacon/beacon-server/internal/alerts"
 	"github.com/MeshCore-Beacon/beacon-server/internal/api"
 	"github.com/MeshCore-Beacon/beacon-server/internal/api/handlers"
@@ -72,6 +73,11 @@ var version = "dev"
 //	@BasePath	/api/v1
 
 //	@schemes	http https
+
+// @securityDefinitions.apikey StatisticsKey
+// @in header
+// @name Authorization
+// @description Bearer followed by the dedicated statistics export token.
 
 // @securityDefinitions.apikey AdminKey
 // @in header
@@ -660,6 +666,27 @@ func main() {
 		background.PayloadTypeBackfillTask(maintStore, time.Minute),
 		background.PgStatsTask(maintStore, time.Minute),
 	}
+	statsEngine := advanced.Engine{Pool: pools.Maint, Config: cfg.Analytics.Advanced, Cadence: resolved.TelemetryResolution, TelemetryRetention: resolved.TelemetryRetention}
+	if mode.Jobs {
+		installed := statsEngine.Config.Enabled
+		if !installed {
+			if err := pools.Maint.QueryRow(ctx, "SELECT EXISTS(SELECT FROM advanced_installation)").Scan(&installed); err != nil {
+				slog.Warn("advanced statistics cleanup unavailable", "error", err)
+			}
+		}
+		if installed {
+			tasks = append(tasks, background.Task{Name: "advanced_statistics", Interval: time.Minute, Run: statsEngine.Pass})
+		}
+	}
+	statsReader := statsEngine
+	statsReader.Pool = pools.APICustom
+	if statsReader.Pool == nil {
+		statsReader.Pool = pools.APILegacy
+	}
+	exportStats := statsReader.Export(os.Getenv("BEACON_STATISTICS_KEY"), cfg.Auth.APIKey)
+	if statsEngine.Config.Enabled && statsEngine.Config.Export && exportStats == nil {
+		slog.Warn("statistics export disabled: configure a distinct BEACON_STATISTICS_KEY of at least 32 characters")
+	}
 	// The all-regions default Analytics views stay cached across rolls; without Redis there's nothing to fill.
 	if cr, ok := reader.(*cache.CachedReader); ok {
 		stats := handlers.StatsRouter(cr, handlers.StatsOptions{Scopes: scopes, SeriesWindow: resolved.RollupRetention})
@@ -780,6 +807,7 @@ func main() {
 	// Load already validated the section, so this cannot fail.
 	resolvedMCP, _ := cfg.MCP.Resolve()
 	r := router.New(h, reader, []*ingest.Worker{broker1, broker2}, router.Options{
+		Advanced:             exportStats,
 		MaxConnsPerIP:        resolved.MaxConnsPerIP,
 		MaxConnectsPerMinute: resolved.MaxConnectsPerMinute,
 		WSSendBytesPerSecond: resolved.WSSendBytesPerSecond,
