@@ -4,7 +4,7 @@
 DELETE FROM advanced_hearings USING bounds WHERE heard>=lo AND heard<hi;
 DELETE FROM advanced_packets USING bounds WHERE t>=lo AND t<hi;
 INSERT INTO advanced_hearings
-SELECT heard,t,hash,site,ms,validity,depth,width,CASE WHEN keep_paths AND validity='valid' THEN path END
+SELECT heard,t,hash,site,ms,validity,depth,width,CASE WHEN keep_paths AND validity='valid' THEN path END,supplied AND ms IS NULL
 FROM heard,bounds;
 INSERT INTO advanced_packets
 SELECT p.first_heard_at,p.packet_hash,p.payload_type,p.route_type,p.origin_pubkey,p.scope_id,

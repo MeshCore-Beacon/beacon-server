@@ -1517,8 +1517,32 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "integer",
-                        "description": "Exclusive cursor",
+                        "description": "Exclusive cursor for this filter combination",
                         "name": "after",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "One family from capabilities",
+                        "name": "family",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "world",
+                            "hearing",
+                            "assigned",
+                            "origin"
+                        ],
+                        "type": "string",
+                        "description": "One geographic basis",
+                        "name": "basis",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Include bounded single-page batches",
+                        "name": "inline",
                         "in": "query"
                     },
                     {
@@ -13297,6 +13321,9 @@ const docTemplate = `{
                 "family": {
                     "type": "string"
                 },
+                "first_sealed_end": {
+                    "type": "string"
+                },
                 "hours": {
                     "type": "integer"
                 },
@@ -13329,6 +13356,12 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "change_filters": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "clock": {
                     "type": "string"
                 },
@@ -13343,6 +13376,9 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/internal_advanced.Availability"
                     }
+                },
+                "inline_pages": {
+                    "type": "boolean"
                 },
                 "installation": {
                     "type": "string"
@@ -13380,6 +13416,12 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "type": "object"
+                    }
+                },
+                "inline_pages": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_advanced.Page"
                     }
                 },
                 "installation": {

@@ -102,7 +102,7 @@ func TestIntegrationPublication(t *testing.T) {
 	get("/changes?after=-1", key, 400)
 	get("/changes?from=invalid", key, 400)
 	var c Capabilities
-	if err := json.Unmarshal([]byte(get("/capabilities", key, 200)), &c); err != nil || len(c.Families) == 0 || c.Families[0].Count != 2 || c.Families[0].Latest.Location() != time.UTC {
+	if err := json.Unmarshal([]byte(get("/capabilities", key, 200)), &c); err != nil || len(c.Families) == 0 || c.Families[0].Count != 2 || c.Families[0].FirstEnd == nil || !c.Families[0].FirstEnd.Equal(h.Add(time.Hour)) || c.Families[0].Latest.Location() != time.UTC {
 		t.Fatal(c, err)
 	}
 	var m Manifest

@@ -3366,8 +3366,8 @@ const insertObserverTelemetry = `-- name: InsertObserverTelemetry :exec
 INSERT INTO observer_telemetry (
     observer_id, reported_at, battery_voltage_mv, airtime_tx_secs,
     airtime_rx_secs, noise_floor_db, uptime_seconds, queue_length,
-    debug_flags, receive_errors
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    debug_flags, receive_errors, status_site
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 ON CONFLICT (observer_id, reported_at) DO NOTHING
 `
 
@@ -3382,6 +3382,7 @@ type InsertObserverTelemetryParams struct {
 	QueueLength      *int32             `json:"queue_length"`
 	DebugFlags       *int32             `json:"debug_flags"`
 	ReceiveErrors    *int32             `json:"receive_errors"`
+	StatusSite       *string            `json:"status_site"`
 }
 
 // Inserts a telemetry snapshot for an observer. The reported_at timestamp should
@@ -3398,6 +3399,7 @@ func (q *Queries) InsertObserverTelemetry(ctx context.Context, arg InsertObserve
 		arg.QueueLength,
 		arg.DebugFlags,
 		arg.ReceiveErrors,
+		arg.StatusSite,
 	)
 	return err
 }

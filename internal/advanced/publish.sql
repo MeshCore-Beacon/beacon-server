@@ -15,10 +15,11 @@ WITH keys AS (
 )
 SELECT f.*,b.cursor_id old_id,coalesce(b.revision,0)+1 revision
 FROM fingerprints f CROSS JOIN bounds LEFT JOIN advanced_batches b ON b.family=job AND b.finish=hi AND b.basis=f.basis AND b.region=f.region
-WHERE b.checksum IS DISTINCT FROM f.checksum OR b.definition IS DISTINCT FROM version;
+WHERE b.checksum IS DISTINCT FROM f.checksum OR b.definition IS DISTINCT FROM version
+ OR (NOT b.regional AND job IN ('paths','load','geography','traffic','comparison','pairs','candidates'));
 DELETE FROM advanced_batches b USING changed c WHERE b.cursor_id=c.old_id;
-INSERT INTO advanced_batches(family,start_at,finish,basis,region,definition,revision,checksum,rows_n)
-SELECT job,lo,hi,basis,region,version,revision,checksum,rows_n FROM changed,bounds;
+INSERT INTO advanced_batches(family,start_at,finish,basis,region,definition,revision,checksum,rows_n,regional)
+SELECT job,lo,hi,basis,region,version,revision,checksum,rows_n,true FROM changed,bounds;
 INSERT INTO advanced_pages
 SELECT b.cursor_id,((seq-1)/200)::int,jsonb_agg(data ORDER BY seq)
 FROM numbered JOIN changed USING(basis,region) JOIN advanced_batches b USING(basis,region),bounds

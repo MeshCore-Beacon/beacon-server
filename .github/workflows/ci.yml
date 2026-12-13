@@ -66,6 +66,11 @@ jobs:
           BEACON_TEST_POSTGRES_DSN: postgres://postgres:backup-ci-only@127.0.0.1:5432/postgres?sslmode=disable
         run: go test ./cmd/beacon -run '^Test(BackupConfiguration|ReadOnlyBootWritesNothing|PollingEndToEnd|AccountsEndToEnd|PortalEndToEnd)Postgres$' -count=1 -v
 
+      - name: Verify advanced statistics and revision export against PostgreSQL 16
+        env:
+          BEACON_TEST_POSTGRES_DSN: postgres://postgres:backup-ci-only@127.0.0.1:5432/postgres?sslmode=disable
+        run: go test ./internal/advanced -count=1
+
       - name: Verify stats and endpoint queries against PostgreSQL 16
         env:
           BEACON_TEST_POSTGRES_DSN: postgres://postgres:backup-ci-only@127.0.0.1:5432/postgres?sslmode=disable

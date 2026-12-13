@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/MeshCore-Beacon/beacon-server/internal/api/middleware"
 	"github.com/go-chi/chi/v5"
+	chiMiddleware "github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -24,7 +26,7 @@ func (e Engine) Export(token, admin string) http.Handler {
 	}
 	r := chi.NewRouter()
 	r.Get("/capabilities", e.capabilities)
-	r.Get("/changes", e.changes)
+	r.With(chiMiddleware.Compress(4)).Get("/changes", e.changes)
 	r.Get("/batches/{cursor}", e.batch)
 	return middleware.BearerAuth(token, r)
 }
@@ -33,12 +35,15 @@ type Availability struct {
 	Dimensions []string `json:"dimensions"`
 	family
 	State    string     `json:"state"`
+	FirstEnd *time.Time `json:"first_sealed_end"`
 	Earliest *time.Time `json:"earliest_start"`
 	Latest   *time.Time `json:"last_sealed_end"`
 	Count    int        `json:"sealed_windows"`
 	Reason   string     `json:"reason,omitempty"`
 }
 type Capabilities struct {
+	ChangeFilters    []string       `json:"change_filters"`
+	InlinePages      bool           `json:"inline_pages"`
 	Schema           int            `json:"schema"`
 	Clock            string         `json:"clock"`
 	RetentionSeconds int64          `json:"retention_seconds"`
@@ -55,6 +60,7 @@ type Capabilities struct {
 type Manifest struct {
 	Installation string            `json:"installation"`
 	Batches      []json.RawMessage `json:"batches" swaggertype:"array,object"`
+	Inline       []Page            `json:"inline_pages,omitempty"`
 	Next         int64             `json:"next_cursor"`
 }
 type Page struct {
@@ -80,21 +86,23 @@ func (e Engine) identity(ctx context.Context) (string, int64, error) {
 	return id, floor, err
 }
 
+var bases = []string{"world", "hearing", "origin", "assigned"}
+
 var dimensions = map[string][]string{
 	"capture":    {"observer", "site", "pt", "rt", "depth", "width", "validity"},
 	"core":       {"observer", "site", "pt", "node", "scope", "depth", "width"},
-	"telemetry":  {"observer", "cadence"},
-	"geography":  {"site", "origin", "destination", "pt", "rt", "hour", "regions"},
-	"paths":      {"site", "pt", "rt", "bytes", "hops", "relays", "band", "diversity"},
-	"load":       {"site", "pt", "rt", "hops", "hash_bytes"},
+	"telemetry":  {"observer", "cadence", "site", "assignment"},
+	"geography":  {"site", "origin", "destination", "pt", "rt", "hour", "regions", "validity", "hops", "hash_bytes"},
+	"paths":      {"site", "pt", "rt", "bytes", "hops", "relays", "band", "diversity", "short_advert", "level"},
+	"load":       {"site", "pt", "rt", "hops", "hash_bytes", "validity"},
 	"modes":      {"site", "pt", "rt", "hops", "hash_bytes"},
 	"direct":     {"assigned", "kind", "bin"},
-	"pairs":      {"assigned", "src", "dst"},
-	"traffic":    {"assigned", "src", "dst", "channel", "rule", "node", "pt", "rt", "site"},
+	"pairs":      {"assigned", "src", "dst", "site", "world_rank", "local_rank"},
+	"traffic":    {"assigned", "src", "dst", "channel", "rule", "node", "pt", "rt", "site", "hash_collision", "bin", "singleton"},
 	"timing":     {"assigned", "src", "dst", "hour", "minute", "elapsed_minute", "rounded_s"},
-	"comparison": {"rule", "rt", "subtype", "measured", "collision", "response_only"},
+	"comparison": {"site", "rule", "pt", "rt", "subtype", "measured", "collision", "response_only", "request_only", "estimate_ms"},
 	"adverts":    {"node", "node_type", "dominant"},
-	"candidates": {"assigned", "src", "dst", "site", "side"},
+	"candidates": {"assigned", "src", "dst", "site", "side", "rank", "hearing_sites"},
 }
 
 // @Summary List sealed advanced statistics windows and collection status
@@ -110,8 +118,12 @@ func (e Engine) capabilities(w http.ResponseWriter, r *http.Request) {
 		failure(w, 503)
 		return
 	}
-	c := Capabilities{Schema: 1, Clock: "UTC", RetentionSeconds: int64(e.Config.Retention.Seconds()), SpanEdges: []int{0, 1, 2, 5, 10, 30, 60},
-		Installation: id, Definition: e.version(), Bases: []string{"world", "hearing", "origin", "assigned"}, Labels: e.Config.Labels, Expired: floor, Rules: []string{}, Estimate: e.Config.EstimateMS}
+	c := Capabilities{
+		Schema: 1, Clock: "UTC", RetentionSeconds: int64(e.Config.Retention.Seconds()),
+		SpanEdges: []int{0, 1, 2, 5, 10, 30, 60}, Installation: id, Definition: e.version(),
+		Bases: bases, ChangeFilters: []string{"family", "basis"}, InlinePages: true,
+		Labels: e.Config.Labels, Expired: floor, Rules: []string{}, Estimate: e.Config.EstimateMS,
+	}
 	for _, rule := range e.Config.Rules {
 		c.Rules = append(c.Rules, rule.ID)
 	}
@@ -154,7 +166,9 @@ func (e Engine) capabilities(w http.ResponseWriter, r *http.Request) {
 			a.State = "warming"
 			a.Reason = "no sealed window with intact inputs"
 		default:
-			start := a.Earliest.UTC().Add(-time.Duration(f.Hours) * time.Hour)
+			first := a.Earliest.UTC()
+			a.FirstEnd = &first
+			start := first.Add(-time.Duration(f.Hours) * time.Hour)
 			a.Earliest = &start
 			end := a.Latest.UTC()
 			a.Latest = &end
@@ -176,7 +190,10 @@ func (e Engine) capabilities(w http.ResponseWriter, r *http.Request) {
 // @Summary Read current batch revisions in cursor order
 // @Tags Advanced
 // @Security StatisticsKey
-// @Param after query integer false "Exclusive cursor"
+// @Param after query integer false "Exclusive cursor for this filter combination"
+// @Param family query string false "One family from capabilities"
+// @Param basis query string false "One geographic basis" Enums(world,hearing,assigned,origin)
+// @Param inline query boolean false "Include bounded single-page batches"
 // @Param from query string false "Inclusive batch end (RFC3339)"
 // @Param until query string false "Exclusive batch end (RFC3339)"
 // @Success 200 {object} Manifest
@@ -184,6 +201,13 @@ func (e Engine) capabilities(w http.ResponseWriter, r *http.Request) {
 // @Router /advanced/changes [get]
 func (e Engine) changes(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	filter := changeFilter{family: q.Get("family"), basis: q.Get("basis"), inline: q.Get("inline") == "true"}
+	if q.Has("family") && (len(q["family"]) != 1 || dimensions[filter.family] == nil) ||
+		q.Has("basis") && (len(q["basis"]) != 1 || !slices.Contains(bases, filter.basis)) ||
+		q.Has("inline") && (len(q["inline"]) != 1 || (!filter.inline && q.Get("inline") != "false")) {
+		failure(w, 400)
+		return
+	}
 	var after int64
 	var err error
 	if q.Has("after") {
@@ -216,7 +240,7 @@ func (e Engine) changes(w http.ResponseWriter, r *http.Request) {
 		failure(w, 410)
 		return
 	}
-	m, err := e.list(r.Context(), id, after, from, until)
+	m, err := e.list(r.Context(), id, after, from, until, filter)
 	if err != nil {
 		failure(w, 503)
 		return
@@ -233,11 +257,22 @@ func (e Engine) ListRange(ctx context.Context, after int64, from, until time.Tim
 	if err != nil {
 		return Manifest{}, err
 	}
-	return e.list(ctx, id, after, from, until)
+	return e.list(ctx, id, after, from, until, changeFilter{})
 }
 
-func (e Engine) list(ctx context.Context, id string, after int64, from, until time.Time) (Manifest, error) {
-	rows, err := e.Pool.Query(ctx, `SELECT cursor_id,jsonb_build_object('cursor',cursor_id,'family',family,
+type changeFilter struct {
+	family, basis string
+	inline        bool
+}
+
+func (e Engine) list(ctx context.Context, id string, after int64, from, until time.Time, filter changeFilter) (Manifest, error) {
+	rows, err := e.Pool.Query(ctx, `WITH selected AS MATERIALIZED (
+ SELECT * FROM advanced_batches WHERE definition=$1 AND cursor_id>$2 AND finish>=$3 AND finish<$4
+ AND ($5='' OR family=$5) AND ($6='' OR basis=$6) ORDER BY cursor_id LIMIT 100
+ )
+ SELECT cursor_id,jsonb_build_object('cursor',cursor_id,'family',family,'regional',regional,
+ 'observations_until',to_char((finish + CASE WHEN family IN ('comparison','paths') THEN interval '10 minutes'
+ WHEN family IN ('geography','load') THEN interval '5 minutes' ELSE interval '0' END) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
  'definition',definition,'start',to_char(start_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
  'end',to_char(finish AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),'basis',basis,'region',region,'revision',revision,
  'checksum',checksum,'rows',rows_n,'pages',greatest(1,(rows_n+199)/200),'state','complete','quality',CASE
@@ -246,19 +281,26 @@ func (e Engine) list(ctx context.Context, id string, after int64, from, until ti
  WHEN family='timing' THEN 'left censored at warmup start'
  WHEN family='paths' THEN 'validated paths and measured airtime only for costs'
  WHEN family='geography' THEN 'inferred origins'
- ELSE 'see row denominators' END)
- FROM advanced_batches WHERE definition=$1 AND cursor_id>$2 AND finish>=$3 AND finish<$4 ORDER BY cursor_id LIMIT 100`, e.version(), after, from, until)
+ ELSE 'see row denominators' END),
+ CASE WHEN $7 AND rows_n=0 THEN '[]'::jsonb WHEN $7 AND rows_n<=200 THEN
+   (SELECT data FROM advanced_pages p WHERE p.cursor_id=s.cursor_id AND page=0 AND octet_length(data::text)<=65536) END
+ FROM selected s ORDER BY cursor_id`, e.version(), after, from, until, filter.family, filter.basis, filter.inline)
 	if err != nil {
 		return Manifest{}, err
 	}
 	defer rows.Close()
-	m := Manifest{id, []json.RawMessage{}, after}
+	m := Manifest{Installation: id, Batches: []json.RawMessage{}, Next: after}
+	remaining := 2 << 20
 	for rows.Next() {
-		var data json.RawMessage
-		if err = rows.Scan(&m.Next, &data); err != nil {
+		var data, page json.RawMessage
+		if err = rows.Scan(&m.Next, &data, &page); err != nil {
 			return Manifest{}, err
 		}
 		m.Batches = append(m.Batches, data)
+		if len(page) > 0 && len(page) <= remaining {
+			remaining -= len(page)
+			m.Inline = append(m.Inline, Page{Cursor: m.Next, Pages: 1, Rows: page})
+		}
 	}
 	if err = rows.Err(); err != nil {
 		return Manifest{}, err

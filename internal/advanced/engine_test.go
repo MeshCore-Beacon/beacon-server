@@ -116,12 +116,12 @@ func TestIntegrationAdvanced(t *testing.T) {
 		`(SELECT count(DISTINCT v->>'observer') FROM exported WHERE metric='activity')=(SELECT count(DISTINCT observer_id) FROM packet_observations)`,
 		`(SELECT count(DISTINCT (region,v->>'observer')) FROM exported WHERE metric='activity')=(SELECT count(DISTINCT (iata,observer_id)) FROM packet_observations)`,
 		`(SELECT sum((v->>'samples')::int) FROM exported WHERE metric='coverage')=(SELECT count(*) FROM observer_telemetry)`,
-		`(SELECT sum((v->>'packets')::int) FROM exported WHERE metric='size')=(SELECT count(*) FROM packets)`,
+		`(SELECT sum((v->>'packets')::int) FROM exported WHERE metric='size' AND basis='world')=(SELECT count(*) FROM packets)`,
 		`(SELECT sum((v->>'packets')::int) FROM exported WHERE metric='pair' AND family='pairs' AND basis='world')=(SELECT count(*) FROM packets WHERE payload_type=0 AND route_type IN (0,1))`,
-		`(SELECT sum((v->>'airtime_ms')::numeric) FROM exported WHERE metric='control')=(SELECT sum(airtime_ms::numeric) FROM packet_observations JOIN packets USING(packet_hash) WHERE packets.payload_type=11 AND route_type=2)`,
+		`(SELECT sum((v->>'airtime_ms')::numeric) FROM exported WHERE metric='control' AND basis='world')=(SELECT sum(airtime_ms::numeric) FROM packet_observations JOIN packets USING(packet_hash) WHERE packets.payload_type=11 AND route_type=2)`,
 		`(SELECT sum((v->>'receptions')::int) FROM exported WHERE metric='matrix' AND family='modes' AND basis='world')=(SELECT count(*) FROM packet_observations WHERE hop_count<>3)`,
-		`(SELECT sum((v->>'packets')::int) FROM exported WHERE metric='span' AND family='traffic')=(SELECT count(*) FROM packets WHERE route_type IN (0,1))`,
-		`abs((SELECT sum((v->>'seconds')::numeric) FROM exported WHERE metric='cost' AND v->>'level'='15')-
+		`(SELECT sum((v->>'packets')::int) FROM exported WHERE metric='span' AND family='traffic' AND basis='world')=(SELECT count(*) FROM packets WHERE route_type IN (0,1))`,
+		`abs((SELECT sum((v->>'seconds')::numeric) FROM exported WHERE metric='cost' AND basis='world' AND v->>'level'='15')-
  (SELECT sum(sec) FROM (SELECT (1+count(DISTINCT substring(path_bytes FROM i+1 FOR 1)))*avg(airtime_ms::numeric)/1000 sec
  FROM packets JOIN packet_observations USING(packet_hash) LEFT JOIN LATERAL generate_series(0,hop_count-1)i ON true
  WHERE route_type=1 AND octet_length(path_bytes)=hop_count GROUP BY packet_hash) r))<1e-12`,
@@ -134,11 +134,11 @@ func TestIntegrationAdvanced(t *testing.T) {
 		`(SELECT sum((v->>'packets')::int) FROM exported WHERE metric='earlier_direct' AND v->>'bin'='none')=6`,
 		`(SELECT sum((v->>'packets')::int) FROM exported WHERE metric='placement' AND v->>'placement'='placed')=3`,
 		`(SELECT sum((v->>'packets')::int) FROM exported WHERE metric='edge' AND region='AAA' AND v->>'destination'='BBB')=3`,
-		`(SELECT sum((v->>'packets')::int) FROM exported WHERE metric='relays' AND family='paths' AND v->>'hops'='63' AND v->>'relays'='1')=3`,
+		`(SELECT sum((v->>'packets')::int) FROM exported WHERE metric='relays' AND basis='world' AND family='paths' AND v->>'hops'='63' AND v->>'relays'='1')=3`,
 		`(SELECT sum((v->>'receptions')::int) FROM exported WHERE metric='depth' AND basis='world' AND v->>'validity'='bytes')=5`,
 		`(SELECT sum((v->>'packets')::int) FROM exported WHERE metric='channel' AND basis='world' AND family='traffic' AND v->>'rule'='sample')=1`,
-		`(SELECT sum((v->>'matches')::int) FROM exported WHERE metric='candidates' AND v->>'side'='src')=2`,
-		`(SELECT (v->>'seconds')::numeric FROM exported WHERE metric='discovery' AND v->>'level'='3' AND v->>'estimate_ms'='210')=0.31`,
+		`(SELECT sum((v->>'matches')::int) FROM exported WHERE metric='candidates' AND basis='world' AND v->>'side'='src')=2`,
+		`(SELECT (v->>'seconds')::numeric FROM exported WHERE metric='discovery' AND basis='world' AND v->>'level'='3' AND v->>'estimate_ms'='210')=0.31`,
 		`NOT EXISTS((SELECT region,sum((v->>'packets')::int),sum((v->>'receptions')::int),sum((v->>'airtime_ms')::numeric)
  FROM exported WHERE metric='matrix' AND family='load' AND basis='hearing' GROUP BY 1)
  EXCEPT ALL (SELECT trim(iata),count(DISTINCT packet_hash),count(*),sum(airtime_ms)::numeric FROM packet_observations
@@ -217,7 +217,7 @@ func BenchmarkWindow(b *testing.B) {
  SELECT $1::timestamptz-interval '24 hours'+(i-1)*interval '24 hours'/$2,
  decode(md5(i::text),'hex'),(i%10)::smallint,((i/10)%4)::smallint,1,110,false FROM generate_series(1,$2)i;
  INSERT INTO advanced_hearings
- SELECT t,t,hash,CASE WHEN k<4 THEN 'AAA' ELSE 'BBB' END,100,'valid',8,1,substring(hash from 1 for 8)
+ SELECT t,t,hash,CASE WHEN k<4 THEN 'AAA' ELSE 'BBB' END,100,'valid',8,1,substring(hash from 1 for 8),false
  FROM advanced_packets CROSS JOIN generate_series(1,8)k;
  ANALYZE advanced_packets; ANALYZE advanced_hearings;`, pgx.QueryExecModeSimpleProtocol, end, packets)
 			if err != nil {

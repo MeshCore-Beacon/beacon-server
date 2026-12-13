@@ -239,8 +239,8 @@ WHERE id = $1;
 INSERT INTO observer_telemetry (
     observer_id, reported_at, battery_voltage_mv, airtime_tx_secs,
     airtime_rx_secs, noise_floor_db, uptime_seconds, queue_length,
-    debug_flags, receive_errors
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    debug_flags, receive_errors, status_site
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, sqlc.narg(status_site))
 ON CONFLICT (observer_id, reported_at) DO NOTHING;
 
 -- name: GetObserverTelemetry :many

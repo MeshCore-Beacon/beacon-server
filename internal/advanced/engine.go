@@ -44,7 +44,7 @@ func (e Engine) families() []family {
 		}
 		add("geography", 24, 5, 0, "matrix", "geography")
 		if a.Paths {
-			add("paths", 24, 10, 0, "paths", "amplification")
+			add("paths", 24, 10, 0, "samples", "paths", "amplification")
 		}
 		add("load", 48, 5, 0, "matrix")
 		if a.Requests {
@@ -53,9 +53,9 @@ func (e Engine) families() []family {
 			add("timing", 72, 0, 2, "requests")
 		}
 		if a.Comparisons {
-			add("comparison", 48, 10, 0, "traffic", "amplification", "discovery")
+			add("comparison", 48, 10, 0, "samples", "traffic", "amplification", "discovery")
 		}
-		scripts := []string{"traffic"}
+		scripts := []string{"samples", "traffic"}
 		if a.Requests {
 			scripts = append(scripts, "requests")
 		}
@@ -66,7 +66,13 @@ func (e Engine) families() []family {
 	if a.Packets && a.Requests {
 		out = append(out, family{"candidates", 65, 0, 0, []string{"window", "requests", "pairs", "candidates"}})
 	}
-	return append(out, family{"telemetry", 1, 0, 1, []string{"telemetry"}}, family{"core", 1, 0, 0, []string{"core"}})
+	core := family{"core", 1, 0, 0, []string{"core"}}
+	if a.Packets {
+		core.scripts = append(core.scripts, "payload")
+	} else {
+		core.scripts = append(core.scripts, "counts")
+	}
+	return append(out, family{"telemetry", 1, 0, 1, []string{"telemetry"}}, core)
 }
 func (e Engine) version() string {
 	a := e.Config

@@ -85,6 +85,7 @@ type Config struct {
 	// Status messages within the same window are deduplicated via ON CONFLICT.
 	// Defaults to DefaultTelemetryResolution if zero.
 	TelemetryResolution time.Duration
+	RecordStatusSite    bool
 
 	// Uptimes is shared by the workers of every broker; nil gives the worker its own.
 	Uptimes *UptimeTracker
@@ -181,7 +182,7 @@ type DB interface {
 
 	// InsertObserverTelemetry stores a telemetry snapshot for an observer.
 	// The caller should truncate reportedAt to the configured resolution before calling.
-	InsertObserverTelemetry(ctx context.Context, observerID uuid.UUID, reportedAt time.Time, batteryMV *int32, txAirSecs, rxAirSecs *float32, noiseFloor float32, uptimeSeconds int64, queueLen, debugFlags, recvErrors *int32) error
+	InsertObserverTelemetry(ctx context.Context, observerID uuid.UUID, reportedAt time.Time, batteryMV *int32, txAirSecs, rxAirSecs *float32, noiseFloor float32, uptimeSeconds int64, queueLen, debugFlags, recvErrors *int32, statusSite *string) error
 
 	// GetObserverRadio returns the current radio settings for the given observer.
 	GetObserverRadio(ctx context.Context, observerID uuid.UUID) (RadioSettings, error)
@@ -478,7 +479,13 @@ func (w *Worker) handleMessageContext(parent context.Context, msg message) {
 	case "packets":
 		w.handlePacket(ctx, iata, pubkeyHex, msg.Payload())
 	case "status":
-		w.handleStatus(ctx, pubkeyHex, msg.Payload())
+		var site *string
+		if w.cfg.RecordStatusSite {
+			if m, ok := msg.(interface{ Retained() bool }); ok && !m.Retained() {
+				site = &iata
+			}
+		}
+		w.handleStatus(ctx, pubkeyHex, msg.Payload(), site)
 	case "neighbors":
 		w.handleNeighbors(ctx, iata, pubkeyHex, msg.Payload())
 	case "polling":

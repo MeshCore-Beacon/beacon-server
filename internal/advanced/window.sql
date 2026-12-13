@@ -5,10 +5,10 @@
 CREATE TEMP TABLE cohort ON COMMIT DROP AS
 SELECT DISTINCT ON(p.hash) p.* FROM advanced_packets p,bounds
 WHERE t>=lo-warm AND t<hi AND
- (job NOT IN ('direct','pairs','timing','candidates') OR pt=0) AND (job<>'comparison' OR pt IN (5,11)) ORDER BY p.hash,p.t;
+ (job NOT IN ('direct','pairs','timing','candidates') OR pt=0) ORDER BY p.hash,p.t;
 ANALYZE cohort;
 CREATE TEMP TABLE observations ON COMMIT DROP AS
-SELECT o.heard,p.t,o.hash,o.site,o.ms,o.validity,o.depth,o.width,o.path,p.pt,p.rt FROM advanced_hearings o JOIN cohort p USING(hash),bounds
+SELECT o.heard,p.t,o.hash,o.site,o.ms,o.rejected_airtime,o.validity,o.depth,o.width,o.path,p.pt,p.rt FROM advanced_hearings o JOIN cohort p USING(hash),bounds
 WHERE o.heard>=lo-warm AND o.heard<hi+tail AND o.t>=lo-warm AND o.t<hi;
 ANALYZE observations;
 CREATE TEMP TABLE sites ON COMMIT DROP AS

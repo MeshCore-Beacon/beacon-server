@@ -168,6 +168,7 @@ type stubDB struct {
 type telemetryRow struct {
 	at     time.Time
 	uptime int64
+	site   *string
 }
 
 // addCall is one AddChannelMessageIATA call.
@@ -240,7 +241,7 @@ func (s *stubDB) UpdateObserverStatus(_ context.Context, _ UpdateObserverStatusP
 
 func (s *stubDB) GetObserverLastIATA(_ context.Context, _ uuid.UUID) (string, error) { return "", nil }
 
-func (s *stubDB) InsertObserverTelemetry(_ context.Context, _ uuid.UUID, reportedAt time.Time, _ *int32, _, _ *float32, _ float32, uptime int64, _, _, _ *int32) error {
+func (s *stubDB) InsertObserverTelemetry(_ context.Context, _ uuid.UUID, reportedAt time.Time, _ *int32, _, _ *float32, _ float32, uptime int64, _, _, _ *int32, site *string) error {
 	if len(s.telemetryErrs) > 0 {
 		err := s.telemetryErrs[0]
 		s.telemetryErrs = s.telemetryErrs[1:]
@@ -248,7 +249,7 @@ func (s *stubDB) InsertObserverTelemetry(_ context.Context, _ uuid.UUID, reporte
 			return err
 		}
 	}
-	s.telemetry = append(s.telemetry, telemetryRow{reportedAt, uptime})
+	s.telemetry = append(s.telemetry, telemetryRow{reportedAt, uptime, site})
 	return nil
 }
 

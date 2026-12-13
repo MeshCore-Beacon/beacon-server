@@ -149,7 +149,7 @@ func dropNULs(v any) any {
 }
 
 // handleStatus processes a /status message and fans out an observerStatus event.
-func (w *Worker) handleStatus(ctx context.Context, pubkeyHex string, raw []byte) {
+func (w *Worker) handleStatus(ctx context.Context, pubkeyHex string, raw []byte, site *string) {
 	var envelope struct {
 		ObserverType    string      `json:"source"`
 		SoftwareVersion string      `json:"client_version"`
@@ -264,7 +264,11 @@ func (w *Worker) handleStatus(ctx context.Context, pubkeyHex string, raw []byte)
 			resolution = DefaultTelemetryResolution
 		}
 		// A reboot is stored at once, not held for the next window: alerts read these rows.
-		snap := w.uptimes.Begin(pubkeyHex, envelope.Stats.UptimeSeconds, w.clock().Truncate(time.Second), resolution)
+		received := w.clock().Truncate(time.Second)
+		snap := w.uptimes.Begin(pubkeyHex, envelope.Stats.UptimeSeconds, received, resolution)
+		if site != nil && !snap.At.Truncate(time.Hour).Equal(received.Truncate(time.Hour)) {
+			site = nil
+		}
 		stored := true
 		if snap.Store {
 			batteryMV := int32(envelope.Stats.BatteryMV)
@@ -277,7 +281,7 @@ func (w *Worker) handleStatus(ctx context.Context, pubkeyHex string, raw []byte)
 			if err := w.db.InsertObserverTelemetry(
 				ctx, observerID, snap.At, &batteryMV, &txAirSecs, &rxAirSecs,
 				envelope.Stats.NoiseFloor, envelope.Stats.UptimeSeconds,
-				&queueLen, &debugFlags, &recvErrors,
+				&queueLen, &debugFlags, &recvErrors, site,
 			); err != nil {
 				stored = false
 				w.log.Error(fmt.Sprintf("db: insert telemetry failed for %s", pubkeyHex), "error", err)

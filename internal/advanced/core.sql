@@ -5,9 +5,6 @@ INSERT INTO result
 SELECT 'hearing',upper(trim(iata)),jsonb_build_object('metric','receptions','receptions',observation_count,'solar_offset_h',round(approx_lng/15.0))
 FROM analytics_hourly_iata_observations a LEFT JOIN iata_codes c USING(iata),bounds WHERE hour=lo
 UNION ALL
-SELECT 'hearing',upper(trim(iata)),jsonb_build_object('metric','payload','pt',payload_type,'receptions',count)
-FROM analytics_hourly_payload_breakdown,bounds WHERE hour=lo
-UNION ALL
 SELECT 'hearing',upper(trim(iata)),jsonb_build_object('metric','identity','observer',pg_temp.alias(observer_id::text),'receptions',observation_count)
 FROM analytics_hourly_observer_identity,bounds WHERE hour=lo
 UNION ALL

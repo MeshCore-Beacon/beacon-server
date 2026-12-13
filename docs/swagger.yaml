@@ -3739,6 +3739,8 @@ definitions:
         type: string
       family:
         type: string
+      first_sealed_end:
+        type: string
       hours:
         type: integer
       last_sealed_end:
@@ -3760,6 +3762,10 @@ definitions:
         items:
           type: string
         type: array
+      change_filters:
+        items:
+          type: string
+        type: array
       clock:
         type: string
       definition:
@@ -3770,6 +3776,8 @@ definitions:
         items:
           $ref: '#/definitions/internal_advanced.Availability'
         type: array
+      inline_pages:
+        type: boolean
       installation:
         type: string
       missing_request_ms:
@@ -3794,6 +3802,10 @@ definitions:
       batches:
         items:
           type: object
+        type: array
+      inline_pages:
+        items:
+          $ref: '#/definitions/internal_advanced.Page'
         type: array
       installation:
         type: string
@@ -4865,10 +4877,27 @@ paths:
   /advanced/changes:
     get:
       parameters:
-      - description: Exclusive cursor
+      - description: Exclusive cursor for this filter combination
         in: query
         name: after
         type: integer
+      - description: One family from capabilities
+        in: query
+        name: family
+        type: string
+      - description: One geographic basis
+        enum:
+        - world
+        - hearing
+        - assigned
+        - origin
+        in: query
+        name: basis
+        type: string
+      - description: Include bounded single-page batches
+        in: query
+        name: inline
+        type: boolean
       - description: Inclusive batch end (RFC3339)
         in: query
         name: from

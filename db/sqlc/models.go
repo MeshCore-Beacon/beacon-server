@@ -29,18 +29,20 @@ type AdvancedBatch struct {
 	CursorID   int64              `json:"cursor_id"`
 	Checksum   string             `json:"checksum"`
 	RowsN      int64              `json:"rows_n"`
+	Regional   bool               `json:"regional"`
 }
 
 type AdvancedHearing struct {
-	Heard    pgtype.Timestamptz `json:"heard"`
-	T        pgtype.Timestamptz `json:"t"`
-	Hash     []byte             `json:"hash"`
-	Site     *string            `json:"site"`
-	Ms       *float64           `json:"ms"`
-	Validity string             `json:"validity"`
-	Depth    *int16             `json:"depth"`
-	Width    *int16             `json:"width"`
-	Path     []byte             `json:"path"`
+	Heard           pgtype.Timestamptz `json:"heard"`
+	T               pgtype.Timestamptz `json:"t"`
+	Hash            []byte             `json:"hash"`
+	Site            *string            `json:"site"`
+	Ms              *float64           `json:"ms"`
+	Validity        string             `json:"validity"`
+	Depth           *int16             `json:"depth"`
+	Width           *int16             `json:"width"`
+	Path            []byte             `json:"path"`
+	RejectedAirtime *bool              `json:"rejected_airtime"`
 }
 
 type AdvancedInstallation struct {
@@ -553,6 +555,7 @@ type ObserverTelemetry struct {
 	QueueLength      *int32             `json:"queue_length"`
 	DebugFlags       *int32             `json:"debug_flags"`
 	ReceiveErrors    *int32             `json:"receive_errors"`
+	StatusSite       *string            `json:"status_site"`
 }
 
 type Packet struct {

@@ -107,6 +107,14 @@ families:
 					continue
 				}
 			case "core":
+				if e.Config.Packets {
+					_, captured := done[key{"capture", end}]
+					// Leave the old count-only archive alone if no timing source remains.
+					if !captured && raw != nil && !start.After(raw.Add(30*time.Minute)) && done[key{f.Name, end}] == stamp {
+						continue
+					}
+					stamp = "payload-1:" + stamp
+				}
 			default:
 				if end.Hour() != 0 {
 					continue
@@ -120,6 +128,11 @@ families:
 					continue
 				}
 				hash := sha256.New()
+				// Rebuild additive dimensions only where staging is still intact.
+				switch f.Name {
+				case "paths", "geography", "load", "comparison", "traffic", "pairs", "candidates":
+					hash.Write([]byte("regional-1"))
+				}
 				valid := true
 				if f.Name == "candidates" {
 					first = end.Add(-168 * time.Hour)

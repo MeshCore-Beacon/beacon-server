@@ -171,7 +171,7 @@ func (s *Store) GetObserver(ctx context.Context, observerID uuid.UUID) (*api.Obs
 	return &observer, nil
 }
 
-func (s *Store) InsertObserverTelemetry(ctx context.Context, observerID uuid.UUID, reportedAt time.Time, batteryMV *int32, txAirSecs, rxAirSecs *float32, noiseFloor float32, uptimeSeconds int64, queueLen, debugFlags, recvErrors *int32) error {
+func (s *Store) InsertObserverTelemetry(ctx context.Context, observerID uuid.UUID, reportedAt time.Time, batteryMV *int32, txAirSecs, rxAirSecs *float32, noiseFloor float32, uptimeSeconds int64, queueLen, debugFlags, recvErrors *int32, statusSite *string) error {
 	return s.q.InsertObserverTelemetry(ctx, sqlc.InsertObserverTelemetryParams{
 		ObserverID:       observerID,
 		ReportedAt:       pgtype.Timestamptz{Time: reportedAt, Valid: true},
@@ -183,6 +183,7 @@ func (s *Store) InsertObserverTelemetry(ctx context.Context, observerID uuid.UUI
 		QueueLength:      queueLen,
 		DebugFlags:       debugFlags,
 		ReceiveErrors:    recvErrors,
+		StatusSite:       statusSite,
 	})
 }
 
