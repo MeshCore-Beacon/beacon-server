@@ -19,6 +19,7 @@ import (
 	"github.com/MeshCore-Beacon/beacon-server/internal/api"
 	"github.com/MeshCore-Beacon/beacon-server/internal/ingest"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/meshcore-go/meshcore-go"
@@ -588,6 +589,8 @@ func (s *Store) InsertObservation(ctx context.Context, o ingest.InsertObservatio
 		if row.Inserted {
 			s.obsCounts.Add(o.HeardAt, o.ObserverID, o.IATA)
 			s.obsActivity.Add(o.HeardAt, o.ObserverID, o.PayloadType, o.RSSI, o.SNR, o.AirtimeMs)
+		} else {
+			s.fillObservationSignal(ctx, o)
 		}
 		return row.Inserted, row.ObservationCount, nil
 	}
@@ -613,8 +616,38 @@ func (s *Store) InsertObservation(ctx context.Context, o ingest.InsertObservatio
 	if fallback.Inserted {
 		s.obsCounts.Add(o.HeardAt, o.ObserverID, o.IATA)
 		s.obsActivity.Add(o.HeardAt, o.ObserverID, o.PayloadType, o.RSSI, o.SNR, o.AirtimeMs)
+	} else {
+		s.fillObservationSignal(ctx, o)
 	}
 	return fallback.Inserted, fallback.ObservationCount, nil
+}
+
+// fillObservationSignal gives the stored row of a duplicate observation the rssi and snr it lacks, when this
+// copy has them: some brokers strip the signal fields, and their copy of a hearing can arrive first. A failure
+// is logged only, since the observation itself is stored.
+func (s *Store) fillObservationSignal(ctx context.Context, o ingest.InsertObservationParams) {
+	if o.RSSI == nil && o.SNR == nil {
+		return
+	}
+	row, err := s.q.FillObservationSignal(ctx, sqlc.FillObservationSignalParams{
+		PacketHash:     o.PacketHash,
+		ObserverID:     o.ObserverID,
+		PathLengthByte: int16(o.PathLengthByte),
+		PathBytes:      o.PathBytes,
+		Rssi:           o.RSSI,
+		Snr:            o.SNR,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("filling observation signal failed", "component", "db",
+				"packet_hash", hex.EncodeToString(o.PacketHash), "error", err)
+		}
+		return
+	}
+	s.obsActivity.FillSignal(row.HeardAt.Time, o.ObserverID, row.OldRssi, row.OldSnr, row.Rssi, row.Snr)
 }
 
 // ListNodeObservations pages a node's observations newest packet first, then newest observation within it.

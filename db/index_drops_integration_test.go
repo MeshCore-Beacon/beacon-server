@@ -59,7 +59,7 @@ func TestObservationsIndexSetPostgres(t *testing.T) {
 	if err := RunMigrations(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"idx_observations_adverts", "idx_observations_heard", "idx_observations_iata_heard",
+	want := []string{"idx_observations_adverts", "idx_observations_first_hop", "idx_observations_heard", "idx_observations_iata_heard",
 		"idx_observations_observer", "idx_observations_packet", "idx_observations_route_evidence",
 		"packet_observations_packet_hash_observer_id_key", "packet_observations_pkey"}
 	checkIndexSet(t, ctx, pool, "packet_observations", want)

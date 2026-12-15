@@ -121,6 +121,10 @@ type Reader interface {
 	// Range and Interval on the result are left empty for the handler to fill.
 	GetObserverActivity(ctx context.Context, observerID uuid.UUID, window, interval time.Duration, until time.Time) (*ObserverActivity, error)
 
+	// GetObserverBrokerSignal returns when each of the observer's brokers last delivered a received packet and one
+	// with signal. It is read fresh on every observer request: stripsSignal must not sit in a cache.
+	GetObserverBrokerSignal(ctx context.Context, observerID uuid.UUID) ([]BrokerSignal, error)
+
 	// GetObserverScopes returns the names of all transport scopes an observer has
 	// been seen forwarding packets for, ordered alphabetically.
 	GetObserverScopes(ctx context.Context, observerID uuid.UUID) ([]string, error)
@@ -276,4 +280,16 @@ type Reader interface {
 	// SearchCrossIATARoutes finds routes that cross IATA boundaries between
 	// a source and destination hash; see CrossRouteSearch.
 	SearchCrossIATARoutes(ctx context.Context, q CrossRouteSearch) ([]CrossIATARoute, error)
+
+	// ListAreaCarriers ranks the relays that carried flood adverts from one set of areas to
+	// another. ErrAreaWithoutPosition when an area cannot be placed.
+	ListAreaCarriers(ctx context.Context, q AreaCarrierQuery) (*AreaCarriers, error)
+
+	// AnalyzeCrossings counts the repeaters and steps on the paths of flood packets heard on both
+	// sides. ErrTooMuchTraffic when the packets were heard too widely to read.
+	AnalyzeCrossings(ctx context.Context, q CrossingQuery) (*Crossings, error)
+
+	// GetNodeReach says where flood packets whose first hop is the node were heard. Nil when the
+	// node is unknown, ErrNodeWithoutPosition when it cannot be placed.
+	GetNodeReach(ctx context.Context, q NodeReachQuery) (*NodeReach, error)
 }

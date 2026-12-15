@@ -54,6 +54,14 @@ type fakeStore struct {
 	electCalls  map[string]int // target hex -> ReplacePollingAssignments calls
 	idCalls     int
 	targetsFail map[string]bool
+	bindings    []PollKeyBinding
+}
+
+func (f *fakeStore) StorePollKeyBinding(_ context.Context, b PollKeyBinding, _ time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.bindings = append(f.bindings, b)
+	return nil
 }
 
 func newFakeStore() *fakeStore {

@@ -14,6 +14,7 @@
 //  4. Upsert observers + observer_brokers + iata_codes
 //  5. Upsert packets row (ON CONFLICT bump last_heard_at)
 //  6. Insert packet_observations (ON CONFLICT DO NOTHING for cross-broker dedup)
+//     A duplicate with the same path fills the stored row's missing rssi/snr (some brokers strip them)
 //  7. Match transport codes against known scopes (TRANSPORT_FLOOD/DIRECT only)
 //  8. If INSERT succeeded: capability detection, payload-type side effects, fan-out
 //
@@ -84,6 +85,7 @@ type Config struct {
 	// Status messages within the same window are deduplicated via ON CONFLICT.
 	// Defaults to DefaultTelemetryResolution if zero.
 	TelemetryResolution time.Duration
+	RecordStatusSite    bool
 
 	// Uptimes is shared by the workers of every broker; nil gives the worker its own.
 	Uptimes *UptimeTracker
@@ -92,6 +94,28 @@ type Config struct {
 // DefaultTelemetryResolution is how often an observer's status is stored as a telemetry snapshot.
 const DefaultTelemetryResolution = 15 * time.Minute
 
+// BrokerActivity is what one message says about an observer's link through a broker. Each level includes the
+// ones below it.
+type BrokerActivity uint8
+
+const (
+	BrokerSeen     BrokerActivity = iota // status or neighbours, no packet
+	BrokerPacket                         // a packet the observer sent, which never has signal
+	BrokerReceived                       // a received packet with no usable RSSI or SNR
+	BrokerSignal                         // a received packet with RSSI or SNR
+)
+
+// packetActivity classes a packet report. Only "tx" marks a sent packet; older observers give no direction.
+func packetActivity(direction string, rssi *int16, snr *float32) BrokerActivity {
+	switch {
+	case strings.EqualFold(strings.TrimSpace(direction), "tx"):
+		return BrokerPacket
+	case rssi != nil || snr != nil:
+		return BrokerSignal
+	}
+	return BrokerReceived
+}
+
 // DB is the minimal database interface the ingest pipeline depends on.
 // Wire in your real *pgxpool.Pool implementation here.
 type DB interface {
@@ -99,8 +123,8 @@ type DB interface {
 	// the Observer ID, Display Name and an error if any.
 	UpsertObserver(ctx context.Context, pubkey []byte, iata string) (uuid.UUID, string, error)
 
-	// UpsertObserverBroker records that this observer was seen on brokerName.
-	UpsertObserverBroker(ctx context.Context, observerID uuid.UUID, brokerName string, isPacket bool) error
+	// UpsertObserverBroker records that this observer was seen on brokerName, and what the message was.
+	UpsertObserverBroker(ctx context.Context, observerID uuid.UUID, brokerName string, activity BrokerActivity) error
 
 	// UpsertIATA auto-creates an iata_codes row if it doesn't exist yet.
 	UpsertIATA(ctx context.Context, iata string) error
@@ -158,15 +182,13 @@ type DB interface {
 
 	// InsertObserverTelemetry stores a telemetry snapshot for an observer.
 	// The caller should truncate reportedAt to the configured resolution before calling.
-	InsertObserverTelemetry(ctx context.Context, observerID uuid.UUID, reportedAt time.Time, batteryMV *int32, txAirSecs, rxAirSecs *float32, noiseFloor float32, uptimeSeconds int64, queueLen, debugFlags, recvErrors *int32) error
+	InsertObserverTelemetry(ctx context.Context, observerID uuid.UUID, reportedAt time.Time, batteryMV *int32, txAirSecs, rxAirSecs *float32, noiseFloor float32, uptimeSeconds int64, queueLen, debugFlags, recvErrors *int32, statusSite *string) error
 
 	// GetObserverRadio returns the current radio settings for the given observer.
 	GetObserverRadio(ctx context.Context, observerID uuid.UUID) (RadioSettings, error)
 
-	// IsObserverByPubkey returns true if the given public key belongs to a known observer.
-	IsObserverByPubkey(ctx context.Context, pubkey []byte) bool
-	// IsPollerByPubkey returns true if the given public key polls: it has a polling claim or sent readings without one.
-	IsPollerByPubkey(ctx context.Context, pubkey []byte) bool
+	// AdvertRoles reports observer and poller status for the advertised key in one snapshot.
+	AdvertRoles(ctx context.Context, pubkey []byte) (isObserver, isPoller bool)
 
 	// GetObserverScopes returns the list of scope names associated with the given observer.
 	GetObserverScopes(ctx context.Context, observerID uuid.UUID) ([]string, error)
@@ -455,7 +477,13 @@ func (w *Worker) handleMessageContext(parent context.Context, msg message) {
 	case "packets":
 		w.handlePacket(ctx, iata, pubkeyHex, msg.Payload())
 	case "status":
-		w.handleStatus(ctx, pubkeyHex, msg.Payload())
+		var site *string
+		if w.cfg.RecordStatusSite {
+			if m, ok := msg.(interface{ Retained() bool }); ok && !m.Retained() {
+				site = &iata
+			}
+		}
+		w.handleStatus(ctx, pubkeyHex, msg.Payload(), site)
 	case "neighbors":
 		w.handleNeighbors(ctx, iata, pubkeyHex, msg.Payload())
 	case "polling":
@@ -465,6 +493,10 @@ func (w *Worker) handleMessageContext(parent context.Context, msg message) {
 	case "telemetry", "battery":
 		if w.polling != nil {
 			w.polling.HandleReading(ctx, pubkeyHex, msg.Payload())
+		}
+	case "pollkey":
+		if w.polling != nil {
+			w.polling.HandlePollKey(ctx, pubkeyHex, msg.Payload())
 		}
 	}
 }

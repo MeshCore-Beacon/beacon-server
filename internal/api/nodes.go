@@ -4,6 +4,7 @@
 package api
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/google/uuid"
@@ -168,6 +169,43 @@ type MeshMapperRepeater struct {
 	Scopes          []MeshMapperScope       `json:"scopes"`
 	ScopesCheckedAt *int64                  `json:"scopesCheckedAt,omitempty"` // set (with empty scopes) when it answered with none
 	DefaultScope    *MeshMapperDefaultScope `json:"defaultScope,omitempty"`
+	// Range is how far away the repeater was measured hearing mobiles; omitted when MeshMapper has no data for it.
+	Range *MeshMapperRange `json:"range,omitempty"`
+}
+
+// MeshMapperRange is a repeater's measured hearing range, from wardriving samples.
+type MeshMapperRange struct {
+	ComputedAt *int64 `json:"computedAt,omitempty"` // epoch ms
+	// Disc is from zero-hop discovery pings: a mobile at a known position that the repeater answered directly.
+	Disc *MeshMapperRangeStats `json:"disc,omitempty"`
+	// FirstHop is from wardriving pings whose first hop was this repeater.
+	FirstHop *MeshMapperRangeStats `json:"firstHop,omitempty"`
+}
+
+// MeshMapperRangeStats summarises the distance from the repeater to the mobile over n samples.
+type MeshMapperRangeStats struct {
+	N      int64   `json:"n" example:"412"`
+	Newest *int64  `json:"newest,omitempty"` // epoch ms of the newest sample
+	P50Km  float64 `json:"p50Km" example:"3.7"`
+	P80Km  float64 `json:"p80Km" example:"9.2"`
+	P95Km  float64 `json:"p95Km" example:"21.4"`
+	MaxKm  float64 `json:"maxKm" example:"55"`
+	// BySNR splits the samples by the signal the repeater measured; discovery pings only.
+	BySNR *MeshMapperRangeBySNR `json:"bySnr,omitempty"`
+}
+
+// MeshMapperRangeBySNR holds the bands MeshMapper had enough samples for.
+type MeshMapperRangeBySNR struct {
+	Strong *MeshMapperRangeBand `json:"strong,omitempty"`
+	Medium *MeshMapperRangeBand `json:"medium,omitempty"`
+	Weak   *MeshMapperRangeBand `json:"weak,omitempty"`
+}
+
+// MeshMapperRangeBand is the distance for one signal band.
+type MeshMapperRangeBand struct {
+	N     int64   `json:"n" example:"120"`
+	P50Km float64 `json:"p50Km" example:"1.1"`
+	P80Km float64 `json:"p80Km" example:"2.4"`
 }
 
 // MeshMapperSite holds admin-entered site details; each field is omitted when unset.
@@ -231,4 +269,70 @@ func NodeTypeFromString(s string) int16 {
 	default:
 		return 0
 	}
+}
+
+// ErrNodeWithoutPosition means a node has no usable coordinates.
+var ErrNodeWithoutPosition = errors.New("the node has no position on record")
+
+// NodeReachQuery asks where packets that started through a repeater were heard.
+type NodeReachQuery struct {
+	NodeID  uuid.UUID
+	Hours   int
+	MaxHops int // 0 means no limit
+}
+
+// NodeReach answers a NodeReachQuery from flood packets whose first hop is the node.
+type NodeReach struct {
+	Node  CrossingPlace `json:"node"`
+	Since int64         `json:"since"` // epoch ms
+	Until int64         `json:"until"` // epoch ms
+	// MaxHops echoes the limit asked for; absent when there was none.
+	MaxHops int `json:"maxHops,omitempty"`
+	// HashSizesUsed are the path hash sizes (bytes) at which no other nearby relay shares the
+	// node's hash. Paths at other sizes are not counted.
+	HashSizesUsed []int `json:"hashSizesUsed"`
+	Packets       int   `json:"packets"`
+	Hearings      int   `json:"hearings"` // observer reports of those packets
+	// FarthestKm is the distance to the farthest placed observer that heard one.
+	FarthestKm   *float64             `json:"farthestKm,omitempty"`
+	HopHistogram []NodeReachHops      `json:"hopHistogram"`
+	Areas        []NodeReachArea      `json:"areas"`
+	Directions   []NodeReachDirection `json:"directions"`
+	// Observers are the placed observers that heard one, farthest first, at most 100.
+	Observers []NodeReachObserver `json:"observers,omitempty"`
+	Notes     []string            `json:"notes"`
+}
+
+// NodeReachHops counts what was heard at one hop count.
+type NodeReachHops struct {
+	Hops     int `json:"hops"`
+	Packets  int `json:"packets"`
+	Hearings int `json:"hearings"`
+}
+
+// NodeReachArea is one area that heard the node's packets.
+type NodeReachArea struct {
+	IATA       string   `json:"iata"`
+	Packets    int      `json:"packets"`
+	MinHops    int      `json:"minHops"`
+	MedianHops int      `json:"medianHops"`
+	Km         *float64 `json:"km,omitempty"` // to where the area's observers are
+}
+
+// NodeReachDirection is the farthest placed observer in one compass direction.
+type NodeReachDirection struct {
+	Direction string            `json:"direction"` // N, NE, E, SE, S, SW, W or NW
+	Observer  NodeReachObserver `json:"observer"`
+}
+
+// NodeReachObserver is one placed observer that heard the node's packets.
+type NodeReachObserver struct {
+	ID      uuid.UUID `json:"id"`
+	Name    string    `json:"name"`
+	IATA    string    `json:"iata"`
+	Lat     float64   `json:"lat"`
+	Lon     float64   `json:"lon"`
+	Km      float64   `json:"km"`
+	MinHops int       `json:"minHops"`
+	Packets int       `json:"packets"`
 }

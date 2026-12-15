@@ -48,6 +48,14 @@ type stubReader struct {
 	iatas []api.IATA
 	err   error
 	calls int
+
+	observer      *api.Observer
+	signal        []api.BrokerSignal
+	observerReads int
+}
+
+func (s *stubReader) GetObserverBrokerSignal(context.Context, uuid.UUID) ([]api.BrokerSignal, error) {
+	return s.signal, s.err
 }
 
 func (s *stubReader) AnalyticsRevision(context.Context) (int64, error) { return 0, nil }
@@ -154,7 +162,8 @@ func (s *stubReader) GetNodesByIDs(_ context.Context, _ []uuid.UUID) (map[uuid.U
 }
 
 func (s *stubReader) GetObserver(_ context.Context, _ uuid.UUID) (*api.Observer, error) {
-	return nil, nil
+	s.observerReads++
+	return s.observer, nil
 }
 
 func (s *stubReader) GetObserverScopes(_ context.Context, _ uuid.UUID) ([]string, error) {
@@ -501,4 +510,65 @@ func (s *stubReader) GetRouteEvidence(_ context.Context, _, _ string, _ api.Rout
 
 func (s *stubReader) ListObserverDirectory(context.Context, api.ObserverDirectoryQuery) (*api.ObserverDirectory, error) {
 	return nil, nil
+}
+
+func (s *stubReader) ListAreaCarriers(_ context.Context, _ api.AreaCarrierQuery) (*api.AreaCarriers, error) {
+	return nil, nil
+}
+
+func (s *stubReader) AnalyzeCrossings(_ context.Context, _ api.CrossingQuery) (*api.Crossings, error) {
+	return nil, nil
+}
+
+func (s *stubReader) GetNodeReach(_ context.Context, _ api.NodeReachQuery) (*api.NodeReach, error) {
+	return nil, nil
+}
+
+// The observer is cached; stripsSignal is set from the brokers' current times on every read.
+func TestCachedReader_ObserverStripsSignalIsFresh(t *testing.T) {
+	c, _ := newTestClient(t)
+	id := uuid.New()
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	// The store's own answer, about to be cached: broker-a strips, broker-b does not.
+	inner := &stubReader{
+		observer: &api.Observer{ObserverSummary: api.ObserverSummary{ID: id}, Brokers: []api.ObserverBroker{
+			{Name: "broker-a", StripsSignal: true}, {Name: "broker-b"},
+		}},
+		signal: []api.BrokerSignal{
+			{Name: "broker-a", LastReceivedAt: now},
+			{Name: "broker-b", LastReceivedAt: now, LastSignalAt: now},
+		},
+	}
+	cr := &CachedReader{inner: inner, c: c, ttl: CacheTTLs{Observers: time.Hour}, now: func() time.Time { return now }}
+	flags := func() (bool, bool) {
+		t.Helper()
+		o, err := cr.GetObserver(context.Background(), id)
+		if err != nil || len(o.Brokers) != 2 {
+			t.Fatal(o, err)
+		}
+		return o.Brokers[0].StripsSignal, o.Brokers[1].StripsSignal
+	}
+	if a, b := flags(); !a || b {
+		t.Fatalf("first read: %v %v", a, b)
+	}
+	// Signal comes back on broker-a while the observer sits in the cache.
+	now = now.Add(time.Minute)
+	inner.signal[0].LastSignalAt = now
+	if a, b := flags(); a || b {
+		t.Fatalf("after recovery: %v %v", a, b)
+	}
+	// broker-b keeps delivering without signal until its last signal leaves the window.
+	now = now.Add(api.SignalWindow)
+	inner.signal[0].LastReceivedAt, inner.signal[0].LastSignalAt = now, now
+	inner.signal[1].LastReceivedAt = now
+	if a, b := flags(); a || !b {
+		t.Fatalf("after the window: %v %v", a, b)
+	}
+	if inner.observerReads != 1 {
+		t.Fatalf("observer read %d times, want 1 (cached)", inner.observerReads)
+	}
+	inner.err = errors.New("down")
+	if _, err := cr.GetObserver(context.Background(), id); err == nil {
+		t.Fatal("a failed signal read served the cached flag")
+	}
 }

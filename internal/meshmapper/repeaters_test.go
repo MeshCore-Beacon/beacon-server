@@ -438,3 +438,50 @@ func TestRepeatersRequestCutShortStillCounts(t *testing.T) {
 		t.Fatal("abandoned request not persisted", row)
 	}
 }
+
+func TestDecodeRepeatersRange(t *testing.T) {
+	key := func(c string) string { return strings.Repeat(c, 64) }
+	body := `[
+	 {"hex_id":"` + key("a") + `","iata":"YOW","range":{"computed_at":1767229200,
+	   "disc":{"n":412,"newest":1767225600,"p50_km":3.7,"p80_km":9.2,"p95_km":21.4,"max_km":55.0,
+	     "by_snr":{"strong":{"n":120,"p50_km":1.1,"p80_km":2.4},"medium":{"n":0,"p50_km":3.9,"p80_km":8.0},"weak":{"n":122,"p50_km":8.8,"p80_km":17.5}}},
+	   "first_hop":{"n":2310,"newest":1767225000,"p50_km":4.4,"p80_km":11.0,"p95_km":26.0,"max_km":61.0}}},
+	 {"hex_id":"` + key("b") + `","iata":"YOW","power":"1W","range":{
+	   "disc":{"n":50,"p50_km":3,"p80_km":-1,"p95_km":20,"max_km":30},
+	   "first_hop":{"n":9,"p50_km":2,"p80_km":4,"p95_km":8,"max_km":12}}},
+	 {"hex_id":"` + key("c") + `","iata":"YOW","range":{"disc":{"n":5,"p50_km":9,"p80_km":4,"p95_km":8,"max_km":12}}},
+	 {"hex_id":"` + key("d") + `","iata":"YOW","range":{"disc":{"n":5,"p50_km":1,"p80_km":2,"p95_km":3,"max_km":40075}}},
+	 {"hex_id":"` + key("e") + `","iata":"YOW","range":{"disc":{"n":-3,"p50_km":1,"p80_km":2,"p95_km":3,"max_km":4},"first_hop":{"n":4,"p50_km":1,"p80_km":2}}},
+	 {"hex_id":"` + key("f") + `","iata":"YOW"}
+	]`
+	got, skipped, err := decodeRepeaters([]byte(body))
+	if err != nil || skipped != 0 || len(got) != 6 {
+		t.Fatalf("decode: %v skipped=%d rows=%d", err, skipped, len(got))
+	}
+	full := got[0].Data.Range
+	if full == nil || full.Disc == nil || full.FirstHop == nil {
+		t.Fatalf("full range missing: %+v", full)
+	}
+	if *full.ComputedAt != 1767229200000 || *full.Disc.Newest != 1767225600000 {
+		t.Errorf("times are not epoch ms: %d %d", *full.ComputedAt, *full.Disc.Newest)
+	}
+	if full.Disc.N != 412 || full.Disc.P50Km != 3.7 || full.Disc.P80Km != 9.2 || full.Disc.P95Km != 21.4 || full.Disc.MaxKm != 55 {
+		t.Errorf("disc: %+v", full.Disc)
+	}
+	if full.Disc.BySNR == nil || full.Disc.BySNR.Strong.P80Km != 2.4 || full.Disc.BySNR.Medium != nil || full.Disc.BySNR.Weak.N != 122 {
+		t.Errorf("bands: %+v", full.Disc.BySNR)
+	}
+	if full.FirstHop.N != 2310 || full.FirstHop.BySNR != nil {
+		t.Errorf("first hop: %+v", full.FirstHop)
+	}
+	// One bad block is dropped; its sibling and the rest of the row stay.
+	second := got[1].Data
+	if second.Range == nil || second.Range.Disc != nil || second.Range.FirstHop == nil || second.Site.Power == nil {
+		t.Errorf("row with one bad block: %+v", second.Range)
+	}
+	for i, why := range map[int]string{2: "percentiles out of order", 3: "distance past the limit", 4: "negative count and missing figures", 5: "no range sent"} {
+		if got[i].Data.Range != nil {
+			t.Errorf("%s: range kept: %+v", why, got[i].Data.Range)
+		}
+	}
+}

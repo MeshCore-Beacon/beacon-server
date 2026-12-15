@@ -241,3 +241,85 @@ func TestApprovedOnly(t *testing.T) {
 		t.Fatal("input modified")
 	}
 }
+
+// heard is a candidate that heard the target's adverts directly, with no SNR on any of them.
+func heard(key byte, n int) Candidate { return cand(key, nil, n) }
+
+func TestElectTiers(t *testing.T) {
+	none := cand('A', nil, 0)
+	none.ClaimedSNR = f32(30)
+	// SNR evidence, then direct hearings without SNR, then nothing, whatever the keys and claims say.
+	wantOrder(t, Elect([]Candidate{none, heard('B', 9), cand('C', f64(-12), 1)}, nil), "CBA")
+}
+
+func TestElectSNRLessIgnoresClaimedSNRAndCount(t *testing.T) {
+	a, b := heard('A', 1), heard('B', 50)
+	b.ClaimedSNR = f32(30)
+	wantOrder(t, Elect([]Candidate{b, a}, nil), "AB")
+}
+
+func TestElectSNRLessHolderStays(t *testing.T) {
+	cs := []Candidate{heard('A', 3), heard('B', 3)}
+	wantOrder(t, Elect(cs, nil), "AB")
+	wantOrder(t, Elect(cs, []byte{'A'}), "AB")
+	wantOrder(t, Elect(cs, []byte{'B'}), "BA")
+}
+
+func TestElectSNRDisplacesSNRLessHolder(t *testing.T) {
+	// No hysteresis across tiers: any healthy SNR-backed observer takes the slot.
+	cs := []Candidate{heard('A', 9), cand('B', f64(-15), 1)}
+	wantOrder(t, Elect(cs, []byte{'A'}), "BA")
+}
+
+func TestElectSNRLessNeverDisplacesHealthySNRHolder(t *testing.T) {
+	cs := []Candidate{heard('A', 99), cand('B', f64(-15), 1)}
+	wantOrder(t, Elect(cs, []byte{'B'}), "BA")
+	wantOrder(t, Elect(cs, nil), "BA")
+}
+
+func TestElectSNRLessTakesOverFromFailingSNR(t *testing.T) {
+	cs := []Candidate{heard('B', 2), failing(cand('A', f64(10), 5), MissLimit)}
+	for _, cur := range [][]byte{nil, {'A'}, {'B'}} {
+		wantOrder(t, Elect(cs, cur), "BA")
+	}
+}
+
+func TestElectFailingSNRDoesNotDisplaceSNRLessHolder(t *testing.T) {
+	cs := []Candidate{heard('B', 2), failing(cand('A', f64(10), 5), MissLimit), heard('C', 2)}
+	wantOrder(t, Elect(cs, []byte{'C'}), "CBA")
+}
+
+func TestElectFailingSNRLess(t *testing.T) {
+	// A failing holder gets no stability in the SNR-less tier either.
+	cs := []Candidate{heard('A', 2), failing(heard('B', 2), MissLimit)}
+	wantOrder(t, Elect(cs, []byte{'B'}), "AB")
+	// Two misses is still healthy.
+	wantOrder(t, Elect([]Candidate{heard('A', 2), failing(heard('B', 2), MissLimit-1)}, []byte{'B'}), "BA")
+	// Failing SNR-backed ranks ahead of failing SNR-less.
+	wantOrder(t, Elect([]Candidate{failing(heard('A', 2), MissLimit), failing(cand('B', f64(1), 1), MissLimit)}, []byte{'A'}), "BA")
+}
+
+func TestElectSNRLessBeatsNoEvidence(t *testing.T) {
+	none := cand('A', nil, 0)
+	none.ClaimedSNR = f32(30)
+	// Even failing, a direct hearing leads an observer never heard through, and takes its slot.
+	for _, b := range []Candidate{heard('B', 1), failing(heard('B', 1), MissLimit)} {
+		for _, cur := range [][]byte{nil, {'A'}, {'B'}} {
+			wantOrder(t, Elect([]Candidate{none, b}, cur), "BA")
+		}
+	}
+}
+
+func TestElectHysteresisStaysInsideSNRTier(t *testing.T) {
+	cs := []Candidate{cand('A', f64(5), 3), cand('B', f64(7), 3), heard('C', 40)}
+	wantOrder(t, Elect(cs, []byte{'A'}), "ABC")
+	cs[1] = cand('B', f64(8), 3)
+	wantOrder(t, Elect(cs, []byte{'A'}), "BAC")
+}
+
+func TestElectCopiesSNRLessEvidence(t *testing.T) {
+	as := Elect([]Candidate{heard('A', 4)}, nil)
+	if as[0].EvidenceSNR != nil || as[0].EvidenceCount != 4 {
+		t.Fatalf("evidence = %+v", as[0])
+	}
+}

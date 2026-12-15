@@ -18,6 +18,84 @@ type Account struct {
 	DeactivatedAt pgtype.Timestamptz `json:"deactivated_at"`
 }
 
+type AdvancedBatch struct {
+	Family     string             `json:"family"`
+	StartAt    pgtype.Timestamptz `json:"start_at"`
+	Finish     pgtype.Timestamptz `json:"finish"`
+	Basis      string             `json:"basis"`
+	Region     string             `json:"region"`
+	Definition string             `json:"definition"`
+	Revision   int64              `json:"revision"`
+	CursorID   int64              `json:"cursor_id"`
+	Checksum   string             `json:"checksum"`
+	RowsN      int64              `json:"rows_n"`
+	Regional   bool               `json:"regional"`
+}
+
+type AdvancedHearing struct {
+	Heard           pgtype.Timestamptz `json:"heard"`
+	T               pgtype.Timestamptz `json:"t"`
+	Hash            []byte             `json:"hash"`
+	Site            *string            `json:"site"`
+	Ms              *float64           `json:"ms"`
+	Validity        string             `json:"validity"`
+	Depth           *int16             `json:"depth"`
+	Width           *int16             `json:"width"`
+	Path            []byte             `json:"path"`
+	RejectedAirtime *bool              `json:"rejected_airtime"`
+}
+
+type AdvancedInstallation struct {
+	Singleton    bool               `json:"singleton"`
+	Installation uuid.UUID          `json:"installation"`
+	Secret       uuid.UUID          `json:"secret"`
+	Expired      int64              `json:"expired"`
+	SweptBefore  pgtype.Timestamptz `json:"swept_before"`
+}
+
+type AdvancedJob struct {
+	Family     string             `json:"family"`
+	Finish     pgtype.Timestamptz `json:"finish"`
+	Source     string             `json:"source"`
+	Definition string             `json:"definition"`
+	Completed  pgtype.Timestamptz `json:"completed"`
+}
+
+type AdvancedPacket struct {
+	T             pgtype.Timestamptz `json:"t"`
+	Hash          []byte             `json:"hash"`
+	Pt            *int16             `json:"pt"`
+	Rt            *int16             `json:"rt"`
+	Origin        []byte             `json:"origin"`
+	ScopeID       *int32             `json:"scope_id"`
+	Hdr           *int32             `json:"hdr"`
+	Payload       *int32             `json:"payload"`
+	Channel       *string            `json:"channel"`
+	Decoded       *bool              `json:"decoded"`
+	Rule          *string            `json:"rule"`
+	Src           *string            `json:"src"`
+	Dst           *string            `json:"dst"`
+	Subtype       *string            `json:"subtype"`
+	Tag           *string            `json:"tag"`
+	SnapshotLast  pgtype.Timestamptz `json:"snapshot_last"`
+	SnapshotCount *int64             `json:"snapshot_count"`
+}
+
+type AdvancedPage struct {
+	CursorID int64           `json:"cursor_id"`
+	Page     int32           `json:"page"`
+	Data     json.RawMessage `json:"data"`
+}
+
+type AdvancedRetry struct {
+	Definition string             `json:"definition"`
+	Family     string             `json:"family"`
+	Finish     pgtype.Timestamptz `json:"finish"`
+	Source     string             `json:"source"`
+	Attempts   int32              `json:"attempts"`
+	RetryAt    pgtype.Timestamptz `json:"retry_at"`
+}
+
 type AlertOutbox struct {
 	ID                 int64              `json:"id"`
 	UserID             uuid.UUID          `json:"user_id"`
@@ -436,6 +514,8 @@ type ObserverBroker struct {
 	LastSeen     pgtype.Timestamptz `json:"last_seen"`
 	LastPacketAt pgtype.Timestamptz `json:"last_packet_at"`
 	AuthOk       *bool              `json:"auth_ok"`
+	LastRxAt     pgtype.Timestamptz `json:"last_rx_at"`
+	LastSignalAt pgtype.Timestamptz `json:"last_signal_at"`
 }
 
 type ObserverLocation struct {
@@ -458,6 +538,14 @@ type ObserverOwner struct {
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 }
 
+type ObserverPollKey struct {
+	ObserverPublicKey []byte             `json:"observer_public_key"`
+	PollKey           []byte             `json:"poll_key"`
+	Verified          bool               `json:"verified"`
+	AsOf              pgtype.Timestamptz `json:"as_of"`
+	ReceivedAt        pgtype.Timestamptz `json:"received_at"`
+}
+
 type ObserverScope struct {
 	ObserverID uuid.UUID          `json:"observer_id"`
 	ScopeID    int32              `json:"scope_id"`
@@ -477,6 +565,7 @@ type ObserverTelemetry struct {
 	QueueLength      *int32             `json:"queue_length"`
 	DebugFlags       *int32             `json:"debug_flags"`
 	ReceiveErrors    *int32             `json:"receive_errors"`
+	StatusSite       *string            `json:"status_site"`
 }
 
 type Packet struct {
@@ -531,6 +620,15 @@ type PacketSite struct {
 	PayloadType  int16              `json:"payload_type"`
 	RouteType    int16              `json:"route_type"`
 	ScopeID      *int32             `json:"scope_id"`
+}
+
+type PollingAccess struct {
+	ObserverPublicKey []byte             `json:"observer_public_key"`
+	TargetPublicKey   []byte             `json:"target_public_key"`
+	PollKey           []byte             `json:"poll_key"`
+	Access            string             `json:"access"`
+	KeyMode           string             `json:"key_mode"`
+	SampledAt         pgtype.Timestamptz `json:"sampled_at"`
 }
 
 type PollingAdminStop struct {
@@ -703,6 +801,7 @@ type RepeaterReading struct {
 	PollRssi          *int16             `json:"poll_rssi"`
 	Signed            bool               `json:"signed"`
 	Sensors           []byte             `json:"sensors"`
+	Requested         *bool              `json:"requested"`
 }
 
 type RollupOb struct {

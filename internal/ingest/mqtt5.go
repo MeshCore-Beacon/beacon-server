@@ -17,11 +17,13 @@ import (
 
 // v5Message is a message from a rebroadcaster, with the source its properties named.
 type v5Message struct {
-	topic   string
-	payload []byte
-	source  Source
+	topic    string
+	payload  []byte
+	source   Source
+	retained bool
 }
 
+func (m v5Message) Retained() bool  { return m.retained }
 func (m v5Message) Topic() string   { return m.topic }
 func (m v5Message) Payload() []byte { return m.payload }
 func (m v5Message) Source() Source  { return m.source }
@@ -117,7 +119,7 @@ func (w *Worker) runV5(ctx context.Context, queue *messageQueue, reportDrops fun
 			ClientID: rand.Text()[:23],
 			OnPublishReceived: []func(paho.PublishReceived) (bool, error){
 				func(pr paho.PublishReceived) (bool, error) {
-					m := v5Message{topic: pr.Packet.Topic, payload: pr.Packet.Payload}
+					m := v5Message{topic: pr.Packet.Topic, payload: pr.Packet.Payload, retained: pr.Packet.Retain}
 					if p := pr.Packet.Properties; p != nil && len(p.User) > 0 {
 						m.source = w.sourceFrom(func(yield func(key, value string) bool) {
 							for _, kv := range p.User {

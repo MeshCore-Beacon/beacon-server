@@ -271,6 +271,31 @@ display:
 atlas:
   limit: 20
 
+# MCP endpoint at /mcp: lets AI assistants read this server's public data through the Model Context
+# Protocol. Read-only; it serves the same data as the public REST API and nothing else.
+# Off by default. Your reverse proxy must forward /mcp to this server (see the deployment docs).
+#   - no keys:  public, anyone can connect
+#   - any keys: private, every request needs "Authorization: Bearer <key>"
+#mcp:
+#  enabled: false
+#  # Named callers. Put the keys themselves in BEACON_MCP_KEYS in .env (name:key,name:key), each at
+#  # least 32 characters, e.g. from: openssl rand -hex 32. A key written here also works, but this
+#  # file is copied into backups as it is.
+#  keys:
+#    - name: my-bot
+#      requests_per_minute: 600   # optional, counted per key
+#  requests_per_minute: 120       # per client address; a request costs one, each lookup one more
+#  max_concurrent: 16             # requests running at once, all clients
+#  max_concurrent_per_client: 8
+#  allowed_origins: []            # extra browser origins, e.g. https://tools.example.org
+#  subscriptions:
+#    enabled: true                # live "this node or observer changed" notices
+#    traffic: false               # also packets and channels; busy servers see a lot of these
+#    max_streams: 64
+#    max_streams_per_client: 4
+#    max_duration: 30m
+#    debounce: 500ms
+
 telemetry:
   retention: 744h   # 31 days
   # How often an observer's status is stored as a snapshot (default 15m). Observers report
@@ -294,6 +319,21 @@ packets:
 # Hourly analytics rollups (stats endpoints). Rollups outlive raw packets; this is also the
 # longest window /stats/series and the other historical stats endpoints accept.
 analytics:
+  # See docs/advanced-statistics.md for coverage, cost and export permissions.
+  advanced:
+    enabled: false
+    retention: 720h
+    staging: 96h
+    jobs_per_pass: 6
+    budget: 5m
+    packets: false
+    paths: false
+    requests: false
+    comparisons: false
+    missing_request_ms: 0
+    rules: []
+    export: false  # also needs a separate BEACON_STATISTICS_KEY
+    public_labels: false
   rollup_retention: 2160h   # 90 days
 
 # Presence write coalescing: observer last_seen and packet last_heard_at bumps are

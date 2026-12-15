@@ -81,6 +81,7 @@ func (r *sourceRecorder) HandleClaim(ctx context.Context, _, _ string, _ []byte)
 	r.ch <- struct{}{}
 }
 func (r *sourceRecorder) HandleReading(context.Context, string, []byte) {}
+func (r *sourceRecorder) HandlePollKey(context.Context, string, []byte) {}
 
 // A rebroadcast connection speaks MQTT 5 and hands each message's source properties to the handlers.
 func TestRebroadcastConnectionReadsSourceProperties(t *testing.T) {

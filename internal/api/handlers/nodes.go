@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -47,6 +48,7 @@ func NodesRouter(reader api.Reader, pollingEnabled bool) http.Handler {
 		r.Get("/polling", getNodePolling(telemetryReader))
 		r.Get("/poller", getNodePoller(telemetryReader))
 		r.Get("/neighbors", listNodeNeighbors(reader))
+		r.Get("/reach", getNodeReach(reader))
 	})
 	return r
 }
@@ -82,7 +84,7 @@ func (u unpolledReader) GetNodePoller(ctx context.Context, nodeID uuid.UUID) (*a
 	if err := u.exists(ctx, nodeID); err != nil {
 		return nil, err
 	}
-	return &api.NodePoller{Targets: []api.NodePollerTarget{}}, nil
+	return &api.NodePoller{Targets: []api.NodePollerTarget{}, StrippingBrokers: []string{}}, nil
 }
 
 // latestReadingsWindow is how old a reading the latest readings route still returns.
@@ -459,6 +461,68 @@ func listNodeNeighbors(reader api.Reader) http.HandlerFunc {
 	}
 }
 
+const (
+	reachDefaultHours = 24
+	reachMaxHours     = 72
+	reachMaxHops      = 63
+)
+
+// getNodeReach godoc
+//
+//	@Summary		Where packets that started through a repeater were heard
+//	@Description	Counts flood packets whose first hop is this node: the first hash on a heard path is
+//	@Description	the node's own, at a hash size where no other relay within 300 km shares it. For those
+//	@Description	packets it reports the areas and observers that heard them, after how many hops (the
+//	@Description	node itself is hop 1), and the farthest placed observer in each compass direction. It
+//	@Description	shows where such packets were heard, not everything the node can reach; distances are
+//	@Description	straight lines to observers.
+//	@Tags			Nodes
+//	@Produce		json
+//	@Param			nodeId	path		string	true	"Node UUID"
+//	@Param			hours	query		int		false	"Hours to look back, 1-72 (default 24)"
+//	@Param			maxHops	query		int		false	"Only count hearings at up to this many hops, 1-63"
+//	@Success		200		{object}	api.NodeReach
+//	@Failure		400		{object}	handlers.APIError
+//	@Failure		404		{object}	handlers.APIError
+//	@Failure		422		{object}	handlers.APIError	"The node has no position, or there is too much traffic to read"
+//	@Failure		500		{object}	handlers.APIError
+//	@Failure		503		{object}	handlers.APIError
+//	@Router			/nodes/{nodeId}/reach [get]
+func getNodeReach(reader api.Reader) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		nodeID, err := uuid.Parse(chi.URLParam(r, "nodeId"))
+		if err != nil {
+			respondError(w, http.StatusBadRequest, "invalid node ID")
+			return
+		}
+		q := api.NodeReachQuery{NodeID: nodeID, Hours: reachDefaultHours}
+		v := r.URL.Query()
+		if raw := v.Get("hours"); raw != "" {
+			if q.Hours, err = strconv.Atoi(raw); err != nil || q.Hours < 1 || q.Hours > reachMaxHours {
+				respondError(w, http.StatusBadRequest, fmt.Sprintf("hours must be 1-%d", reachMaxHours))
+				return
+			}
+		}
+		if raw := v.Get("maxHops"); raw != "" {
+			if q.MaxHops, err = strconv.Atoi(raw); err != nil || q.MaxHops < 1 || q.MaxHops > reachMaxHops {
+				respondError(w, http.StatusBadRequest, fmt.Sprintf("maxHops must be 1-%d", reachMaxHops))
+				return
+			}
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), analysisTimeout)
+		defer cancel()
+		res, err := reader.GetNodeReach(ctx, q)
+		if respondAnalysisError(w, ctx, err) {
+			return
+		}
+		if res == nil {
+			respondError(w, http.StatusNotFound, "node not found")
+			return
+		}
+		respond(w, http.StatusOK, res)
+	}
+}
+
 // isHexString reports whether s consists only of hex digits (any case). Used to validate
 // pubkeyPrefix, which is matched as text (not decoded to bytes, since a prefix can be an odd
 // number of nibbles) directly against a SQL ILIKE pattern -- restricting the charset to hex
@@ -592,7 +656,7 @@ func getNodePolling(reader api.Reader) http.HandlerFunc {
 // getNodePoller godoc
 //
 //	@Summary		Get what a node polls
-//	@Description	For a node that is an observer with a polling claim: its newest claim with slot usage, the readings it delivered in the last 24 hours, and one row per repeater the claim names, assigned ones first by rank. An expired claim is still returned with live false while it is stored. claim is null when the node has no claim or polling is off; targets is then empty, unless the observer sent readings without a claim in the last 24 hours (a local poller), in which case it lists up to 32 repeaters those readings were for, newest reading first, all unassigned.
+//	@Description	For a node that is an observer with a polling claim: its newest claim with slot usage, the readings it delivered in the last 24 hours, and one row per repeater the claim names, assigned ones first by rank. An expired claim is still returned with live false while it is stored. claim is null when the node has no claim or polling is off; targets is then empty, unless the observer sent readings without a claim in the last 24 hours (a local poller), in which case it lists up to 32 repeaters those readings were for, newest reading first, all unassigned. signalMissing and strippingBrokers say whether the MQTT brokers that deliver this observer's packets strip their RSSI and SNR, over the last 24 hours; both are false and empty when polling is off.
 //	@Tags			Nodes
 //	@Produce		json
 //	@Param			nodeId	path		string	true	"Node UUID"
@@ -624,6 +688,9 @@ func getNodePoller(reader api.Reader) http.HandlerFunc {
 		}
 		if out.Targets == nil {
 			out.Targets = []api.NodePollerTarget{}
+		}
+		if out.StrippingBrokers == nil {
+			out.StrippingBrokers = []string{}
 		}
 		respond(w, http.StatusOK, out)
 	}

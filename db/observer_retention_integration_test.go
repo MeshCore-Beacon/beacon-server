@@ -11,6 +11,7 @@ import (
 	"time"
 
 	sqlc "github.com/MeshCore-Beacon/beacon-server/db/sqlc"
+	"github.com/MeshCore-Beacon/beacon-server/internal/ingest"
 	"github.com/MeshCore-Beacon/beacon-server/internal/presence"
 	"github.com/jackc/pgx/v5"
 )
@@ -100,7 +101,7 @@ SELECT id,1 FROM observers WHERE display_name='expired';`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := coalescer.UpsertObserverBroker(ctx, oldID, "fixture", true); err != nil {
+	if err := coalescer.UpsertObserverBroker(ctx, oldID, "fixture", ingest.BrokerPacket); err != nil {
 		t.Fatal(err)
 	}
 	// A future cutoff simulates this cached observer having aged past retention.
@@ -112,7 +113,7 @@ SELECT id,1 FROM observers WHERE display_name='expired';`)
 	if err != nil || newID == oldID {
 		t.Fatalf("returning observer reused a deleted ID: %v", err)
 	}
-	if err := coalescer.UpsertObserverBroker(ctx, newID, "fixture", true); err != nil {
+	if err := coalescer.UpsertObserverBroker(ctx, newID, "fixture", ingest.BrokerPacket); err != nil {
 		t.Fatal(err)
 	}
 	var brokers int

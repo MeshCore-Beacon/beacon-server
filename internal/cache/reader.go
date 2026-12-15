@@ -17,6 +17,8 @@ import (
 
 const (
 	keyIATAs                    = "beacon:iatas"
+	keyCrossingsPrefix          = "beacon:crossings:"
+	keyNodeReachPrefix          = "beacon:node:reach:"
 	keyObserverBrokerNames      = "beacon:observer_broker_names"
 	keyIATAPrefix               = "beacon:iata:"
 	keyIATABorderPrefix         = "beacon:iata:border:"
@@ -271,10 +273,25 @@ func (cr *CachedReader) GetNodesByIDs(ctx context.Context, ids []uuid.UUID) (map
 }
 
 // GetObserver implements [api.Reader].
+// The cached copy's stripsSignal goes stale as packets arrive and the 24 h window moves, so it is set again from
+// the brokers' current times on every read.
 func (cr *CachedReader) GetObserver(ctx context.Context, observerID uuid.UUID) (*api.Observer, error) {
-	return getOrSet(ctx, cr.c, keyObserverPrefix+observerID.String(), cr.ttl.Observers, func(ctx context.Context) (*api.Observer, error) {
+	o, err := getOrSet(ctx, cr.c, keyObserverPrefix+observerID.String(), cr.ttl.Observers, func(ctx context.Context) (*api.Observer, error) {
 		return cr.inner.GetObserver(ctx, observerID)
 	})
+	if err != nil || o == nil || len(o.Brokers) == 0 {
+		return o, err
+	}
+	signal, err := cr.inner.GetObserverBrokerSignal(ctx, observerID)
+	if err != nil {
+		return nil, err
+	}
+	return o.WithBrokerSignal(signal, cr.now()), nil
+}
+
+// GetObserverBrokerSignal implements [api.Reader].
+func (cr *CachedReader) GetObserverBrokerSignal(ctx context.Context, observerID uuid.UUID) ([]api.BrokerSignal, error) {
+	return cr.inner.GetObserverBrokerSignal(ctx, observerID)
 }
 
 // GetObserverScopes implements [api.Reader].
@@ -425,6 +442,31 @@ func (cr *CachedReader) GetRouteEvidence(ctx context.Context, iata, key string, 
 // SearchCrossIATARoutes implements [api.Reader].
 func (cr *CachedReader) SearchCrossIATARoutes(ctx context.Context, q api.CrossRouteSearch) ([]api.CrossIATARoute, error) {
 	return cr.inner.SearchCrossIATARoutes(ctx, q)
+}
+
+// ListAreaCarriers implements [api.Reader]. Passed through: the window moves with the clock.
+func (cr *CachedReader) ListAreaCarriers(ctx context.Context, q api.AreaCarrierQuery) (*api.AreaCarriers, error) {
+	return cr.inner.ListAreaCarriers(ctx, q)
+}
+
+// analysisTTL is how long a crossing or reach answer is reused. The window moves with the clock,
+// but a minute of it is nothing next to the hours it covers, and the read is a heavy one.
+const analysisTTL = time.Minute
+
+// AnalyzeCrossings implements [api.Reader].
+func (cr *CachedReader) AnalyzeCrossings(ctx context.Context, q api.CrossingQuery) (*api.Crossings, error) {
+	key := fmt.Sprintf("%s%s:%s:%d", keyCrossingsPrefix, strings.Join(q.SideA, ","), strings.Join(q.SideB, ","), q.Hours)
+	return getOrSet(ctx, cr.c, key, analysisTTL, func(ctx context.Context) (*api.Crossings, error) {
+		return cr.inner.AnalyzeCrossings(ctx, q)
+	})
+}
+
+// GetNodeReach implements [api.Reader].
+func (cr *CachedReader) GetNodeReach(ctx context.Context, q api.NodeReachQuery) (*api.NodeReach, error) {
+	key := fmt.Sprintf("%s%s:%d:%d", keyNodeReachPrefix, q.NodeID, q.Hours, q.MaxHops)
+	return getOrSet(ctx, cr.c, key, analysisTTL, func(ctx context.Context) (*api.NodeReach, error) {
+		return cr.inner.GetNodeReach(ctx, q)
+	})
 }
 
 // ListTraceTags implements [api.Reader].

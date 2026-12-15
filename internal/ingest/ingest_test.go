@@ -148,7 +148,9 @@ type stubDB struct {
 	upsertChannelIATACalls     int
 	traceHearings              []TraceHearing
 	packetIsNew                bool
-	isPoller                   bool // returned by IsPollerByPubkey
+	isObserver                 bool
+	isPoller                   bool
+	advertRoleReads            int
 	observationInserted        bool
 	channelMessages            []InsertChannelMessageParams
 	observationCount           int64
@@ -168,6 +170,7 @@ type stubDB struct {
 type telemetryRow struct {
 	at     time.Time
 	uptime int64
+	site   *string
 }
 
 // addCall is one AddChannelMessageIATA call.
@@ -196,7 +199,7 @@ func (s *stubDB) SetNodeCapability(_ context.Context, nodeID uuid.UUID, paths, t
 func (s *stubDB) UpsertObserver(_ context.Context, _ []byte, _ string) (uuid.UUID, string, error) {
 	return uuid.Nil, "", nil
 }
-func (s *stubDB) UpsertObserverBroker(_ context.Context, _ uuid.UUID, _ string, _ bool) error {
+func (s *stubDB) UpsertObserverBroker(_ context.Context, _ uuid.UUID, _ string, _ BrokerActivity) error {
 	return nil
 }
 func (s *stubDB) UpsertIATA(_ context.Context, _ string) error { return nil }
@@ -240,7 +243,7 @@ func (s *stubDB) UpdateObserverStatus(_ context.Context, _ UpdateObserverStatusP
 
 func (s *stubDB) GetObserverLastIATA(_ context.Context, _ uuid.UUID) (string, error) { return "", nil }
 
-func (s *stubDB) InsertObserverTelemetry(_ context.Context, _ uuid.UUID, reportedAt time.Time, _ *int32, _, _ *float32, _ float32, uptime int64, _, _, _ *int32) error {
+func (s *stubDB) InsertObserverTelemetry(_ context.Context, _ uuid.UUID, reportedAt time.Time, _ *int32, _, _ *float32, _ float32, uptime int64, _, _, _ *int32, site *string) error {
 	if len(s.telemetryErrs) > 0 {
 		err := s.telemetryErrs[0]
 		s.telemetryErrs = s.telemetryErrs[1:]
@@ -248,15 +251,17 @@ func (s *stubDB) InsertObserverTelemetry(_ context.Context, _ uuid.UUID, reporte
 			return err
 		}
 	}
-	s.telemetry = append(s.telemetry, telemetryRow{reportedAt, uptime})
+	s.telemetry = append(s.telemetry, telemetryRow{reportedAt, uptime, site})
 	return nil
 }
 
 func (s *stubDB) GetObserverRadio(_ context.Context, _ uuid.UUID) (RadioSettings, error) {
 	return RadioSettings{}, nil
 }
-func (s *stubDB) IsObserverByPubkey(_ context.Context, _ []byte) bool { return false }
-func (s *stubDB) IsPollerByPubkey(_ context.Context, _ []byte) bool   { return s.isPoller }
+func (s *stubDB) AdvertRoles(_ context.Context, _ []byte) (bool, bool) {
+	s.advertRoleReads++
+	return s.isObserver, s.isPoller
+}
 func (s *stubDB) GetObserverScopes(_ context.Context, _ uuid.UUID) ([]string, error) {
 	return nil, nil
 }

@@ -40,7 +40,7 @@ func TestHandleStatus_RejectsInsaneRadio(t *testing.T) {
 			w, base := newTestWorker()
 			db := &statusCaptureDB{stubDB: base}
 			w.db = db
-			w.handleStatus(context.Background(), strings.Repeat("01", 32), []byte(`{"radio":"`+tc.radio+`"}`))
+			w.handleStatus(context.Background(), strings.Repeat("01", 32), []byte(`{"radio":"`+tc.radio+`"}`), nil)
 			if len(db.status) != 1 {
 				t.Fatal("status not stored")
 			}

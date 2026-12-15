@@ -22,6 +22,7 @@ import (
 	pgdata "github.com/MeshCore-Beacon/beacon-server/db/planguard"
 	"github.com/MeshCore-Beacon/beacon-server/db/planpolicy"
 	"github.com/MeshCore-Beacon/beacon-server/docs"
+	"github.com/MeshCore-Beacon/beacon-server/internal/advanced"
 	"github.com/MeshCore-Beacon/beacon-server/internal/alerts"
 	"github.com/MeshCore-Beacon/beacon-server/internal/api"
 	"github.com/MeshCore-Beacon/beacon-server/internal/api/handlers"
@@ -56,7 +57,7 @@ import (
 var version = "dev"
 
 //	@title			MeshCore Beacon API
-//	@version		2.3.4
+//	@version		2.3.5
 //	@description	MeshCore network observation backend. Ingests LoRa packets from MQTT brokers, stores in PostgreSQL, and streams live events via WebSocket.
 //	@description	REST requests share a configurable per-client rate limit (default 600/minute and a 600-request one-second burst cap). Exceeded limits return HTTP 429 with error.code=rate_limited and a Retry-After header in seconds. CORS preflights and WebSocket upgrades do not consume this API budget.
 //	@description	WebSocket upgrade attempts at /ws have a configurable per-client limit (default 10/minute, including failed handshakes). Rate exhaustion returns HTTP 429 with Retry-After before upgrade. An accepted socket exceeding the concurrent cap closes with code 1013 before hello; established connections remain open.
@@ -72,6 +73,11 @@ var version = "dev"
 //	@BasePath	/api/v1
 
 //	@schemes	http https
+
+// @securityDefinitions.apikey StatisticsKey
+// @in header
+// @name Authorization
+// @description Bearer followed by the dedicated statistics export token.
 
 // @securityDefinitions.apikey AdminKey
 // @in header
@@ -436,6 +442,7 @@ func main() {
 			Username:            getEnv("MQTT_BROKER_1_USERNAME"),
 			Password:            getEnv("MQTT_BROKER_1_PASSWORD"),
 			TelemetryResolution: resolved.TelemetryResolution,
+			RecordStatusSite:    cfg.Analytics.Advanced.Enabled,
 			Uptimes:             uptimes,
 			AllowedIATAs:        allowedIATAs,
 		},
@@ -459,6 +466,7 @@ func main() {
 			Username:            getEnv("MQTT_BROKER_2_USERNAME"),
 			Password:            getEnv("MQTT_BROKER_2_PASSWORD"),
 			TelemetryResolution: resolved.TelemetryResolution,
+			RecordStatusSite:    cfg.Analytics.Advanced.Enabled,
 			Uptimes:             uptimes,
 			AllowedIATAs:        allowedIATAs,
 		},
@@ -660,6 +668,27 @@ func main() {
 		background.PayloadTypeBackfillTask(maintStore, time.Minute),
 		background.PgStatsTask(maintStore, time.Minute),
 	}
+	statsEngine := advanced.Engine{Pool: pools.Maint, Config: cfg.Analytics.Advanced, Cadence: resolved.TelemetryResolution, TelemetryRetention: resolved.TelemetryRetention}
+	if mode.Jobs {
+		installed := statsEngine.Config.Enabled
+		if !installed {
+			if err := pools.Maint.QueryRow(ctx, "SELECT EXISTS(SELECT FROM advanced_installation)").Scan(&installed); err != nil {
+				slog.Warn("advanced statistics cleanup unavailable", "error", err)
+			}
+		}
+		if installed {
+			tasks = append(tasks, background.Task{Name: "advanced_statistics", Interval: time.Minute, Run: statsEngine.Pass})
+		}
+	}
+	statsReader := statsEngine
+	statsReader.Pool = pools.APICustom
+	if statsReader.Pool == nil {
+		statsReader.Pool = pools.APILegacy
+	}
+	exportStats := statsReader.Export(os.Getenv("BEACON_STATISTICS_KEY"), cfg.Auth.APIKey)
+	if statsEngine.Config.Enabled && statsEngine.Config.Export && exportStats == nil {
+		slog.Warn("statistics export disabled: configure a distinct BEACON_STATISTICS_KEY of at least 32 characters")
+	}
 	// The all-regions default Analytics views stay cached across rolls; without Redis there's nothing to fill.
 	if cr, ok := reader.(*cache.CachedReader); ok {
 		stats := handlers.StatsRouter(cr, handlers.StatsOptions{Scopes: scopes, SeriesWindow: resolved.RollupRetention})
@@ -777,7 +806,10 @@ func main() {
 	if usersService != nil {
 		usersAdmin = maintStore
 	}
+	// Load already validated the section, so this cannot fail.
+	resolvedMCP, _ := cfg.MCP.Resolve()
 	r := router.New(h, reader, []*ingest.Worker{broker1, broker2}, router.Options{
+		Advanced:             exportStats,
 		MaxConnsPerIP:        resolved.MaxConnsPerIP,
 		MaxConnectsPerMinute: resolved.MaxConnectsPerMinute,
 		WSSendBytesPerSecond: resolved.WSSendBytesPerSecond,
@@ -807,6 +839,7 @@ func main() {
 		Accounts: accountsSvc, AuthOptions: authOptions, MeMounts: meMounts, TelemetryRequests: requestsSvc != nil,
 		Guards:        guard,
 		APIPlanLayout: string(layout),
+		MCP:           resolvedMCP, MCPWebURL: config.EnvPublicHosts().WebURL(),
 	})
 
 	srv := newHTTPServer(addr, r)

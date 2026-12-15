@@ -22,12 +22,14 @@ func (s *Store) TouchObservers(ctx context.Context, ids []uuid.UUID, seen []time
 	})
 }
 
-func (s *Store) TouchObserverBrokers(ctx context.Context, ids []uuid.UUID, brokers []string, seen, packets []time.Time) error {
+func (s *Store) TouchObserverBrokers(ctx context.Context, ids []uuid.UUID, brokers []string, seen, packets, received, signal []time.Time) error {
 	return s.q.TouchObserverBrokers(ctx, sqlc.TouchObserverBrokersParams{
 		Column1: ids,
 		Column2: brokers,
 		Column3: toTimestamptzs(seen),
 		Column4: nullableTimes(packets),
+		Column5: nullableTimes(received),
+		Column6: nullableTimes(signal),
 	})
 }
 

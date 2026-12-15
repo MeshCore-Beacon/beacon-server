@@ -71,6 +71,9 @@ type stubReader struct {
 	listKnownRoutes              func(ctx context.Context, iatas []string, hopCount int32, cursor time.Time, cursorID int64, limit int32) ([]api.KnownRoute, error)
 	searchKnownRoutes            func(ctx context.Context, iatas []string, fromHash, toHash string) ([]api.KnownRoute, error)
 	searchCrossIATARoutes        func(ctx context.Context, q api.CrossRouteSearch) ([]api.CrossIATARoute, error)
+	listAreaCarriers             func(context.Context, api.AreaCarrierQuery) (*api.AreaCarriers, error)
+	analyzeCrossings             func(context.Context, api.CrossingQuery) (*api.Crossings, error)
+	getNodeReach                 func(context.Context, api.NodeReachQuery) (*api.NodeReach, error)
 	getNodesByIDs                func(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]*api.ResolvedNode, error)
 }
 
@@ -178,6 +181,10 @@ func (s stubReader) ListObservers(ctx context.Context, iatas []string, observerT
 		return s.listObservers(ctx, iatas, observerType, broker, status, name, scope, cursor, pageCursor, limit)
 	}
 	return api.ObserverPage{}, nil
+}
+
+func (s stubReader) GetObserverBrokerSignal(context.Context, uuid.UUID) ([]api.BrokerSignal, error) {
+	return nil, nil
 }
 
 func (s stubReader) GetObserver(ctx context.Context, observerID uuid.UUID) (*api.Observer, error) {
@@ -469,4 +476,25 @@ func (s stubReader) ListObserverDirectory(ctx context.Context, q api.ObserverDir
 		return s.listObserverDirectory(ctx, q)
 	}
 	return nil, nil
+}
+
+func (s stubReader) ListAreaCarriers(ctx context.Context, q api.AreaCarrierQuery) (*api.AreaCarriers, error) {
+	if s.listAreaCarriers != nil {
+		return s.listAreaCarriers(ctx, q)
+	}
+	return &api.AreaCarriers{Carriers: []api.AreaCarrier{}}, nil
+}
+
+func (s stubReader) AnalyzeCrossings(ctx context.Context, q api.CrossingQuery) (*api.Crossings, error) {
+	if s.analyzeCrossings != nil {
+		return s.analyzeCrossings(ctx, q)
+	}
+	return &api.Crossings{}, nil
+}
+
+func (s stubReader) GetNodeReach(ctx context.Context, q api.NodeReachQuery) (*api.NodeReach, error) {
+	if s.getNodeReach != nil {
+		return s.getNodeReach(ctx, q)
+	}
+	return &api.NodeReach{}, nil
 }

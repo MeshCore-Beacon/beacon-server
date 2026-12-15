@@ -65,7 +65,7 @@ func FreeRequestSeats(open bool, requestSlots, maxSlots, named, pending int) int
 }
 
 // ElectRequested ranks the observers for a requested target. Only an observer with a live claim that accepts
-// requests, advert evidence for the target (RequestCands carry it), a free seat, no admin stop for the target, and,
+// requests, advert evidence for the target (RequestCands carry it; a direct hearing without SNR counts), a free seat, no admin stop for the target, and,
 // when approvedOnly, the operator's approval may take it. It never picks more than MaxRequestedPollers. wait says
 // why nobody was chosen.
 func ElectRequested(cands []Candidate, current []byte, approvedOnly bool) (out []Assignment, wait string) {

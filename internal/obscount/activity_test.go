@@ -4,6 +4,7 @@
 package obscount
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -84,4 +85,47 @@ func TestActivityMissingSignalFields(t *testing.T) {
 	if b.Observations != 4 || b.SNRN != 2 || b.RSSIN != 2 || b.SNRSum != -2 || b.SNRMin != -2 || b.RSSISum != -160 {
 		t.Fatalf("missing fields became zero-valued samples: %+v", b)
 	}
+}
+
+// An observation stored without its signal and filled later is counted like one stored with it.
+func TestActivityFillSignal(t *testing.T) {
+	start := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	at := start.Add(2 * time.Hour)
+	obs := uuid.New()
+	type sig struct {
+		rssi *int16
+		snr  *float32
+	}
+	cases := []struct {
+		name        string
+		old, filled sig
+	}{
+		{"both missing", sig{}, sig{activityPtr(int16(-84)), activityPtr(float32(10))}},
+		{"snr missing", sig{activityPtr(int16(-84)), nil}, sig{activityPtr(int16(-84)), activityPtr(float32(-7.5))}},
+		{"rssi missing", sig{nil, activityPtr(float32(4))}, sig{activityPtr(int16(-84)), activityPtr(float32(4))}},
+		{"zero rssi becomes a measurement", sig{activityPtr(int16(0)), nil}, sig{activityPtr(int16(0)), activityPtr(float32(3))}},
+		{"still zero and zero", sig{activityPtr(int16(0)), nil}, sig{activityPtr(int16(0)), activityPtr(float32(0))}},
+	}
+	for _, c := range cases {
+		filled, direct := NewActivity(func() time.Time { return start }), NewActivity(func() time.Time { return start })
+		for _, a := range []*Activity{filled, direct} {
+			a.Add(at, obs, 4, activityPtr(int16(-100)), activityPtr(float32(-2)), nil) // another observation in the slot
+		}
+		filled.Add(at, obs, 4, c.old.rssi, c.old.snr, nil)
+		filled.FillSignal(at, obs, c.old.rssi, c.old.snr, c.filled.rssi, c.filled.snr)
+		direct.Add(at, obs, 4, c.filled.rssi, c.filled.snr, nil)
+		slot := at.Truncate(ActivitySlot)
+		got := filled.Window(obs, slot, slot.Add(ActivitySlot)).Buckets[slot]
+		want := direct.Window(obs, slot, slot.Add(ActivitySlot)).Buckets[slot]
+		if want.Observations != 2 || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: filled %+v, stored with it %+v", c.name, got, want)
+		}
+	}
+	// A slot the counter never counted stays uncounted, and a nil counter does nothing.
+	a := NewActivity(func() time.Time { return start })
+	a.FillSignal(at, obs, nil, nil, activityPtr(int16(-84)), activityPtr(float32(10)))
+	if len(a.slots) != 0 {
+		t.Error("a fill created a slot")
+	}
+	(*Activity)(nil).FillSignal(at, obs, nil, nil, activityPtr(int16(-84)), nil)
 }

@@ -334,6 +334,66 @@ type rawRepeater struct {
 	DefaultScopeState *string `json:"default_scope_state"`
 	DefaultScopeAt    *int64  `json:"default_scope_at"`
 	DefaultScopeSrc   *string `json:"default_scope_src"`
+	Range             *struct {
+		ComputedAt *int64    `json:"computed_at"`
+		Disc       *rawRange `json:"disc"`
+		FirstHop   *rawRange `json:"first_hop"`
+	} `json:"range"`
+}
+
+type rawRange struct {
+	N      *int64   `json:"n"`
+	Newest *int64   `json:"newest"`
+	P50    *float64 `json:"p50_km"`
+	P80    *float64 `json:"p80_km"`
+	P95    *float64 `json:"p95_km"`
+	Max    *float64 `json:"max_km"`
+	BySNR  *struct {
+		Strong *rawRangeBand `json:"strong"`
+		Medium *rawRangeBand `json:"medium"`
+		Weak   *rawRangeBand `json:"weak"`
+	} `json:"by_snr"`
+}
+
+type rawRangeBand struct {
+	N   *int64   `json:"n"`
+	P50 *float64 `json:"p50_km"`
+	P80 *float64 `json:"p80_km"`
+}
+
+// maxRangeKm is past any LoRa link; a larger figure is a bad sample or a bad row.
+const maxRangeKm = 1000
+
+// stats keeps a range block only when every figure is present and they are in order: a block with one
+// wrong number says nothing reliable about the rest.
+func (r *rawRange) stats(bySNR bool) *api.MeshMapperRangeStats {
+	if r == nil || r.N == nil || *r.N < 1 || r.P50 == nil || r.P80 == nil || r.P95 == nil || r.Max == nil {
+		return nil
+	}
+	v := []float64{*r.P50, *r.P80, *r.P95, *r.Max}
+	for i, km := range v {
+		if math.IsNaN(km) || km < 0 || km > maxRangeKm || i > 0 && km < v[i-1] {
+			return nil
+		}
+	}
+	out := &api.MeshMapperRangeStats{N: *r.N, Newest: millis(r.Newest), P50Km: v[0], P80Km: v[1], P95Km: v[2], MaxKm: v[3]}
+	if bySNR && r.BySNR != nil {
+		b := api.MeshMapperRangeBySNR{Strong: r.BySNR.Strong.band(), Medium: r.BySNR.Medium.band(), Weak: r.BySNR.Weak.band()}
+		if b.Strong != nil || b.Medium != nil || b.Weak != nil {
+			out.BySNR = &b
+		}
+	}
+	return out
+}
+
+func (b *rawRangeBand) band() *api.MeshMapperRangeBand {
+	if b == nil || b.N == nil || *b.N < 1 || b.P50 == nil || b.P80 == nil {
+		return nil
+	}
+	if math.IsNaN(*b.P50) || math.IsNaN(*b.P80) || *b.P50 < 0 || *b.P80 < *b.P50 || *b.P80 > maxRangeKm {
+		return nil
+	}
+	return &api.MeshMapperRangeBand{N: *b.N, P50Km: *b.P50, P80Km: *b.P80}
 }
 
 // decodeRepeaters rejects a malformed list but skips individual bad rows (counted),
@@ -404,6 +464,12 @@ func (raw rawRepeater) normalize() api.MeshMapperRepeater {
 			scope.ObservedPackets = s.ObservedPkts
 		}
 		r.Scopes = append(r.Scopes, scope)
+	}
+	if raw.Range != nil {
+		rng := api.MeshMapperRange{ComputedAt: millis(raw.Range.ComputedAt), Disc: raw.Range.Disc.stats(true), FirstHop: raw.Range.FirstHop.stats(false)}
+		if rng.Disc != nil || rng.FirstHop != nil {
+			r.Range = &rng
+		}
 	}
 	if state := oneOf(raw.DefaultScopeState, "named", "unknown", "none"); state != nil {
 		r.DefaultScope = &api.MeshMapperDefaultScope{State: *state, UpdatedAt: millis(raw.DefaultScopeAt),
