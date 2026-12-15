@@ -3600,12 +3600,13 @@ definitions:
         description: number of packets with this trace tag
         type: integer
       pathHashes:
-        description: hops from the most complete observation
+        description: requested route from the observation with the most reached hops
         items:
           type: string
         type: array
       snrValues:
-        description: SNR per hop from the most complete observation
+        description: SNR readings in dB, including zero. The shorter array length
+          gives the reached hop count.
         items:
           type: number
         type: array

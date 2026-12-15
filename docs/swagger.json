@@ -13114,14 +13114,14 @@
                     "type": "integer"
                 },
                 "pathHashes": {
-                    "description": "hops from the most complete observation",
+                    "description": "requested route from the observation with the most reached hops",
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
                 },
                 "snrValues": {
-                    "description": "SNR per hop from the most complete observation",
+                    "description": "SNR readings in dB, including zero. The shorter array length gives the reached hop count.",
                     "type": "array",
                     "items": {
                         "type": "number"

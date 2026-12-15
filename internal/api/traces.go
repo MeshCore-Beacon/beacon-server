@@ -11,8 +11,8 @@ type TraceTagSummary struct {
 	PacketCount  int64     `json:"packetCount"`  // number of packets with this trace tag
 	IATACount    int64     `json:"iataCount"`    // number of distinct IATAs where heard
 	TraceType    string    `json:"traceType"`    // TRACE or PING
-	PathHashes   []string  `json:"pathHashes"`   // hops from the most complete observation
-	SNRValues    []float32 `json:"snrValues"`    // SNR per hop from the most complete observation
+	PathHashes   []string  `json:"pathHashes"`   // requested route from the observation with the most reached hops
+	SNRValues    []float32 `json:"snrValues"`    // SNR readings in dB, including zero. The shorter array length gives the reached hop count.
 }
 
 // TracePacket is a single packet within a trace series, including its
