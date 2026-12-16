@@ -222,6 +222,9 @@ func (w *Worker) handleStatus(ctx context.Context, pubkeyHex string, raw []byte,
 	if len(radio) != 4 {
 		w.log.Warn(fmt.Sprintf("missing or malformed radio params in status from %s, skipping radio fields", pubkeyHex))
 	} else {
+		for i := range radio {
+			radio[i] = strings.TrimSpace(radio[i])
+		}
 		freq, err := parseRadioFloat(radio[0], minRadioFreqMHz, maxRadioFreqMHz)
 		if err != nil {
 			w.log.Warn(fmt.Sprintf("error parsing radio freq in status from %s", pubkeyHex), "error", err)
@@ -301,7 +304,7 @@ func (w *Worker) handleStatus(ctx context.Context, pubkeyHex string, raw []byte,
 		scopes = []string{}
 	}
 	var radioStr *string
-	if params.RadioFreqMHz != 0 {
+	if params.RadioFreqMHz > 0 && params.RadioBWKHz > 0 && params.RadioSF > 0 {
 		s := fmt.Sprintf("%g,%g,%d", params.RadioFreqMHz, params.RadioBWKHz, params.RadioSF)
 		radioStr = &s
 	}
