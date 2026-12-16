@@ -29,37 +29,32 @@ func ambiguous(kind, ref string, candidates []map[string]any) *envelope {
 
 func quote(s string) string { return `"` + cleanString(s, 80) + `"` }
 
+type entityPage struct {
+	Items   []map[string]any `json:"items"`
+	HasMore bool             `json:"hasMore"`
+}
+
 // resolveNode turns a UUID, name or public key into a node ID. A nil entity with an envelope means
 // the caller has to choose or nothing matched.
 func (s *service) resolveNode(ctx context.Context, ref string, areaQuery url.Values) (*entity, *envelope, error) {
 	if uuidSpec.MatchString(ref) {
 		return &entity{ID: strings.ToLower(ref)}, nil, nil
 	}
-	search := func(param, value string) ([]map[string]any, error) {
+	search := func(param, value string) (entityPage, error) {
 		q := url.Values{param: {value}, "limit": {"6"}}
 		for k, v := range areaQuery {
 			q[k] = v
 		}
-		raw, err := s.get(ctx, "/nodes", q)
-		if err != nil {
-			return nil, err
-		}
-		var page struct {
-			Items []map[string]any `json:"items"`
-		}
-		if err := json.Unmarshal(raw, &page); err != nil {
-			return nil, &callError{Code: codeInternal, Message: "The server returned data that could not be read."}
-		}
-		return page.Items, nil
+		return s.searchEntities(ctx, "/nodes", q)
 	}
-	var found []map[string]any
+	var found entityPage
 	var err error
 	isHex := hexSpec.MatchString(ref)
 	switch {
 	case isHex && len(ref) == 64:
 		found, err = search("pubkey", ref)
 	default:
-		if found, err = search("name", ref); err == nil && len(found) == 0 && isHex && len(ref) >= 6 {
+		if found, err = search("name", ref); err == nil && len(found.Items) == 0 && isHex && len(ref) >= 6 {
 			found, err = search("pubkeyPrefix", ref)
 		}
 	}
@@ -80,23 +75,30 @@ func (s *service) resolveObserver(ctx context.Context, ref string, areaQuery url
 	for k, v := range areaQuery {
 		q[k] = v
 	}
-	raw, err := s.get(ctx, "/observers", q)
+	page, err := s.searchEntities(ctx, "/observers", q)
 	if err != nil {
 		return nil, nil, err
 	}
-	var page struct {
-		Items []map[string]any `json:"items"`
-	}
-	if err := json.Unmarshal(raw, &page); err != nil {
-		return nil, nil, &callError{Code: codeInternal, Message: "The server returned data that could not be read."}
-	}
-	return pick("observer", ref, page.Items, "displayName", func(m map[string]any) map[string]any {
+	return pick("observer", ref, page, "displayName", func(m map[string]any) map[string]any {
 		return keep(m, "id", "displayName", "iata", "status", "observerType", "lastSeen")
 	})
 }
 
-// pick settles on one match: the only one, or the only exact name. Anything else goes back to the caller.
-func pick(kind, ref string, found []map[string]any, nameKey string, brief func(map[string]any) map[string]any) (*entity, *envelope, error) {
+func (s *service) searchEntities(ctx context.Context, path string, q url.Values) (entityPage, error) {
+	var page entityPage
+	raw, err := s.get(ctx, path, q)
+	if err != nil {
+		return page, err
+	}
+	if err := json.Unmarshal(raw, &page); err != nil {
+		return page, &callError{Code: codeInternal, Message: "The server returned data that could not be read."}
+	}
+	return page, nil
+}
+
+// An exact name is unique only if we saw the entire result set.
+func pick(kind, ref string, page entityPage, nameKey string, brief func(map[string]any) map[string]any) (*entity, *envelope, error) {
+	found := page.Items
 	chosen := -1
 	if len(found) == 1 {
 		chosen = 0
@@ -111,7 +113,7 @@ func pick(kind, ref string, found []map[string]any, nameKey string, brief func(m
 			}
 		}
 	}
-	if chosen >= 0 {
+	if chosen >= 0 && !page.HasMore {
 		id, _ := found[chosen]["id"].(string)
 		name, _ := found[chosen][nameKey].(string)
 		if id != "" {
@@ -122,6 +124,10 @@ func pick(kind, ref string, found []map[string]any, nameKey string, brief func(m
 	for i, m := range found {
 		if i == maxCandidates {
 			break
+		}
+		// Keep a possible exact match in the bounded list even when it was the sixth row.
+		if i == maxCandidates-1 && chosen >= maxCandidates {
+			m = found[chosen]
 		}
 		c := brief(m)
 		for k, v := range c {

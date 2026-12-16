@@ -211,6 +211,35 @@ func TestAmbiguousNameReturnsCandidates(t *testing.T) {
 	}
 }
 
+func TestPartialNameSearchNeedsConfirmation(t *testing.T) {
+	for _, tt := range []struct{ kind, field string }{{"node", "name"}, {"observer", "displayName"}} {
+		t.Run(tt.kind, func(t *testing.T) {
+			f := newFakeReads()
+			path := "/" + tt.kind + "s"
+			// The only exact name in the fetched rows is not necessarily unique on later pages.
+			var rows []string
+			for i := range maxCandidates {
+				rows = append(rows, fmt.Sprintf(`{"id":"%08d-1111-4111-8111-111111111111","%s":"Ridge %d"}`, i, tt.field, i))
+			}
+			rows = append(rows, fmt.Sprintf(`{"id":"%s","%s":"Ridge"}`, nodeA, tt.field))
+			f.json(path, `{"items":[`+strings.Join(rows, ",")+`],"hasMore":true}`)
+			f.json(path+"/"+nodeA, `{"id":"`+nodeA+`"}`)
+			srv := newTestServer(t, testConfig(t, nil), f)
+			cs := connect(t, srv.URL, "")
+			env, res := call(t, cs, "beacon_get_"+tt.kind, map[string]any{tt.kind: "Ridge"})
+			if env.Status != "ambiguous" || len(env.Candidates) != maxCandidates || res.IsError {
+				t.Fatalf("partial search returned %q with %d candidates", env.Status, len(env.Candidates))
+			}
+			if env.Candidates[maxCandidates-1]["id"] != nodeA {
+				t.Error("exact name missing from candidates")
+			}
+			if got := f.last(t).URL.Path; got != "/api/v1"+path {
+				t.Fatalf("unexpected detail read %s", got)
+			}
+		})
+	}
+}
+
 func TestUpstreamFailuresMapToCodes(t *testing.T) {
 	cases := []struct {
 		status           int
