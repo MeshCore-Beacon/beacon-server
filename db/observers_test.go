@@ -15,6 +15,7 @@ import (
 	sqlc "github.com/MeshCore-Beacon/beacon-server/db/sqlc"
 	mockdb "github.com/MeshCore-Beacon/beacon-server/db/sqlc/mock"
 	"github.com/MeshCore-Beacon/beacon-server/internal/api"
+	"github.com/MeshCore-Beacon/beacon-server/internal/ingest"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -1122,5 +1123,55 @@ func TestListObservers_NextCursorFromLastSeen(t *testing.T) {
 			page.NextPageCursor == nil || *page.NextPageCursor != want {
 			t.Fatalf("limit %d: hasMore=%t nextCursor=%v nextPageCursor=%v, want %s", limit, page.HasMore, page.NextCursor, page.NextPageCursor, want)
 		}
+	}
+}
+
+func TestObserverStatusOmitsUnknownSettings(t *testing.T) {
+	q := mockdb.NewMockQuerier(gomock.NewController(t))
+	q.EXPECT().UpdateObserverStatus(gomock.Any(), gomock.Cond(func(p sqlc.UpdateObserverStatusParams) bool {
+		return p.SoftwareVersion == nil && p.HardwareModel == nil && p.FirmwareVersion == nil && p.FirmwareBuild == nil &&
+			p.RadioFreqMhz == nil && p.RadioSf == nil && p.RadioBwKhz == nil && p.RadioCr == nil
+	})).Return(uuid.Nil, nil)
+	if _, err := (&Store{q: q}).UpdateObserverStatus(context.Background(), ingest.UpdateObserverStatusParams{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestObserverPartialStatusPostgres(t *testing.T) {
+	ctx, tx := retentionTx(t)
+	applyBaseline(t, ctx, tx)
+	store := &Store{q: sqlc.New(tx)}
+	key := []byte(strings.Repeat("a", 32))
+	id, _, err := store.UpsertObserver(ctx, key, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := func(p ingest.UpdateObserverStatusParams) {
+		t.Helper()
+		p.PublicKey = key
+		p.StatusMetadata = json.RawMessage("{}")
+		if _, err := store.UpdateObserverStatus(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update(ingest.UpdateObserverStatusParams{
+		SoftwareVersion: "v1", HardwareModel: "board", FirmwareVersion: "fw", FirmwareBuild: "build",
+		RadioFreqMHz: 910.5, RadioBWKHz: 62.5, RadioSF: 7, RadioCR: 5,
+	})
+	update(ingest.UpdateObserverStatusParams{SoftwareVersion: "v2"})
+	radio, err := store.GetObserverRadio(ctx, id)
+	if err != nil || radio.FreqMHz != 910.5 || radio.BWKHz != 62.5 || radio.SF != 7 || radio.CR != 5 {
+		t.Fatalf("lost radio after partial update: %+v, %v", radio, err)
+	}
+	var software, hardware, firmware, build string
+	err = tx.QueryRow(ctx, "SELECT software_version,hardware_model,firmware_version,firmware_build FROM observers WHERE id=$1", id).Scan(&software, &hardware, &firmware, &build)
+	if err != nil || software != "v2" || hardware != "board" || firmware != "fw" || build != "build" {
+		t.Fatalf("unexpected versions %q %q %q %q: %v", software, hardware, firmware, build, err)
+	}
+	// Do not combine a newly reported partial preset with the previous one.
+	update(ingest.UpdateObserverStatusParams{RadioFreqMHz: 915})
+	radio, err = store.GetObserverRadio(ctx, id)
+	if err != nil || radio.FreqMHz != 915 || radio.BWKHz != 0 || radio.SF != 0 || radio.CR != 0 {
+		t.Fatalf("mixed radio settings: %+v, %v", radio, err)
 	}
 }
