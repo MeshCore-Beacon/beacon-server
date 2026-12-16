@@ -189,18 +189,22 @@ func listPacketsBackfill(reader api.Reader) http.HandlerFunc {
 		var payloadType int16 = -1
 		if v := r.URL.Query().Get("payloadType"); v != "" {
 			t, err := strconv.ParseInt(v, 10, 16)
-			if err == nil {
-				payloadType = int16(t)
+			if err != nil {
+				respondError(w, http.StatusBadRequest, "payloadType must be an integer")
+				return
 			}
+			payloadType = int16(t)
 		} else if p := r.URL.Query().Get("payloadTypeName"); p != "" {
 			payloadType = api.PayloadTypeFromString(p)
 		}
 		var routeType int16 = -1
 		if v := r.URL.Query().Get("routeType"); v != "" {
 			t, err := strconv.ParseInt(v, 10, 16)
-			if err == nil {
-				routeType = int16(t)
+			if err != nil {
+				respondError(w, http.StatusBadRequest, "routeType must be an integer")
+				return
 			}
+			routeType = int16(t)
 		}
 		iatas := parseIATAs(r)
 		if regionIDStr := r.URL.Query().Get("regionId"); regionIDStr != "" || r.URL.Query().Get("region") != "" {

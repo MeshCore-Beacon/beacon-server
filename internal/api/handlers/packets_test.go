@@ -259,6 +259,38 @@ func TestGetPacket_OK(t *testing.T) {
 	}
 }
 
+func TestListPacketsBackfill_TypeFilters(t *testing.T) {
+	for _, tc := range []struct {
+		query          string
+		code           int
+		payload, route int16
+	}{
+		{"payloadType=abc&payloadTypeName=advert", 400, 0, 0},
+		{"payloadType=32768", 400, 0, 0},
+		{"routeType=abc", 400, 0, 0},
+		{"payloadType=4&routeType=-32769", 400, 0, 0},
+		{"", 200, -1, -1},
+		{"payloadType=0&routeType=2", 200, 0, 2},
+		{"payloadTypeName=advert", 200, api.PayloadTypeFromString("advert"), -1},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			called := false
+			h := listPacketsBackfill(stubReader{listPacketsAfterID: func(_ context.Context, after int64, payload, route int16, _ []string, _ string, _ int32) ([]api.PacketSummary, error) {
+				called = true
+				if after != 12 || payload != tc.payload || route != tc.route {
+					t.Errorf("got after=%d payload=%d route=%d", after, payload, route)
+				}
+				return nil, nil
+			}})
+			w := httptest.NewRecorder()
+			h(w, httptest.NewRequest(http.MethodGet, "/packets/backfill?afterObservationId=12&"+tc.query, nil))
+			if w.Code != tc.code || called != (tc.code == 200) {
+				t.Fatalf("status %d, reader called %t", w.Code, called)
+			}
+		})
+	}
+}
+
 func TestListPacketsBackfill_OK(t *testing.T) {
 	r := chi.NewRouter()
 	r.Get("/packets/backfill", listPacketsBackfill(stubReader{
