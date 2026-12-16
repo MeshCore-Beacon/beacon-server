@@ -43,6 +43,26 @@ func TestOptIn(t *testing.T) {
 	}
 }
 
+func TestInvalidWindowNeedsNoDatabase(t *testing.T) {
+	e := Engine{Config: config.Advanced{Enabled: true, Retention: 24 * time.Hour}}
+	for _, tc := range []struct {
+		query string
+		want  int
+	}{
+		{"from=bad", http.StatusBadRequest},
+		{"until=2026-01-02T00:00:00Z", http.StatusBadRequest},
+		{"from=2026-01-02T00:00:00Z&until=2026-01-02T00:00:00Z", http.StatusBadRequest},
+		{"from=2026-01-01T00:00:00Z&until=2026-01-09T00:00:00Z", http.StatusBadRequest},
+		{"from=2000-01-01T00:00:00Z&until=2000-01-02T00:00:00Z", http.StatusGone},
+	} {
+		w := httptest.NewRecorder()
+		e.changes(w, httptest.NewRequest(http.MethodGet, "/advanced/changes?"+tc.query, nil))
+		if w.Code != tc.want {
+			t.Errorf("%s: got %d, want %d", tc.query, w.Code, tc.want)
+		}
+	}
+}
+
 func TestIntegrationPublication(t *testing.T) {
 	e := fixture(t)
 	ctx := context.Background()
