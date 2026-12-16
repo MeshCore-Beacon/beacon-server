@@ -76,3 +76,27 @@ func TestQueueSurvivesHandlerPanic(t *testing.T) {
 		t.Fatal("lane stopped after a panic")
 	}
 }
+
+func TestSplitTopic(t *testing.T) {
+	for _, topic := range []string{
+		"meshcore/YKF/ABC/packets", "meshcore/YKF/abc/status/extra", "meshcore/YKF/abc/",
+		"meshcore/YKF/abc", "meshcore/YKF", "meshcore//abc/status", "other/YKF//polling", "///", "",
+	} {
+		want := strings.SplitN(topic, "/", 4)
+		prefix, iata, observer, subtopic, ok := splitTopic(topic)
+		if ok != (len(want) == 4) || ok && (prefix != want[0] || iata != want[1] || observer != want[2] || subtopic != want[3]) {
+			t.Errorf("splitTopic(%q) = (%q, %q, %q, %q, %v), want %q", topic, prefix, iata, observer, subtopic, ok, want)
+		}
+	}
+}
+
+func BenchmarkTopicDispatch(b *testing.B) {
+	topic := "meshcore/YKF/" + strings.Repeat("aB", 32) + "/packets"
+	b.ReportAllocs()
+	for b.Loop() {
+		prefix, iata, observer, _, ok := splitTopic(topic)
+		if !ok || prefix != "meshcore" || !isValidIATA(iata) || !isValidPubkeyHex(observer) {
+			b.Fatal("valid topic rejected")
+		}
+	}
+}

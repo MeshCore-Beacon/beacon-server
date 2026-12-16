@@ -7,7 +7,6 @@ import (
 	"context"
 	"log/slog"
 	"runtime/debug"
-	"strings"
 	"sync"
 
 	"github.com/MeshCore-Beacon/beacon-server/internal/metrics"
@@ -63,10 +62,9 @@ func (q *messageQueue) enqueue(m message) bool {
 		return false
 	}
 	// Keep status and packets from each observer in arrival order.
-	parts := strings.SplitN(m.Topic(), "/", 4)
 	key := m.Topic()
-	if len(parts) == 4 {
-		key = parts[2]
+	if _, _, observer, _, ok := splitTopic(key); ok {
+		key = observer
 	}
 	hash := uint32(2166136261)
 	for i := range len(key) {
