@@ -32,10 +32,10 @@ func newMessageQueue(workers, capacity, maxBytes int, handle func(context.Contex
 		q.lanes[i] = lane
 		wg.Go(func() {
 			for m := range lane {
-				if ctx.Err() != nil {
-					return
+				// On timeout discard buffered messages, but release their accounting too.
+				if ctx.Err() == nil {
+					handleSafely(ctx, m, handle)
 				}
-				handleSafely(ctx, m, handle)
 				metrics.IngestQueueDepth.Dec()
 				q.mu.Lock()
 				q.bytes -= messageSize(m)

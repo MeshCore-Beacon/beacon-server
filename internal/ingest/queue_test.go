@@ -228,3 +228,39 @@ func TestQueueShutdownWaitsForCanceledHandler(t *testing.T) {
 		t.Fatal("shutdown did not finish")
 	}
 }
+
+func TestQueueTimeoutReleasesBufferedMessages(t *testing.T) {
+	depth := testutil.ToFloat64(metrics.IngestQueueDepth)
+	entered := make(chan struct{})
+	calls := 0
+	q := newMessageQueue(1, 2, 4096, func(ctx context.Context, _ message) {
+		calls++
+		if calls == 1 {
+			close(entered)
+			<-ctx.Done()
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	t.Cleanup(func() { _ = q.close(ctx) })
+	for n := range 3 {
+		if !q.enqueue(queueMessage("a", "packets", n)) {
+			t.Fatalf("message %d rejected", n)
+		}
+		if n == 0 {
+			<-entered
+		}
+	}
+	if err := q.close(ctx); err != context.Canceled {
+		t.Fatalf("close: %v", err)
+	}
+	if calls != 1 {
+		t.Errorf("handled %d messages, want 1", calls)
+	}
+	if got := testutil.ToFloat64(metrics.IngestQueueDepth); got != depth {
+		t.Errorf("depth after timeout: %v, want %v", got, depth)
+	}
+	if q.bytes != 0 || len(q.lanes[0]) != 0 || q.takeDropped() != 0 {
+		t.Errorf("retained %d bytes, %d messages or reported overflow", q.bytes, len(q.lanes[0]))
+	}
+}
