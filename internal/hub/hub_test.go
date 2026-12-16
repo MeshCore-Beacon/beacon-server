@@ -568,6 +568,27 @@ func TestHub_BroadcastRepeat_DropsFirstWhenBusy(t *testing.T) {
 	}
 }
 
+func TestSentPathsDuplicateAtCapacity(t *testing.T) {
+	s := newSentPaths(time.Minute, 4)
+	now := time.Unix(100, 0)
+	hash, a, b := []byte{1}, []byte{2}, []byte{3}
+	s.mark(hash, a, []byte{4}, now)
+	s.mark(hash, b, []byte{5}, now)
+	// Both pairs and their first paths fit exactly. A broker copy needs no new slot.
+	if s.mark(hash, b, []byte{5}, now.Add(time.Second)) {
+		t.Fatal("duplicate counted as a repeat")
+	}
+	if !s.mark(hash, a, []byte{6}, now.Add(2*time.Second)) {
+		t.Fatal("duplicate displaced another observer's first hearing")
+	}
+	if len(s.at) != 4 || len(s.order) != 4 {
+		t.Fatal("new path must still evict at capacity")
+	}
+	if s.mark(hash, b, []byte{7}, now.Add(time.Minute)) {
+		t.Fatal("duplicate renewed the original TTL")
+	}
+}
+
 func TestSentPaths(t *testing.T) {
 	start := time.Now()
 	s := newSentPaths(time.Minute, 3)

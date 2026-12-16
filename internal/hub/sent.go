@@ -57,12 +57,17 @@ func (s *sentPaths) key(parts ...[]byte) uint64 {
 
 // add records key unless already present within the TTL and reports whether it was new.
 func (s *sentPaths) add(key uint64, now time.Time) bool {
-	for len(s.order) > 0 && (now.Sub(s.order[0].at) >= s.ttl || len(s.order) >= s.max) {
+	for len(s.order) > 0 && now.Sub(s.order[0].at) >= s.ttl {
 		delete(s.at, s.order[0].key)
 		s.order = s.order[1:]
 	}
 	if _, ok := s.at[key]; ok {
 		return false
+	}
+	// A duplicate needs no space. Only evict a live entry for a new key.
+	if len(s.order) >= s.max {
+		delete(s.at, s.order[0].key)
+		s.order = s.order[1:]
 	}
 	s.at[key] = now
 	s.order = append(s.order, sentPath{key, now})
