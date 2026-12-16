@@ -45,8 +45,9 @@ func MessagesRouter(reader api.Reader) http.Handler {
 //	@Router		/messages [get]
 func listMessages(reader api.Reader) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		channelIDParam := r.URL.Query().Get("channelID")
-		channelHashParam := strings.ToLower(r.URL.Query().Get("channelHash"))
+		q := r.URL.Query()
+		channelIDParam := q.Get("channelID")
+		channelHashParam := strings.ToLower(q.Get("channelHash"))
 		if channelIDParam != "" && channelHashParam != "" {
 			respondError(w, http.StatusBadRequest, "filter by either channelId or channelHash, not both")
 			return
@@ -67,7 +68,7 @@ func listMessages(reader api.Reader) http.HandlerFunc {
 			return
 		}
 		var since time.Time
-		if sinceParam := r.URL.Query().Get("since"); sinceParam != "" {
+		if sinceParam := q.Get("since"); sinceParam != "" {
 			ms, err := strconv.ParseInt(sinceParam, 10, 64)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "since must be epoch milliseconds")
@@ -76,7 +77,7 @@ func listMessages(reader api.Reader) http.HandlerFunc {
 			since = time.UnixMilli(ms)
 		}
 		var cursor int64
-		if cursorParam := r.URL.Query().Get("cursor"); cursorParam != "" {
+		if cursorParam := q.Get("cursor"); cursorParam != "" {
 			c, err := strconv.ParseInt(cursorParam, 10, 64)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "cursor must be an integer")
@@ -85,15 +86,15 @@ func listMessages(reader api.Reader) http.HandlerFunc {
 			cursor = c
 		}
 		iatas := parseIATAs(r)
-		if regionIDStr := r.URL.Query().Get("regionId"); regionIDStr != "" || r.URL.Query().Get("region") != "" {
-			regionIATAs, err := resolveRegionIATAs(r.Context(), regionIDStr, r.URL.Query().Get("region"), reader)
+		if regionIDStr := q.Get("regionId"); regionIDStr != "" || q.Get("region") != "" {
+			regionIATAs, err := resolveRegionIATAs(r.Context(), regionIDStr, q.Get("region"), reader)
 			if err != nil {
 				respondRegionError(w, err)
 				return
 			}
 			iatas = appendRegionIATAs(iatas, regionIATAs)
 		}
-		scope := r.URL.Query().Get("scope")
+		scope := q.Get("scope")
 		var messages api.Page[api.ChannelMessage]
 		if channelHashParam != "" {
 			hashHex, decodeErr := hex.DecodeString(channelHashParam)
@@ -140,7 +141,8 @@ func listMessages(reader api.Reader) http.HandlerFunc {
 //	@Router		/messages/backfill [get]
 func listMessagesBackfill(reader api.Reader) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		afterIDStr := r.URL.Query().Get("afterId")
+		q := r.URL.Query()
+		afterIDStr := q.Get("afterId")
 		if afterIDStr == "" {
 			respondError(w, http.StatusBadRequest, "afterId is required")
 			return
@@ -156,15 +158,15 @@ func listMessagesBackfill(reader api.Reader) http.HandlerFunc {
 			return
 		}
 		iatas := parseIATAs(r)
-		if regionIDStr := r.URL.Query().Get("regionId"); regionIDStr != "" || r.URL.Query().Get("region") != "" {
-			regionIATAs, err := resolveRegionIATAs(r.Context(), r.URL.Query().Get("regionId"), r.URL.Query().Get("region"), reader)
+		if regionIDStr := q.Get("regionId"); regionIDStr != "" || q.Get("region") != "" {
+			regionIATAs, err := resolveRegionIATAs(r.Context(), regionIDStr, q.Get("region"), reader)
 			if err != nil {
 				respondRegionError(w, err)
 				return
 			}
 			iatas = appendRegionIATAs(iatas, regionIATAs)
 		}
-		scope := r.URL.Query().Get("scope")
+		scope := q.Get("scope")
 		messages, err := reader.ListMessagesAfterID(r.Context(), afterID, iatas, scope, limit)
 		if err != nil {
 			respondReaderError(w, err, "internal server error")

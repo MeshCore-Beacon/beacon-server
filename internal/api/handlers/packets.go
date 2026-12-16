@@ -63,8 +63,9 @@ func listPackets(reader api.Reader) http.HandlerFunc {
 			respondError(w, http.StatusBadRequest, "payloadType/payloadTypes must be integers")
 			return
 		}
+		q := r.URL.Query()
 		if len(payloadTypes) == 0 {
-			if p := r.URL.Query().Get("payloadTypeName"); p != "" {
+			if p := q.Get("payloadTypeName"); p != "" {
 				payloadTypes = []int16{api.PayloadTypeFromString(p)}
 			}
 		}
@@ -74,7 +75,7 @@ func listPackets(reader api.Reader) http.HandlerFunc {
 			return
 		}
 		var since, until time.Time
-		if p := r.URL.Query().Get("since"); p != "" {
+		if p := q.Get("since"); p != "" {
 			ms, err := strconv.ParseInt(p, 10, 64)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "since must be epoch milliseconds")
@@ -82,7 +83,7 @@ func listPackets(reader api.Reader) http.HandlerFunc {
 			}
 			since = time.UnixMilli(ms)
 		}
-		if p := r.URL.Query().Get("until"); p != "" {
+		if p := q.Get("until"); p != "" {
 			ms, err := strconv.ParseInt(p, 10, 64)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "until must be epoch milliseconds")
@@ -91,7 +92,7 @@ func listPackets(reader api.Reader) http.HandlerFunc {
 			until = time.UnixMilli(ms)
 		}
 		var cursor int64
-		if p := r.URL.Query().Get("cursor"); p != "" {
+		if p := q.Get("cursor"); p != "" {
 			c, err := strconv.ParseInt(p, 10, 64)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "cursor must be an integer")
@@ -100,7 +101,7 @@ func listPackets(reader api.Reader) http.HandlerFunc {
 			cursor = c
 		}
 		var pageCursor *api.PacketCursor
-		if raw := r.URL.Query().Get("pageCursor"); raw != "" {
+		if raw := q.Get("pageCursor"); raw != "" {
 			pc, err := api.ParsePacketCursor(raw)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "invalid pageCursor")
@@ -114,8 +115,8 @@ func listPackets(reader api.Reader) http.HandlerFunc {
 			return
 		}
 		iatas := parseIATAs(r)
-		if regionIDStr := r.URL.Query().Get("regionId"); regionIDStr != "" || r.URL.Query().Get("region") != "" {
-			regionIATAs, err := resolveRegionIATAs(r.Context(), regionIDStr, r.URL.Query().Get("region"), reader)
+		if regionIDStr := q.Get("regionId"); regionIDStr != "" || q.Get("region") != "" {
+			regionIATAs, err := resolveRegionIATAs(r.Context(), regionIDStr, q.Get("region"), reader)
 			if err != nil {
 				respondRegionError(w, err)
 				return
@@ -124,7 +125,7 @@ func listPackets(reader api.Reader) http.HandlerFunc {
 		}
 		scopes := parseCSVOrSingle(r, "scopes", "scope")
 		var packets api.PacketPage
-		if p := r.URL.Query().Get("hashPrefix"); p != "" {
+		if p := q.Get("hashPrefix"); p != "" {
 			lo, hi, err := hashPrefixRange(p)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, err.Error())

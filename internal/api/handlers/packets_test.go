@@ -456,3 +456,20 @@ func TestPacketsCursorPrecedence(t *testing.T) {
 		t.Fatalf("body has nextPageCursor without one: %s", w.Body.String())
 	}
 }
+
+func BenchmarkFeedPackets(b *testing.B) {
+	h := listPackets(stubReader{
+		listPackets: func(_ context.Context, _, _ []int16, _ []string, _ []string, _, _ time.Time, _ int64, _ *api.PacketCursor, _ int32) (api.PacketPage, error) {
+			return api.PacketPage{}, nil
+		},
+	})
+	r := httptest.NewRequest(http.MethodGet, "/packets?payloadTypes=2,5&routeTypes=1,2&iatas=ykf,yow&scopes=ca,on&since=1700000000000&until=1700000300000&limit=50&cursor=42", nil)
+	b.ReportAllocs()
+	for b.Loop() {
+		w := httptest.NewRecorder()
+		h(w, r)
+		if w.Code != http.StatusOK {
+			b.Fatal(w.Code)
+		}
+	}
+}
