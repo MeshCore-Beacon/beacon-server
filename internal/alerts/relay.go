@@ -193,7 +193,7 @@ func (r *Relay) Send(ctx context.Context, msgs []PushMessage) ([]PushResult, err
 		// A wait given for the item beats the header, which carries the longest in the batch.
 		itemWait := wait
 		if x.RetryAfterSeconds > 0 {
-			itemWait = min(time.Duration(x.RetryAfterSeconds)*time.Second, maxRetryAfter)
+			itemWait = time.Duration(min(x.RetryAfterSeconds, int64(maxRetryAfter/time.Second))) * time.Second
 		}
 		switch x.Status {
 		case "ok":

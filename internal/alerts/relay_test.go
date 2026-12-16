@@ -201,3 +201,23 @@ func TestPushIncompleteAnswerRetriesOnlyItsBatch(t *testing.T) {
 		t.Fatalf("retry %d hold %d done %d", len(st.PushRetry), len(st.PushHold), len(st.PushDone))
 	}
 }
+
+func TestRelayCapsItemWaitBeforeConvertingToDuration(t *testing.T) {
+	r := relayServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"results":[
+			{"status":"rate_limited","retryAfterSeconds":9223372036854775807},
+			{"status":"failed","retryAfterSeconds":9223372036854775807},
+			{"status":"rate_limited","retryAfterSeconds":15}
+		]}`)
+	})
+	m := PushMessage{Handle: "h_x", Ciphertext: []byte{1}}
+	res, err := r.Send(context.Background(), []PushMessage{m, m, m})
+	if err != nil || len(res) != 3 {
+		t.Fatalf("got %+v, %v", res, err)
+	}
+	for i, want := range []time.Duration{maxRetryAfter, maxRetryAfter, 15 * time.Second} {
+		if got := res[i].RetryAfter; got != want {
+			t.Errorf("item %d wait %v, want %v", i, got, want)
+		}
+	}
+}
