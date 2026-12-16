@@ -294,3 +294,58 @@ func TestObserverCleanupFlushSurvivesShutdown(t *testing.T) {
 		t.Errorf("cleanup flushed %d observations, want 1", n)
 	}
 }
+
+// Pause the first result after the store has read the old name but before
+// UpsertObserver can publish it. No clock or goroutine scheduling required.
+type identityFillStore struct {
+	Store
+	id        uuid.UUID
+	calls     int
+	afterRead func()
+}
+
+func (s *identityFillStore) UpsertObserver(context.Context, []byte, string) (uuid.UUID, string, error) {
+	s.calls++
+	if s.calls == 1 {
+		s.afterRead()
+		return s.id, "old", nil
+	}
+	return s.id, "current", nil
+}
+
+func (s *identityFillStore) UpdateObserverStatus(context.Context, ingest.UpdateObserverStatusParams) (uuid.UUID, error) {
+	return s.id, nil
+}
+
+func TestStatusInvalidatesPendingIdentity(t *testing.T) {
+	for _, refill := range []bool{false, true} {
+		store := &identityFillStore{id: uuid.New()}
+		c := New(store, time.Second, time.Minute)
+		ctx, key := context.Background(), []byte("observer")
+		lookup := func() string {
+			t.Helper()
+			_, name, err := c.UpsertObserver(ctx, key, "YKF")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return name
+		}
+		store.afterRead = func() {
+			if _, err := c.UpdateObserverStatus(ctx, ingest.UpdateObserverStatusParams{PublicKey: key}); err != nil {
+				t.Fatal(err)
+			}
+			if refill && lookup() != "current" {
+				t.Fatal("new lookup did not read the current name")
+			}
+		}
+		if lookup() != "old" {
+			t.Fatal("the first caller should still receive its original result")
+		}
+		if got := lookup(); got != "current" {
+			t.Fatalf("refill=%v: stale cached name %q", refill, got)
+		}
+		if lookup() != "current" || store.calls != 2 {
+			t.Fatalf("refill=%v: expected the new value to stay cached, got %d reads", refill, store.calls)
+		}
+	}
+}

@@ -75,6 +75,8 @@ type Coalescer struct {
 
 	mu             sync.Mutex
 	identities     map[string]identity // pubkey -> observer row
+	identityFills  map[string]uint64   // newest outstanding cache miss per pubkey
+	nextFill       uint64
 	dirtyObservers map[uuid.UUID]observerBump
 	knownBrokers   map[brokerKey]struct{}
 	dirtyBrokers   map[brokerKey]brokerBump
@@ -97,6 +99,7 @@ func New(store Store, flushInterval, packetTTL time.Duration) *Coalescer {
 		packetTTL:      packetTTL,
 		now:            time.Now,
 		identities:     make(map[string]identity),
+		identityFills:  make(map[string]uint64),
 		dirtyObservers: make(map[uuid.UUID]observerBump),
 		knownBrokers:   make(map[brokerKey]struct{}),
 		dirtyBrokers:   make(map[brokerKey]brokerBump),
@@ -127,16 +130,22 @@ func (c *Coalescer) UpsertObserver(ctx context.Context, pubkey []byte, iata stri
 		c.mu.Unlock()
 		return ident.id, ident.name, nil
 	}
+	// A status update or prune can invalidate this lookup during the store call.
+	c.nextFill++
+	fill := c.nextFill
+	c.identityFills[key] = fill
 	c.mu.Unlock()
 
 	id, name, err := c.Store.UpsertObserver(ctx, pubkey, iata)
-	if err != nil {
-		return id, name, err
-	}
 	c.mu.Lock()
-	c.identities[key] = identity{id: id, name: name, seen: c.now()}
+	if c.identityFills[key] == fill {
+		delete(c.identityFills, key)
+		if err == nil {
+			c.identities[key] = identity{id: id, name: name, seen: c.now()}
+		}
+	}
 	c.mu.Unlock()
-	return id, name, nil
+	return id, name, err
 }
 
 // UpsertObserverBroker writes through the first time a pair is seen and
@@ -230,6 +239,7 @@ func (c *Coalescer) UpdateObserverStatus(ctx context.Context, p ingest.UpdateObs
 	if err == nil {
 		c.mu.Lock()
 		delete(c.identities, string(p.PublicKey))
+		delete(c.identityFills, string(p.PublicKey))
 		c.mu.Unlock()
 	}
 	return id, err
@@ -251,6 +261,7 @@ func (c *Coalescer) DeleteOldObservers(ctx context.Context, cutoff time.Time) ([
 	}
 	c.dirtyObservers = make(map[uuid.UUID]observerBump)
 	clear(c.identities)
+	clear(c.identityFills)
 	clear(c.knownBrokers)
 	c.mu.Unlock()
 	// The bumps left the coalescer above, so flush them on a context a shutdown does not cancel.
