@@ -217,14 +217,10 @@ func (e Engine) changes(w http.ResponseWriter, r *http.Request) {
 		failure(w, 400)
 		return
 	}
-	id, floor, err := e.identity(r.Context())
-	if err != nil {
-		failure(w, 503)
-		return
-	}
 	cutoff := time.Now().Add(-e.Config.Retention)
 	from, until := cutoff, time.Now().Add(time.Hour)
-	if q.Has("from") || q.Has("until") {
+	explicitWindow := q.Has("from") || q.Has("until")
+	if explicitWindow {
 		var a, b error
 		from, a = time.Parse(time.RFC3339, q.Get("from"))
 		until, b = time.Parse(time.RFC3339, q.Get("until"))
@@ -236,7 +232,13 @@ func (e Engine) changes(w http.ResponseWriter, r *http.Request) {
 			failure(w, 410)
 			return
 		}
-	} else if after < floor {
+	}
+	id, floor, err := e.identity(r.Context())
+	if err != nil {
+		failure(w, 503)
+		return
+	}
+	if !explicitWindow && after < floor {
 		failure(w, 410)
 		return
 	}
