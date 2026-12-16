@@ -556,7 +556,19 @@ func AdvertPage(rows []sqlc.ListObserverAdvertsRow, limit int32) api.Page[api.Ad
 }
 
 func (s *Store) UpdateObserverStatus(ctx context.Context, p ingest.UpdateObserverStatusParams) (uuid.UUID, error) {
-	params := sqlc.UpdateObserverStatusParams{PublicKey: p.PublicKey, Column2: p.DisplayName, Column3: p.ObserverType, SoftwareVersion: &p.SoftwareVersion, HardwareModel: &p.HardwareModel, FirmwareVersion: &p.FirmwareVersion, FirmwareBuild: &p.FirmwareBuild, RadioFreqMhz: &p.RadioFreqMHz, RadioSf: &p.RadioSF, RadioBwKhz: &p.RadioBWKHz, RadioCr: &p.RadioCR, BatteryLevel: p.BatteryLevel, UptimeSeconds: p.UptimeSeconds, StatusMetadata: p.StatusMetadata}
+	// The status query uses NULL to keep values omitted by a partial report.
+	params := sqlc.UpdateObserverStatusParams{
+		PublicKey: p.PublicKey, Column2: p.DisplayName, Column3: p.ObserverType,
+		SoftwareVersion: optional(p.SoftwareVersion), HardwareModel: optional(p.HardwareModel),
+		FirmwareVersion: optional(p.FirmwareVersion), FirmwareBuild: optional(p.FirmwareBuild),
+		BatteryLevel: p.BatteryLevel, UptimeSeconds: p.UptimeSeconds, StatusMetadata: p.StatusMetadata,
+	}
+	// Keep an absent radio unchanged. Replace reported settings together so
+	// airtime cannot combine parts of two different presets.
+	if p.RadioFreqMHz != 0 || p.RadioSF != 0 || p.RadioBWKHz != 0 || p.RadioCR != 0 {
+		params.RadioFreqMhz, params.RadioSf = &p.RadioFreqMHz, &p.RadioSF
+		params.RadioBwKhz, params.RadioCr = &p.RadioBWKHz, &p.RadioCR
+	}
 	return s.q.UpdateObserverStatus(ctx, params)
 }
 
