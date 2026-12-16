@@ -172,3 +172,37 @@ func TestListMessagesBackfill_InvalidAfterID(t *testing.T) {
 		t.Errorf("expected 400, got %d", w.Code)
 	}
 }
+
+func BenchmarkFeedMessages(b *testing.B) {
+	h := listMessages(stubReader{
+		listChannelMessages: func(_ context.Context, _ *int32, _ time.Time, _ int32, _ []string, _ string, _ int64) (api.Page[api.ChannelMessage], error) {
+			return api.Page[api.ChannelMessage]{}, nil
+		},
+	})
+	r := httptest.NewRequest(http.MethodGet, "/messages?channelID=3&since=1700000000000&iatas=ykf,yow&scope=ca&limit=50&cursor=42", nil)
+	b.ReportAllocs()
+	for b.Loop() {
+		w := httptest.NewRecorder()
+		h(w, r)
+		if w.Code != http.StatusOK {
+			b.Fatal(w.Code)
+		}
+	}
+}
+
+func BenchmarkFeedMessageBackfill(b *testing.B) {
+	h := listMessagesBackfill(stubReader{
+		listMessagesAfterID: func(_ context.Context, _ int64, _ []string, _ string, _ int32) ([]api.ChannelMessage, error) {
+			return nil, nil
+		},
+	})
+	r := httptest.NewRequest(http.MethodGet, "/messages/backfill?afterId=42&iatas=ykf,yow&scope=ca&limit=50", nil)
+	b.ReportAllocs()
+	for b.Loop() {
+		w := httptest.NewRecorder()
+		h(w, r)
+		if w.Code != http.StatusOK {
+			b.Fatal(w.Code)
+		}
+	}
+}
