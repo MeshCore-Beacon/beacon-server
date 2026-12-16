@@ -85,14 +85,15 @@ func shape(raw json.RawMessage, detailed bool) (shaped, error) {
 func (s *shaped) walk(key string, v any, detailed bool) any {
 	switch x := v.(type) {
 	case map[string]any:
-		out := make(map[string]any, len(x))
+		// The decoder gave shape its own object tree. Reuse maps just as we reuse slices.
 		for k, child := range x {
 			if !detailed && (conciseDrop[k] || child == nil) {
+				delete(x, k)
 				continue
 			}
-			out[k] = s.walk(k, child, detailed)
+			x[k] = s.walk(k, child, detailed)
 		}
-		return out
+		return x
 	case []any:
 		for i := range x {
 			x[i] = s.walk(key, x[i], detailed)
