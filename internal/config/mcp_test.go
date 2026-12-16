@@ -67,3 +67,15 @@ func TestMCPKeysFromEnv(t *testing.T) {
 		t.Errorf("empty: %v", err)
 	}
 }
+
+func TestMCPChoiceSigningKeyValidation(t *testing.T) {
+	for _, raw := range []string{"abc", "not-a-secret", "0000000000000000000000000000000000000000000000000000000000000000"} {
+		if _, err := (MCPConfig{ChoiceSigningKey: raw}).Resolve(); err == nil {
+			t.Errorf("accepted invalid signing key")
+		}
+	}
+	cfg, err := (MCPConfig{ChoiceSigningKey: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}).Resolve()
+	if err != nil || cfg.ChoiceSigningKey == nil || cfg.ChoiceSigningKey[0] != 1 {
+		t.Fatalf("valid signing key was not resolved: %v", err)
+	}
+}
