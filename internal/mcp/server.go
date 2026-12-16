@@ -126,7 +126,7 @@ Results
 - Every tool returns: status (ok, not_found, ambiguous or error), summary, scope (the area and time window used), data, page (hasMore with nextCursor, or truncated), candidates, links, notes, and error (code, message, retryAfterSeconds).
 
 How to use
-- Tools take a node or observer by UUID, name or key. If a name matches several, the result has status "ambiguous" and a candidates list: ask the user which one, then call again with its id.
+- Use a UUID or display name for an observer. For a node, use a UUID, name, public key or hex key prefix of at least 6 characters. If the status is "ambiguous", ask the user to choose from the candidates, then call again with the chosen id.
 - Times are ISO 8601 UTC unless detail=detailed. Lists default to 20 rows and stop at 50; use page.nextCursor for more.
 - status "not_found" means the thing does not exist here. A missing value means not reported, not zero.
 - Data shows what observers heard and stored. It is not proof of what is reachable right now.

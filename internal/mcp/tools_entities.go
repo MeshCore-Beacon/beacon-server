@@ -68,9 +68,9 @@ func entityTools() []*tool {
 	return []*tool{
 		{
 			name: "beacon_find_entity", title: "Find a node or observer",
-			desc: "Look up nodes or observers by name, UUID or public key and get their IDs. Use this when the user names something and you need to know which one, or whether it exists. Returns up to 5 matches of each kind.",
+			desc: "Look up nodes and observers by name or UUID. Nodes also accept public keys. Returns up to 5 matches of each kind with their IDs.",
 			args: with(areaArgs,
-				arg{name: "query", kind: "string", required: true, desc: "Name (partial is fine), UUID, or public key or key prefix."},
+				arg{name: "query", kind: "string", required: true, desc: "Full or partial name, or UUID. For nodes, you can also pass a public key or a hex key prefix of at least 6 characters."},
 				arg{name: "kind", kind: "string", enum: []string{"any", "node", "observer"}, desc: "What to look for. Default any."}),
 			run: func(ctx context.Context, s *service, a args) (*envelope, error) {
 				q, scope := url.Values{}, map[string]any{"query": a.str("query")}
