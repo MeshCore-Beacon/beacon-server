@@ -426,8 +426,18 @@ func isValidPubkeyHex(s string) bool {
 	if len(s) != 64 {
 		return false
 	}
-	_, err := hex.DecodeString(s)
+	var key [32]byte
+	_, err := hex.Decode(key[:], []byte(s))
 	return err == nil
+}
+
+// splitTopic keeps the entire subtopic suffix. Queue selection needs the
+// observer before dispatch validates the prefix, IATA and public key.
+func splitTopic(topic string) (prefix, iata, observer, subtopic string, ok bool) {
+	prefix, rest, _ := strings.Cut(topic, "/")
+	iata, rest, _ = strings.Cut(rest, "/")
+	observer, subtopic, ok = strings.Cut(rest, "/")
+	return
 }
 
 // handleMessage dispatches incoming MQTT messages by subtopic.
@@ -438,12 +448,10 @@ func (w *Worker) handleMessage(msg mqtt.Message) {
 }
 
 func (w *Worker) handleMessageContext(parent context.Context, msg message) {
-	// Topic shape: meshcore/{IATA}/{pubkey}/{subtopic}
-	parts := strings.SplitN(msg.Topic(), "/", 4)
-	if len(parts) != 4 || parts[0] != "meshcore" {
+	prefix, iata, pubkeyHex, subtopic, ok := splitTopic(msg.Topic())
+	if !ok || prefix != "meshcore" {
 		return
 	}
-	iata, pubkeyHex, subtopic := parts[1], parts[2], parts[3]
 
 	// iata_codes.iata is CHAR(3); anything else would fail the DB insert
 	// downstream, so reject malformed topic segments here instead.
