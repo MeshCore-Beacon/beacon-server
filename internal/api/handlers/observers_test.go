@@ -495,3 +495,18 @@ func TestObserversCursorPrecedence(t *testing.T) {
 	}
 	wantError(t, serve("/observers?cursor=abc&pageCursor="+valid), http.StatusBadRequest, "cursor must be an integer")
 }
+
+func BenchmarkFilteredObservers(b *testing.B) {
+	h := listObservers(stubReader{listObservers: func(_ context.Context, _ []string, _, _, _, _, _ string, _ int64, _ *api.ObserverCursor, _ int32) (api.ObserverPage, error) {
+		return api.ObserverPage{}, nil
+	}})
+	req := httptest.NewRequest(http.MethodGet, "/observers?iatas=ykf%2Cyyz&scope=%23on&limit=100&type=repeater&broker=example&name=Hill+Top&status=online&cursor=1700000005000", nil)
+	b.ReportAllocs()
+	for b.Loop() {
+		w := httptest.NewRecorder()
+		h(w, req)
+		if w.Code != http.StatusOK {
+			b.Fatalf("status %d", w.Code)
+		}
+	}
+}

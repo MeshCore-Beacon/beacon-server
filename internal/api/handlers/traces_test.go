@@ -91,3 +91,18 @@ func TestGetTrace_NotFound(t *testing.T) {
 		t.Errorf("expected 404, got %d", w.Code)
 	}
 }
+
+func BenchmarkFilteredTraceTags(b *testing.B) {
+	h := listTraceTags(stubReader{listTraceTags: func(_ context.Context, _ []string, _, _ string, _, _, _ time.Time, _ string, _ int32) ([]api.TraceTagSummary, error) {
+		return nil, nil
+	}})
+	req := httptest.NewRequest(http.MethodGet, "/traces?iatas=ykf%2Cyyz&scope=%23on&limit=100&type=trace&cursor=1700000005000&since=1700000000000&until=1700000010000&cursorTag=A1B2C3D4", nil)
+	b.ReportAllocs()
+	for b.Loop() {
+		w := httptest.NewRecorder()
+		h(w, req)
+		if w.Code != http.StatusOK {
+			b.Fatalf("status %d", w.Code)
+		}
+	}
+}

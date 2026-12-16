@@ -59,13 +59,14 @@ func ObserversRouter(reader api.Reader) http.Handler {
 //	@Router		/observers [get]
 func listObservers(reader api.Reader) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		observerType := r.URL.Query().Get("type")
-		broker := r.URL.Query().Get("broker")
-		name := r.URL.Query().Get("name")
-		status := r.URL.Query().Get("status")
-		scope := r.URL.Query().Get("scope")
+		q := r.URL.Query()
+		observerType := q.Get("type")
+		broker := q.Get("broker")
+		name := q.Get("name")
+		status := q.Get("status")
+		scope := q.Get("scope")
 		var cursor int64
-		if cursorParam := r.URL.Query().Get("cursor"); cursorParam != "" {
+		if cursorParam := q.Get("cursor"); cursorParam != "" {
 			c, err := strconv.ParseInt(cursorParam, 10, 64)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "cursor must be an integer")
@@ -74,7 +75,7 @@ func listObservers(reader api.Reader) http.HandlerFunc {
 			cursor = c
 		}
 		var pageCursor *api.ObserverCursor
-		if raw := r.URL.Query().Get("pageCursor"); raw != "" {
+		if raw := q.Get("pageCursor"); raw != "" {
 			pc, err := api.ParseObserverCursor(raw)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "invalid pageCursor")
@@ -88,8 +89,8 @@ func listObservers(reader api.Reader) http.HandlerFunc {
 			return
 		}
 		iatas := parseIATAs(r)
-		if regionIDStr := r.URL.Query().Get("regionId"); regionIDStr != "" || r.URL.Query().Get("region") != "" {
-			regionIATAs, err := resolveRegionIATAs(r.Context(), regionIDStr, r.URL.Query().Get("region"), reader)
+		if regionIDStr := q.Get("regionId"); regionIDStr != "" || q.Get("region") != "" {
+			regionIATAs, err := resolveRegionIATAs(r.Context(), regionIDStr, q.Get("region"), reader)
 			if err != nil {
 				respondRegionError(w, err)
 				return

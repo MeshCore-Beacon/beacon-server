@@ -53,7 +53,8 @@ func listTraceTags(reader api.Reader) http.HandlerFunc {
 			return
 		}
 		var since, until, cursor time.Time
-		if v := r.URL.Query().Get("since"); v != "" {
+		q := r.URL.Query()
+		if v := q.Get("since"); v != "" {
 			ms, err := strconv.ParseInt(v, 10, 64)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "since must be epoch milliseconds")
@@ -61,7 +62,7 @@ func listTraceTags(reader api.Reader) http.HandlerFunc {
 			}
 			since = time.UnixMilli(ms)
 		}
-		if v := r.URL.Query().Get("until"); v != "" {
+		if v := q.Get("until"); v != "" {
 			ms, err := strconv.ParseInt(v, 10, 64)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "until must be epoch milliseconds")
@@ -69,7 +70,7 @@ func listTraceTags(reader api.Reader) http.HandlerFunc {
 			}
 			until = time.UnixMilli(ms)
 		}
-		if v := r.URL.Query().Get("cursor"); v != "" {
+		if v := q.Get("cursor"); v != "" {
 			ms, err := strconv.ParseInt(v, 10, 64)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "cursor must be epoch milliseconds")
@@ -78,7 +79,7 @@ func listTraceTags(reader api.Reader) http.HandlerFunc {
 			cursor = time.UnixMilli(ms)
 		}
 		// cursorTag breaks ties within the cursor's millisecond.
-		cursorTag := strings.ToLower(r.URL.Query().Get("cursorTag"))
+		cursorTag := strings.ToLower(q.Get("cursorTag"))
 		if cursorTag != "" {
 			if b, err := hex.DecodeString(cursorTag); err != nil || len(b) == 0 {
 				respondError(w, http.StatusBadRequest, "cursorTag must be hex")
@@ -90,16 +91,16 @@ func listTraceTags(reader api.Reader) http.HandlerFunc {
 			}
 		}
 		iatas := parseIATAs(r)
-		if regionIDStr := r.URL.Query().Get("regionId"); regionIDStr != "" || r.URL.Query().Get("region") != "" {
-			regionIATAs, err := resolveRegionIATAs(r.Context(), r.URL.Query().Get("regionId"), r.URL.Query().Get("region"), reader)
+		if regionIDStr := q.Get("regionId"); regionIDStr != "" || q.Get("region") != "" {
+			regionIATAs, err := resolveRegionIATAs(r.Context(), regionIDStr, q.Get("region"), reader)
 			if err != nil {
 				respondRegionError(w, err)
 				return
 			}
 			iatas = appendRegionIATAs(iatas, regionIATAs)
 		}
-		scope := r.URL.Query().Get("scope")
-		traceType := strings.ToUpper(r.URL.Query().Get("type"))
+		scope := q.Get("scope")
+		traceType := strings.ToUpper(q.Get("type"))
 		tags, err := reader.ListTraceTags(r.Context(), iatas, scope, traceType, since, until, cursor, cursorTag, limit)
 		if err != nil {
 			respondReaderError(w, err, "internal server error")
