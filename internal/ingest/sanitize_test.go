@@ -6,10 +6,13 @@ package ingest
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/MeshCore-Beacon/beacon-server/internal/hub"
 	"github.com/google/uuid"
 	"github.com/meshcore-go/meshcore-go"
 )
@@ -22,6 +25,47 @@ type statusCaptureDB struct {
 func (s *statusCaptureDB) UpdateObserverStatus(_ context.Context, p UpdateObserverStatusParams) (uuid.UUID, error) {
 	s.status = append(s.status, p)
 	return uuid.Nil, nil
+}
+
+func TestStatusRadioFields(t *testing.T) {
+	w, base := newTestWorker()
+	db := &statusCaptureDB{stubDB: base}
+	w.db = db
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	go w.hub.Run()
+	client := w.hub.NewClient()
+	w.hub.AddScope(client, "status", hub.Scope{Events: []hub.EventType{hub.EventObserverStatus}})
+	defer w.hub.Remove(client)
+	waitForSummarySubscriber(t, ctx, w.hub, client)
+	for _, tc := range []struct {
+		input, want string
+	}{
+		{" 910.5 , 62.5 , 7 , 5 ", "910.5,62.5,7"},
+		{"910.5,NaN,7,5", ""},
+		{"910.5,62.5,bad,5", ""},
+	} {
+		w.handleStatus(ctx, statusPubkey, []byte(`{"radio":"`+tc.input+`"}`), nil)
+		select {
+		case msg := <-client.Send:
+			var evt statusEvent
+			if err := json.Unmarshal(msg.Payload, &evt); err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" {
+				if evt.Radio != nil {
+					t.Errorf("incomplete %q sent as %q", tc.input, *evt.Radio)
+				}
+			} else if evt.Radio == nil || *evt.Radio != tc.want {
+				t.Errorf("expected radio %q in %s", tc.want, msg.Payload)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if len(db.status) != 3 || db.status[0].RadioCR != 5 {
+		t.Fatal("missing status or coding rate")
+	}
 }
 
 func TestHandleStatus_RejectsInsaneRadio(t *testing.T) {
