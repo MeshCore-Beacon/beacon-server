@@ -159,24 +159,25 @@ func listLatestNodeReadings(reader api.Reader) http.HandlerFunc {
 //	@Router		/nodes [get]
 func listNodes(reader api.Reader) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
 		var nodeType int16
-		if typeParam := r.URL.Query().Get("type"); typeParam != "" {
+		if typeParam := q.Get("type"); typeParam != "" {
 			t, err := strconv.ParseInt(typeParam, 10, 16)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "type must be an integer")
 				return
 			}
 			nodeType = int16(t)
-		} else if typeName := r.URL.Query().Get("typeName"); typeName != "" {
+		} else if typeName := q.Get("typeName"); typeName != "" {
 			nodeType = api.NodeTypeFromString(typeName)
 		}
-		limit, err := parseLimitUpTo(r, 50, maxNodeListLimit)
+		limit, err := parseLimitUpTo(q.Get("limit"), 50, maxNodeListLimit)
 		if err != nil {
 			respondError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		var cursor int64
-		if cursorParam := r.URL.Query().Get("cursor"); cursorParam != "" {
+		if cursorParam := q.Get("cursor"); cursorParam != "" {
 			c, err := strconv.ParseInt(cursorParam, 10, 64)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "cursor must be an integer")
@@ -184,14 +185,14 @@ func listNodes(reader api.Reader) http.HandlerFunc {
 			}
 			cursor = c
 		}
-		sort, sorted, err := parseNodeSort(r)
+		sort, sorted, err := parseNodeSort(q.Get("sort"), q.Get("order"))
 		if err != nil {
 			respondError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		var pageCursor *api.NodeCursor
 		var sortCursor *api.NodeSortCursor
-		if raw := r.URL.Query().Get("pageCursor"); raw != "" && sorted {
+		if raw := q.Get("pageCursor"); raw != "" && sorted {
 			sc, err := api.ParseNodeSortCursor(raw)
 			if err != nil || sc.Sort != sort {
 				respondError(w, http.StatusBadRequest, "invalid pageCursor for this sort")
@@ -211,7 +212,7 @@ func listNodes(reader api.Reader) http.HandlerFunc {
 			return
 		}
 		var pubkey []byte
-		if pubkeyParam := strings.ToLower(r.URL.Query().Get("pubkey")); pubkeyParam != "" {
+		if pubkeyParam := strings.ToLower(q.Get("pubkey")); pubkeyParam != "" {
 			b, err := hex.DecodeString(pubkeyParam)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "pubkey must be a valid hex string")
@@ -219,24 +220,24 @@ func listNodes(reader api.Reader) http.HandlerFunc {
 			}
 			pubkey = b
 		}
-		pubkeyPrefix := strings.ToLower(r.URL.Query().Get("pubkeyPrefix"))
+		pubkeyPrefix := strings.ToLower(q.Get("pubkeyPrefix"))
 		if pubkeyPrefix != "" && !isHexString(pubkeyPrefix) {
 			respondError(w, http.StatusBadRequest, "pubkeyPrefix must be a hex string")
 			return
 		}
-		iatas := parseIATAs(r)
-		if regionIDStr := r.URL.Query().Get("regionId"); regionIDStr != "" || r.URL.Query().Get("region") != "" {
-			regionIATAs, err := resolveRegionIATAs(r.Context(), regionIDStr, r.URL.Query().Get("region"), reader)
+		iatas := parseIATAQuery(q)
+		if regionIDStr := q.Get("regionId"); regionIDStr != "" || q.Get("region") != "" {
+			regionIATAs, err := resolveRegionIATAs(r.Context(), regionIDStr, q.Get("region"), reader)
 			if err != nil {
 				respondRegionError(w, err)
 				return
 			}
 			iatas = appendRegionIATAs(iatas, regionIATAs)
 		}
-		name := r.URL.Query().Get("name")
-		scope := r.URL.Query().Get("scope")
+		name := q.Get("name")
+		scope := q.Get("scope")
 		var supportsMultibytePaths *bool
-		if v := r.URL.Query().Get("supportsMultibytePaths"); v != "" {
+		if v := q.Get("supportsMultibytePaths"); v != "" {
 			b, err := strconv.ParseBool(v)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "invalid supportsMultibytePaths value")
@@ -245,7 +246,7 @@ func listNodes(reader api.Reader) http.HandlerFunc {
 			supportsMultibytePaths = &b
 		}
 		var supportsMultibyteTraces *bool
-		if v := r.URL.Query().Get("supportsMultibyteTraces"); v != "" {
+		if v := q.Get("supportsMultibyteTraces"); v != "" {
 			b, err := strconv.ParseBool(v)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "invalid supportsMultibyteTraces value")
@@ -254,7 +255,7 @@ func listNodes(reader api.Reader) http.HandlerFunc {
 			supportsMultibyteTraces = &b
 		}
 		var poller *bool
-		if v := r.URL.Query().Get("poller"); v != "" {
+		if v := q.Get("poller"); v != "" {
 			b, err := strconv.ParseBool(v)
 			if err != nil {
 				respondError(w, http.StatusBadRequest, "invalid poller value")
@@ -263,7 +264,7 @@ func listNodes(reader api.Reader) http.HandlerFunc {
 			poller = &b
 		}
 		var includeNeighbors bool
-		if vals, ok := r.URL.Query()["neighbors"]; ok {
+		if vals, ok := q["neighbors"]; ok {
 			v := vals[0] // bare `?neighbors` (no `=`) parses as ""
 			if v == "" {
 				includeNeighbors = true
@@ -296,8 +297,7 @@ func listNodes(reader api.Reader) http.HandlerFunc {
 }
 
 // parseNodeSort reads sort and order; sorted is false for the default order, last seen newest first.
-func parseNodeSort(r *http.Request) (sort api.NodeSort, sorted bool, err error) {
-	by, order := r.URL.Query().Get("sort"), r.URL.Query().Get("order")
+func parseNodeSort(by, order string) (sort api.NodeSort, sorted bool, err error) {
 	if order != "" && order != "asc" && order != "desc" {
 		return sort, false, errors.New("order must be asc or desc")
 	}

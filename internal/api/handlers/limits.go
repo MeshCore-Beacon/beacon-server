@@ -21,12 +21,11 @@ const clockSkewTolerance = 5 * time.Minute // client clocks run ahead; accept a 
 
 // parseLimit caps the requested result size while retaining each endpoint's default.
 func parseLimit(r *http.Request, defaultLimit int32) (int32, error) {
-	return parseLimitUpTo(r, defaultLimit, maxListLimit)
+	return parseLimitUpTo(r.URL.Query().Get("limit"), defaultLimit, maxListLimit)
 }
 
 // parseLimitUpTo is parseLimit with an endpoint's own maximum.
-func parseLimitUpTo(r *http.Request, defaultLimit, maxLimit int32) (int32, error) {
-	value := r.URL.Query().Get("limit")
+func parseLimitUpTo(value string, defaultLimit, maxLimit int32) (int32, error) {
 	if value == "" {
 		return defaultLimit, nil
 	}

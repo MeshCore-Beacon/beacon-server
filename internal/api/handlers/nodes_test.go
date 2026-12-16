@@ -891,3 +891,43 @@ func TestGetNodeReach(t *testing.T) {
 		t.Errorf("unknown node: %d", w.Code)
 	}
 }
+
+const filteredNodesURL = "/nodes?iatas=ykf%2C%20YYZ&iata=YVR&typeName=repeater&name=Hill+Top&scope=%23on&neighbors&poller=true&limit=2000&cursor=123"
+
+func TestListNodesCombinedFilters(t *testing.T) {
+	called := false
+	h := listNodes(stubReader{
+		listNodes: func(_ context.Context, kind int16, iatas []string, _, _, poller *bool, _ []byte, _, name, scope string, cursor int64, _ *api.NodeCursor, limit int32, neighbors bool) (api.NodePage, error) {
+			called = true
+			if kind != 2 || strings.Join(iatas, ",") != "YKF,YYZ" || name != "Hill Top" || scope != "#on" {
+				t.Errorf("unexpected filters: type %d, areas %v, name %q, scope %q", kind, iatas, name, scope)
+			}
+			if !neighbors || poller == nil || !*poller || cursor != 123 || limit != 2000 {
+				t.Errorf("unexpected flags or page: neighbors %t, poller %v, cursor %d, limit %d", neighbors, poller, cursor, limit)
+			}
+			return api.NodePage{}, nil
+		},
+	})
+	w := httptest.NewRecorder()
+	h(w, httptest.NewRequest(http.MethodGet, filteredNodesURL, nil))
+	if w.Code != http.StatusOK || !called {
+		t.Fatalf("status %d, called %t", w.Code, called)
+	}
+}
+
+func BenchmarkListNodesFiltered(b *testing.B) {
+	h := listNodes(stubReader{
+		listNodes: func(_ context.Context, _ int16, _ []string, _, _, _ *bool, _ []byte, _, _, _ string, _ int64, _ *api.NodeCursor, _ int32, _ bool) (api.NodePage, error) {
+			return api.NodePage{}, nil
+		},
+	})
+	req := httptest.NewRequest(http.MethodGet, filteredNodesURL, nil)
+	b.ReportAllocs()
+	for b.Loop() {
+		w := httptest.NewRecorder()
+		h(w, req)
+		if w.Code != http.StatusOK {
+			b.Fatalf("status %d", w.Code)
+		}
+	}
+}

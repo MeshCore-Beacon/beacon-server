@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -111,10 +112,14 @@ func parseStatsWindow(r *http.Request, maxWindow time.Duration) (time.Time, time
 
 // parseIATAs splits a comma-separated iatas query param and uppercases each value.
 func parseIATAs(r *http.Request) []string {
-	raw := r.URL.Query().Get("iatas")
+	return parseIATAQuery(r.URL.Query())
+}
+
+func parseIATAQuery(q url.Values) []string {
+	raw := q.Get("iatas")
 	if raw == "" {
 		// fall back to single iata param for backwards compatibility
-		if single := r.URL.Query().Get("iata"); single != "" {
+		if single := q.Get("iata"); single != "" {
 			return []string{strings.ToUpper(strings.TrimSpace(single))}
 		}
 		return nil
