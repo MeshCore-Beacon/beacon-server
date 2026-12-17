@@ -207,3 +207,131 @@ func TestMinLevelHandlerDropsLowerLevels(t *testing.T) {
 		t.Fatal("Info enabled below the minimum")
 	}
 }
+
+func TestNumberPointer(t *testing.T) {
+	if p := numberPointer(json.Number("45.25")); p == nil || *p != 45.25 {
+		t.Errorf("45.25: %v", p)
+	}
+	for _, v := range []any{json.Number("1e999"), json.Number("x"), 45.25, "45.25", nil} {
+		if p := numberPointer(v); p != nil {
+			t.Errorf("numberPointer(%#v) = %v, want nil", v, *p)
+		}
+	}
+}
+
+func TestCheckRESTFieldsRequiresEachFieldAndNormalisesNilSlices(t *testing.T) {
+	required := fields{"id": textField, "areas": rowsField}
+	changed := false
+	row := map[string]any{"id": "a", "areas": nil}
+	if !checkRESTFields(row, required, &changed) {
+		t.Fatal("rejected a valid row")
+	}
+	if !changed || row["areas"] == nil || len(row["areas"].([]any)) != 0 {
+		t.Errorf("nil slice not normalised: %v, changed=%v", row["areas"], changed)
+	}
+	for _, bad := range []map[string]any{
+		{},
+		{"id": "a"},                   // required field absent, not merely nil
+		{"id": " ", "areas": []any{}}, // blank text
+		{"id": "a", "areas": "x"},     // wrong kind
+	} {
+		changed = false
+		if checkRESTFields(bad, required, &changed) {
+			t.Errorf("accepted %v", bad)
+		}
+	}
+}
+
+func TestCheckRESTRows(t *testing.T) {
+	required := fields{"id": integerField}
+	changed := false
+	rows, ok := checkRESTRows(nil, required, &changed)
+	if !ok || rows == nil || len(rows) != 0 || !changed {
+		t.Errorf("nil list: %v, %v, changed=%v", rows, ok, changed)
+	}
+	changed = false
+	rows, ok = checkRESTRows([]any{map[string]any{"id": json.Number("1")}}, required, &changed)
+	if !ok || len(rows) != 1 || changed {
+		t.Errorf("valid list: %v, %v, changed=%v", rows, ok, changed)
+	}
+	for _, bad := range []any{
+		map[string]any{"id": json.Number("1")}, // object instead of list
+		[]any{"x"},                             // row is not an object
+		[]any{map[string]any{"id": "1"}},       // wrong field kind
+		[]any{map[string]any{"id": json.Number("1")}, map[string]any{}}, // one bad row
+	} {
+		if _, ok := checkRESTRows(bad, required, &changed); ok {
+			t.Errorf("accepted %v", bad)
+		}
+	}
+}
+
+func TestCompactResultDataDropsBulkAndClipsTextWithoutMutating(t *testing.T) {
+	long := strings.Repeat("x", conciseStringMax+50)
+	in := map[string]any{
+		"id":         "a",
+		"rawPayload": "00ff",
+		"metadata":   map[string]any{"k": "v"},
+		"name":       long,
+		"items": []any{
+			map[string]any{"content": long, "parsedPayload": map[string]any{}},
+		},
+	}
+	out := compactResultData("", in).(map[string]any)
+	if _, ok := out["rawPayload"]; ok {
+		t.Error("kept rawPayload")
+	}
+	if _, ok := out["metadata"]; ok {
+		t.Error("kept metadata")
+	}
+	if out["name"] != long {
+		t.Error("clipped a field that is not long text")
+	}
+	item := out["items"].([]any)[0].(map[string]any)
+	if _, ok := item["parsedPayload"]; ok {
+		t.Error("kept nested parsedPayload")
+	}
+	if got := item["content"].(string); got != clipText(long, conciseStringMax) {
+		t.Errorf("content not clipped to %d runes", conciseStringMax)
+	}
+	if _, ok := in["rawPayload"]; !ok || in["items"].([]any)[0].(map[string]any)["content"] != long {
+		t.Fatal("input was modified")
+	}
+}
+
+func TestCompactOversizedResultOnlyShortensUnpagedLists(t *testing.T) {
+	rows := make([]any, 2000)
+	for i := range rows {
+		rows[i] = map[string]any{"id": i, "name": strings.Repeat("n", 100)}
+	}
+	env := &envelope{Status: "ok", Summary: "Rows.", Data: rows}
+	got := compactOversizedResult(env)
+	if got == nil || got.Page == nil || !got.Page.Truncated || got.Page.HasMore || got.Page.NextCursor != "" {
+		t.Fatalf("unpaged list: %+v", got)
+	}
+	n := len(got.Data.([]any))
+	if n == 0 || n >= len(rows) || got.Page.ReturnedCount == nil || *got.Page.ReturnedCount != n {
+		t.Fatalf("returned %d rows, count %v", n, got.Page.ReturnedCount)
+	}
+	if body, _ := json.Marshal(got); len(body) > resultMaxBytes {
+		t.Fatalf("still %d bytes", len(body))
+	}
+	if len(env.Data.([]any)) != len(rows) || env.Page != nil {
+		t.Fatal("input envelope was modified")
+	}
+	// A paged list or a replay checkpoint must be retried with a smaller
+	// limit; cutting rows locally would skip them.
+	paged := *env
+	paged.Page = &pageInfo{HasMore: true, NextCursor: "c"}
+	if compactOversizedResult(&paged) != nil {
+		t.Error("shortened a paged list")
+	}
+	checkpoint := *env
+	checkpoint.Scope = map[string]any{"nextAfterId": 9}
+	if compactOversizedResult(&checkpoint) != nil {
+		t.Error("shortened a list with a replay checkpoint")
+	}
+	if compactOversizedResult(&envelope{Status: "error", Error: &callError{Code: codeInternal, Message: "x"}}) != nil {
+		t.Error("compacted an error result")
+	}
+}
