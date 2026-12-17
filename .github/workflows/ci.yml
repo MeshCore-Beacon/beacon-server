@@ -48,7 +48,7 @@ jobs:
         run: |
           if [ -n "$(gofmt -l .)" ]; then
             echo "The following files are not formatted:"
-            gofmt -l .
+            gofmt -d .
             exit 1
           fi
 
@@ -57,6 +57,9 @@ jobs:
 
       - name: Test
         run: go test ./...
+
+      - name: Verify MCP concurrency
+        run: go test -race ./internal/mcp
 
       - name: Verify scope refresh concurrency
         run: go test -race ./internal/meshmapper ./internal/scopestore && go test -race ./db -run '^TestChannelIDCache'
