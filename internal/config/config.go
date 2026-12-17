@@ -602,6 +602,7 @@ func Load(path string) (*Config, error) {
 	if value, set := os.LookupEnv("MESHMAPPER_API_KEY"); set {
 		cfg.MeshMapper.APIKey = value
 	}
+	cfg.MCP.ChoiceSigningKey = os.Getenv("BEACON_MCP_CHOICE_SIGNING_KEY")
 	if err := cfg.MCP.applyEnvKeys(os.Getenv("BEACON_MCP_KEYS")); err != nil {
 		return nil, err
 	}

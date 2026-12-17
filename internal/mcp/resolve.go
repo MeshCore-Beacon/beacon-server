@@ -35,6 +35,7 @@ func (s *service) resolveNode(ctx context.Context, ref string, areaQuery url.Val
 	if uuidSpec.MatchString(ref) {
 		return &entity{ID: strings.ToLower(ref)}, nil, nil
 	}
+	hasMore := false
 	search := func(param, value string) ([]map[string]any, error) {
 		q := url.Values{param: {value}, "limit": {"6"}}
 		for k, v := range areaQuery {
@@ -44,13 +45,9 @@ func (s *service) resolveNode(ctx context.Context, ref string, areaQuery url.Val
 		if err != nil {
 			return nil, err
 		}
-		var page struct {
-			Items []map[string]any `json:"items"`
-		}
-		if err := json.Unmarshal(raw, &page); err != nil {
-			return nil, &callError{Code: codeInternal, Message: "The server returned data that could not be read."}
-		}
-		return page.Items, nil
+		rows, more, err := decodeEntityPage(raw)
+		hasMore = more
+		return rows, err
 	}
 	var found []map[string]any
 	var err error
@@ -66,7 +63,7 @@ func (s *service) resolveNode(ctx context.Context, ref string, areaQuery url.Val
 	if err != nil {
 		return nil, nil, err
 	}
-	return pick("node", ref, found, "name", func(m map[string]any) map[string]any {
+	return pickPageWithDiagnostics(ctx, "node", ref, found, hasMore, "name", func(m map[string]any) map[string]any {
 		return keep(m, "id", "name", "nodeTypeName", "publicKey", "lastSeen", "iatas")
 	})
 }
@@ -84,21 +81,66 @@ func (s *service) resolveObserver(ctx context.Context, ref string, areaQuery url
 	if err != nil {
 		return nil, nil, err
 	}
-	var page struct {
-		Items []map[string]any `json:"items"`
+	rows, more, err := decodeEntityPage(raw)
+	if err != nil {
+		return nil, nil, err
 	}
-	if err := json.Unmarshal(raw, &page); err != nil {
-		return nil, nil, &callError{Code: codeInternal, Message: "The server returned data that could not be read."}
-	}
-	return pick("observer", ref, page.Items, "displayName", func(m map[string]any) map[string]any {
+	return pickPageWithDiagnostics(ctx, "observer", ref, rows, more, "displayName", func(m map[string]any) map[string]any {
 		return keep(m, "id", "displayName", "iata", "status", "observerType", "lastSeen")
 	})
 }
 
+// decodeEntityPage checks structure before interpreting an empty search as
+// not_found. Preserve JSON integers and the original name for exact matching.
+func decodeEntityPage(raw json.RawMessage) ([]map[string]any, bool, error) {
+	bad := &callError{Code: codeInternal, Message: "Entity search returned a malformed page."}
+	var decoded map[string]any
+	if err := decodeArguments(raw, &decoded); err != nil {
+		return nil, false, bad
+	}
+	rows, page, err := checkedList(decoded, true)
+	if err != nil {
+		return nil, false, bad
+	}
+	found := make([]map[string]any, 0, len(rows))
+	for _, value := range rows {
+		row, ok := value.(map[string]any)
+		id, _ := row["id"].(string)
+		if !ok || !uuidSpec.MatchString(id) {
+			return nil, false, bad
+		}
+		found = append(found, row)
+	}
+	return found, page.HasMore, nil
+}
+
+func pickPageWithDiagnostics(ctx context.Context, kind, ref string, rows []map[string]any, more bool, nameKey string, brief func(map[string]any) map[string]any) (*entity, *envelope, error) {
+	sh := shaped{userText: len(rows) > 0}
+	for _, row := range rows {
+		for _, value := range brief(row) {
+			if str, ok := value.(string); ok && cleanString(str, 80) != str {
+				sh.textModified = true
+			}
+		}
+	}
+	trackShape(ctx, sh)
+	return pickPage(kind, ref, rows, more, nameKey, brief)
+}
+
 // pick settles on one match: the only one, or the only exact name. Anything else goes back to the caller.
 func pick(kind, ref string, found []map[string]any, nameKey string, brief func(map[string]any) map[string]any) (*entity, *envelope, error) {
+	return pickPage(kind, ref, found, false, nameKey, brief)
+}
+
+func pickPage(kind, ref string, found []map[string]any, hasMore bool, nameKey string, brief func(map[string]any) map[string]any) (*entity, *envelope, error) {
+	if hasMore && len(found) == 0 {
+		return nil, nil, &callError{Code: codeInternal, Message: "Entity search reported more matches but returned no candidates; narrow the query or retry."}
+	}
 	chosen := -1
-	if len(found) == 1 {
+	if hasMore {
+		// An unseen page may contain another exact match. Do not silently
+		// resolve a broad name or hash to the one visible exact candidate.
+	} else if len(found) == 1 {
 		chosen = 0
 	} else {
 		for i, m := range found {
@@ -114,8 +156,8 @@ func pick(kind, ref string, found []map[string]any, nameKey string, brief func(m
 	if chosen >= 0 {
 		id, _ := found[chosen]["id"].(string)
 		name, _ := found[chosen][nameKey].(string)
-		if id != "" {
-			return &entity{ID: id, Name: cleanString(name, 80)}, nil, nil
+		if uuidSpec.MatchString(id) {
+			return &entity{ID: strings.ToLower(id), Name: cleanString(name, 80)}, nil, nil
 		}
 	}
 	candidates := []map[string]any{}
@@ -124,6 +166,10 @@ func pick(kind, ref string, found []map[string]any, nameKey string, brief func(m
 			break
 		}
 		c := brief(m)
+		id, _ := c["id"].(string)
+		if !uuidSpec.MatchString(id) {
+			return nil, nil, &callError{Code: codeInternal, Message: "Entity search returned an invalid entity ID."}
+		}
 		for k, v := range c {
 			if str, ok := v.(string); ok {
 				c[k] = cleanString(str, 80)
@@ -131,7 +177,14 @@ func pick(kind, ref string, found []map[string]any, nameKey string, brief func(m
 		}
 		candidates = append(candidates, c)
 	}
-	return nil, ambiguous(kind, ref, candidates), nil
+	env := ambiguous(kind, ref, candidates)
+	if hasMore || len(found) > maxCandidates {
+		env.Summary = "The search for " + quote(ref) + " is incomplete. Narrow the query or choose a known ID."
+		n := len(candidates)
+		env.Page = &pageInfo{Truncated: true, ReturnedCount: &n}
+		env.Notes = append(env.Notes, "Candidate list is incomplete. Narrow the name/key or choose a known ID; do not assume there are only these matches.")
+	}
+	return nil, env, nil
 }
 
 func keep(m map[string]any, keys ...string) map[string]any {

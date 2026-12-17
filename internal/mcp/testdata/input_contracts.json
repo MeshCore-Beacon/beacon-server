@@ -1,0 +1,1658 @@
+{
+  "beacon_analyze_crossings": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "sideA",
+      "sideB"
+    ],
+    "properties": {
+      "sideA": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "sideB": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "hours": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 72
+      },
+      "map": {
+        "type": "boolean"
+      }
+    }
+  },
+  "beacon_call_operation": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "operation"
+    ],
+    "properties": {
+      "operation": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Operation"
+      },
+      "parameters": {
+        "type": "object",
+        "maxProperties": 40
+      }
+    }
+  },
+  "beacon_compare_areas": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "areaA",
+      "areaB"
+    ],
+    "properties": {
+      "areaA": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "areaB": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      }
+    }
+  },
+  "beacon_compare_nodes": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "nodeA",
+      "nodeB"
+    ],
+    "properties": {
+      "nodeA": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "nodeB": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "range": {
+        "type": "string",
+        "enum": [
+          "24h",
+          "168h"
+        ]
+      },
+      "onAmbiguous": {
+        "type": "string",
+        "enum": [
+          "return_candidates",
+          "ask_user"
+        ]
+      }
+    }
+  },
+  "beacon_compare_observers": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "observerA",
+      "observerB"
+    ],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "observerA": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "observerB": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "since": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "until": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      },
+      "onAmbiguous": {
+        "type": "string",
+        "enum": [
+          "return_candidates",
+          "ask_user"
+        ]
+      }
+    }
+  },
+  "beacon_diagnose_node": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "node"
+    ],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "node": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "range": {
+        "type": "string",
+        "enum": [
+          "24h",
+          "168h"
+        ]
+      },
+      "onAmbiguous": {
+        "type": "string",
+        "enum": [
+          "return_candidates",
+          "ask_user"
+        ]
+      }
+    }
+  },
+  "beacon_find_entity": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "query"
+    ],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "query": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "any",
+          "node",
+          "observer"
+        ]
+      }
+    }
+  },
+  "beacon_get_network_breakdown": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "by"
+    ],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "by": {
+        "type": "string",
+        "enum": [
+          "payload_type",
+          "node_type",
+          "radio_preset",
+          "scope",
+          "hourly_observations"
+        ]
+      },
+      "since": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      },
+      "includeEmpty": {
+        "type": "boolean"
+      },
+      "includeHourly": {
+        "type": "boolean"
+      },
+      "sort": {
+        "type": "string",
+        "enum": [
+          "packetCount",
+          "name"
+        ]
+      },
+      "summaryOnly": {
+        "type": "boolean"
+      }
+    }
+  },
+  "beacon_get_network_overview": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      }
+    }
+  },
+  "beacon_get_node": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "node"
+    ],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "node": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      },
+      "neighborLimit": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 50
+      },
+      "onAmbiguous": {
+        "type": "string",
+        "enum": [
+          "return_candidates",
+          "ask_user"
+        ]
+      }
+    }
+  },
+  "beacon_get_node_activity": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "node"
+    ],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "node": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      },
+      "range": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "onAmbiguous": {
+        "type": "string",
+        "enum": [
+          "return_candidates",
+          "ask_user"
+        ]
+      }
+    }
+  },
+  "beacon_get_node_telemetry": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "node"
+    ],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "node": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      },
+      "range": {
+        "type": "string",
+        "enum": [
+          "24h",
+          "72h",
+          "168h",
+          "720h"
+        ]
+      },
+      "interval": {
+        "type": "string",
+        "enum": [
+          "1h",
+          "6h",
+          "24h"
+        ]
+      },
+      "includeUntrusted": {
+        "type": "boolean"
+      },
+      "metric": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "sensorChannel": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 255
+      },
+      "onAmbiguous": {
+        "type": "string",
+        "enum": [
+          "return_candidates",
+          "ask_user"
+        ]
+      }
+    }
+  },
+  "beacon_get_observer": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "observer"
+    ],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "observer": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      },
+      "onAmbiguous": {
+        "type": "string",
+        "enum": [
+          "return_candidates",
+          "ask_user"
+        ]
+      }
+    }
+  },
+  "beacon_get_observer_activity": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "observer"
+    ],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "observer": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      },
+      "range": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "interval": {
+        "type": "string",
+        "enum": [
+          "5m",
+          "15m",
+          "1h",
+          "6h",
+          "24h"
+        ]
+      },
+      "until": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "onAmbiguous": {
+        "type": "string",
+        "enum": [
+          "return_candidates",
+          "ask_user"
+        ]
+      }
+    }
+  },
+  "beacon_get_observer_telemetry": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "observer"
+    ],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "observer": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      },
+      "range": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "interval": {
+        "type": "string",
+        "enum": [
+          "1h",
+          "6h",
+          "24h"
+        ]
+      },
+      "onAmbiguous": {
+        "type": "string",
+        "enum": [
+          "return_candidates",
+          "ask_user"
+        ]
+      }
+    }
+  },
+  "beacon_get_packet": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "hash"
+    ],
+    "properties": {
+      "hash": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "observationLimit": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      }
+    }
+  },
+  "beacon_get_polling_status": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "node"
+    ],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "node": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      },
+      "onAmbiguous": {
+        "type": "string",
+        "enum": [
+          "return_candidates",
+          "ask_user"
+        ]
+      }
+    }
+  },
+  "beacon_get_rankings": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "metric"
+    ],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "metric": {
+        "type": "string",
+        "enum": [
+          "nodes",
+          "observers",
+          "talkers",
+          "advertisers_flood",
+          "advertisers_direct",
+          "clock_drift"
+        ]
+      },
+      "since": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      }
+    }
+  },
+  "beacon_get_reception_stats": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "kind"
+    ],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "signal",
+          "paths"
+        ]
+      },
+      "since": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "until": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      }
+    }
+  },
+  "beacon_get_route_evidence": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "iata",
+      "pathKey"
+    ],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "pathKey": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "range": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "since": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "until": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "cursor": {
+        "type": "string",
+        "maxLength": 1280
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      }
+    }
+  },
+  "beacon_get_server_info": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      }
+    }
+  },
+  "beacon_get_stats_series": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "since": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "until": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      },
+      "interval": {
+        "type": "string",
+        "enum": [
+          "1h",
+          "24h"
+        ]
+      },
+      "includeSeries": {
+        "type": "boolean"
+      }
+    }
+  },
+  "beacon_get_trace": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "tag"
+    ],
+    "properties": {
+      "tag": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      }
+    }
+  },
+  "beacon_list_area_carriers": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "from",
+      "to"
+    ],
+    "properties": {
+      "from": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "to": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "hours": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 72
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 30
+      }
+    }
+  },
+  "beacon_list_areas": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+      "country": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "search": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      }
+    }
+  },
+  "beacon_list_brokers": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+      "kind": {
+        "type": "string",
+        "enum": [
+          "connections",
+          "sources"
+        ]
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      }
+    }
+  },
+  "beacon_list_channels": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "decryptable": {
+        "type": "boolean"
+      },
+      "hash": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "cursor": {
+        "type": "string",
+        "maxLength": 1280
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      }
+    }
+  },
+  "beacon_list_latest_telemetry": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      }
+    }
+  },
+  "beacon_list_node_packets": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "node"
+    ],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "node": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "cursor": {
+        "type": "string",
+        "maxLength": 1280
+      },
+      "onAmbiguous": {
+        "type": "string",
+        "enum": [
+          "return_candidates",
+          "ask_user"
+        ]
+      }
+    }
+  },
+  "beacon_list_observer_adverts": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "observer"
+    ],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "observer": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "cursor": {
+        "type": "string",
+        "maxLength": 1280
+      },
+      "onAmbiguous": {
+        "type": "string",
+        "enum": [
+          "return_candidates",
+          "ask_user"
+        ]
+      }
+    }
+  },
+  "beacon_list_observer_directory": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "online",
+          "offline"
+        ]
+      },
+      "type": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "broker": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "scope": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "sort": {
+        "type": "string",
+        "enum": [
+          "traffic",
+          "name"
+        ]
+      },
+      "since": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "until": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "cursor": {
+        "type": "string",
+        "maxLength": 1280
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      }
+    }
+  },
+  "beacon_list_operations": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+      "group": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "operation": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Operation"
+      }
+    }
+  },
+  "beacon_list_scopes": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      }
+    }
+  },
+  "beacon_repeater_reach": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "node"
+    ],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "node": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      },
+      "hours": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 72
+      },
+      "maxHops": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 63
+      },
+      "map": {
+        "type": "boolean"
+      },
+      "onAmbiguous": {
+        "type": "string",
+        "enum": [
+          "return_candidates",
+          "ask_user"
+        ]
+      }
+    }
+  },
+  "beacon_search_messages": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "channelId": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "channelHash": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "scope": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "afterId": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "since": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "cursor": {
+        "type": "string",
+        "maxLength": 1280
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      }
+    }
+  },
+  "beacon_search_nodes": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "areaMatch": {
+        "type": "string",
+        "enum": [
+          "heard_in",
+          "located_in"
+        ]
+      },
+      "heardSince": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "type": {
+        "type": "string",
+        "enum": [
+          "companion",
+          "repeater",
+          "room_server",
+          "sensor"
+        ]
+      },
+      "scope": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "poller": {
+        "type": "boolean"
+      },
+      "sort": {
+        "type": "string",
+        "enum": [
+          "lastSeen",
+          "name",
+          "type",
+          "neighbors",
+          "lastHeardInArea"
+        ]
+      },
+      "order": {
+        "type": "string",
+        "enum": [
+          "asc",
+          "desc"
+        ]
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "cursor": {
+        "type": "string",
+        "maxLength": 1280
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      },
+      "fields": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "summaryOnly": {
+        "type": "boolean"
+      }
+    }
+  },
+  "beacon_search_observers": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "online",
+          "offline"
+        ]
+      },
+      "type": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "includeTypeFacets": {
+        "type": "boolean"
+      },
+      "broker": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "scope": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "cursor": {
+        "type": "string",
+        "maxLength": 1280
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      },
+      "fields": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "summaryOnly": {
+        "type": "boolean"
+      }
+    }
+  },
+  "beacon_search_packets": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "payloadType": {
+        "type": "string",
+        "enum": [
+          "advert",
+          "grp_txt",
+          "grp_data",
+          "txt_msg",
+          "request",
+          "response",
+          "anon_req",
+          "ack",
+          "path",
+          "trace",
+          "multipart",
+          "control",
+          "raw_custom"
+        ]
+      },
+      "routeType": {
+        "type": "string",
+        "enum": [
+          "transport_flood",
+          "flood",
+          "direct",
+          "transport_direct"
+        ]
+      },
+      "scope": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "hashPrefix": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "afterObservationId": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "since": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "until": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "cursor": {
+        "type": "string",
+        "maxLength": 1280
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      },
+      "summaryOnly": {
+        "type": "boolean"
+      }
+    }
+  },
+  "beacon_search_routes": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "iata"
+    ],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "from": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "to": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "crossArea": {
+        "type": "boolean"
+      },
+      "direction": {
+        "type": "string",
+        "enum": [
+          "out",
+          "in",
+          "either"
+        ]
+      },
+      "hopCount": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 64
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "cursor": {
+        "type": "string",
+        "maxLength": 1280
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      }
+    }
+  },
+  "beacon_search_traces": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+      "iata": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Iata"
+      },
+      "region": {
+        "type": "string",
+        "maxLength": 256,
+        "x-mcp-header": "Region"
+      },
+      "type": {
+        "type": "string",
+        "enum": [
+          "TRACE",
+          "PING"
+        ]
+      },
+      "scope": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "since": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "until": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "concise",
+          "detailed"
+        ]
+      }
+    }
+  }
+}

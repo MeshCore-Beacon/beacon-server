@@ -45,9 +45,8 @@ type streams struct {
 	open      int
 	perClient map[string]int
 	client    *hub.Client
-	stop      chan struct{}
+	stop      context.CancelFunc
 	pending   map[string]struct{}
-	sending   atomic.Bool
 }
 
 func newStreams(s *service) *streams {
@@ -70,9 +69,11 @@ func (st *streams) listen(ctx context.Context, method string, req sdk.Request, n
 		}
 		// Keep only what can change live. The acknowledgment tells the client which ones were kept.
 		kept := []string{}
+		seen := map[string]bool{}
 		for _, uri := range p.Notifications.ResourceSubscriptions {
-			if st.s.watchable(uri) {
+			if st.s.watchable(uri) && !seen[uri] {
 				kept = append(kept, uri)
+				seen[uri] = true
 			}
 		}
 		p.Notifications.ResourceSubscriptions = kept
@@ -127,8 +128,9 @@ func (st *streams) start() {
 	}
 	c := st.s.hub.NewClient()
 	st.s.hub.AddScope(c, hubScopeID, hub.Scope{Events: events})
-	st.client, st.stop = c, make(chan struct{})
-	go st.run(c, st.stop)
+	ctx, cancel := context.WithCancel(context.Background())
+	st.client, st.stop = c, cancel
+	go st.run(c, ctx)
 }
 
 // halt leaves the hub. Callers hold st.mu.
@@ -136,7 +138,7 @@ func (st *streams) halt() {
 	if st.client == nil {
 		return
 	}
-	close(st.stop)
+	st.stop()
 	st.s.hub.Remove(st.client)
 	st.client, st.stop = nil, nil
 	st.pending = map[string]struct{}{}
@@ -145,7 +147,10 @@ func (st *streams) halt() {
 // run drains the hub client. It only notes which resources changed; a ticker sends one notice per
 // resource per debounce interval, so a chatty node cannot flood a stream. The hub drops events for
 // a slow client on its own, which is fine here: a notice is a hint to read again.
-func (st *streams) run(c *hub.Client, stop <-chan struct{}) {
+func (st *streams) run(c *hub.Client, ctx context.Context) {
+	// Sending belongs to this hub generation, not to the next set of clients.
+	var sending atomic.Bool
+	var dropped uint64
 	interval := st.s.cfg.Debounce
 	if interval <= 0 {
 		interval = 50 * time.Millisecond
@@ -154,7 +159,7 @@ func (st *streams) run(c *hub.Client, stop <-chan struct{}) {
 	defer tick.Stop()
 	for {
 		select {
-		case <-stop:
+		case <-ctx.Done():
 			return
 		case evt, ok := <-c.Send:
 			if !ok {
@@ -162,34 +167,61 @@ func (st *streams) run(c *hub.Client, stop <-chan struct{}) {
 			}
 			if uri := eventURI(evt); uri != "" {
 				st.mu.Lock()
-				if len(st.pending) < maxPendingURIs {
-					st.pending[uri] = struct{}{}
+				if st.client == c {
+					if _, exists := st.pending[uri]; !exists {
+						if len(st.pending) < maxPendingURIs {
+							st.pending[uri] = struct{}{}
+						} else {
+							dropped++
+						}
+					}
 				}
 				st.mu.Unlock()
 			}
-		case <-c.LaggedCH():
-			// Missed events are not replayed; clients re-read on their own schedule.
+		case lagged, ok := <-c.LaggedCH():
+			if !ok {
+				return
+			}
+			// Missed events are not replayed; expose loss in server diagnostics.
+			dropped += uint64(lagged.DroppedCount)
 		case <-tick.C:
+			if dropped > 0 {
+				slog.Debug("mcp: live update hints dropped", "component", "mcp", "count", dropped)
+				dropped = 0
+			}
 			// Sending can wait on a slow client's socket. Do it off this loop, one batch at a time, so
 			// the hub keeps draining; URIs that change meanwhile wait in pending for the next batch.
-			if !st.sending.CompareAndSwap(false, true) {
+			if !sending.CompareAndSwap(false, true) {
 				continue
 			}
 			st.mu.Lock()
+			if st.client != c || ctx.Err() != nil {
+				st.mu.Unlock()
+				sending.Store(false)
+				return
+			}
 			batch := st.pending
 			if len(batch) > 0 {
 				st.pending = map[string]struct{}{}
 			}
 			st.mu.Unlock()
 			if len(batch) == 0 {
-				st.sending.Store(false)
+				sending.Store(false)
 				continue
 			}
 			go func() {
-				defer st.sending.Store(false)
+				defer sending.Store(false)
 				for uri := range batch {
+					if ctx.Err() != nil {
+						return
+					}
 					// A no-op unless some open stream watches this URI.
-					_ = st.s.server.ResourceUpdated(context.Background(), &sdk.ResourceUpdatedNotificationParams{URI: uri})
+					sendCtx, cancel := context.WithTimeout(ctx, writeStall)
+					err := st.s.server.ResourceUpdated(sendCtx, &sdk.ResourceUpdatedNotificationParams{URI: uri})
+					cancel()
+					if err != nil && ctx.Err() == nil {
+						slog.Debug("mcp: live update delivery failed", "component", "mcp", "error", err)
+					}
 				}
 			}()
 		}
@@ -259,7 +291,28 @@ func (s *service) limitMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 				res, err = nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: codeInternal + ": The server could not answer this request."}
 			}
 		}()
+		if extra := req.GetExtra(); extra != nil {
+			ctx = withTraceContext(ctx, extra.Header)
+		}
 		switch method {
+		case "tools/call":
+			return s.toolCallMiddleware(ctx, method, req, next)
+		case "initialize":
+			// Legacy clients require a persistent session for subscriptions. This
+			// endpoint is stateless; keep modern discover capabilities unchanged.
+			res, err := next(ctx, method, req)
+			if init, ok := res.(*sdk.InitializeResult); ok && init != nil && init.Capabilities != nil && init.Capabilities.Resources != nil {
+				copyResult := *init
+				resources := *init.Capabilities.Resources
+				resources.Subscribe = false
+				capabilities := *init.Capabilities
+				capabilities.Resources = &resources
+				copyResult.Capabilities = &capabilities
+				return &copyResult, err
+			}
+			return res, err
+		case "resources/subscribe", "resources/unsubscribe":
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidRequest, Message: "Legacy resource subscriptions require a stateful transport; use subscriptions/listen."}
 		case "subscriptions/listen":
 			return s.streams.listen(ctx, method, req, next)
 		case "resources/read", "prompts/get", "completion/complete":

@@ -276,6 +276,7 @@ atlas:
 # Off by default. Your reverse proxy must forward /mcp to this server (see the deployment docs).
 #   - no keys:  public, anyone can connect
 #   - any keys: private, every request needs "Authorization: Bearer <key>"
+# Running several replicas behind one /mcp? Set BEACON_MCP_CHOICE_SIGNING_KEY in .env (see env.example).
 #mcp:
 #  enabled: false
 #  # Named callers. Put the keys themselves in BEACON_MCP_KEYS in .env (name:key,name:key), each at
@@ -288,6 +289,8 @@ atlas:
 #  max_concurrent: 16             # requests running at once, all clients
 #  max_concurrent_per_client: 8
 #  allowed_origins: []            # extra browser origins, e.g. https://tools.example.org
+#                                 # same-host origins must match the scheme; behind a TLS proxy without DOMAIN, list yours here
+#  progress: false                # stream progress for long tools to clients that ask (SSE); the proxy must not buffer /mcp
 #  subscriptions:
 #    enabled: true                # live "this node or observer changed" notices
 #    traffic: false               # also packets and channels; busy servers see a lot of these

@@ -5,6 +5,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"hash/fnv"
 	"net/netip"
 	"strconv"
@@ -145,6 +146,8 @@ type budget struct {
 	mu     sync.Mutex
 	reads  int
 	caller caller
+	// Immutable reference catalogues are reused only within this tool call.
+	catalogues map[string]json.RawMessage
 }
 
 type budgetKey struct{}
@@ -157,6 +160,16 @@ func withBudget(ctx context.Context, c caller) (context.Context, context.CancelF
 func budgetFrom(ctx context.Context) *budget {
 	b, _ := ctx.Value(budgetKey{}).(*budget)
 	return b
+}
+
+// remainingReads is a snapshot used to stop optional work before exhausting the budget.
+func (b *budget) remainingReads() int {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.reads
 }
 
 // spendRead counts one REST read against the call's allowance.
