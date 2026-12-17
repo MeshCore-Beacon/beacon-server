@@ -107,6 +107,12 @@ func (s *service) readResource(ctx context.Context, req *sdk.ReadResourceRequest
 }
 
 func (s *service) jsonResource(ctx context.Context, uri, path string, q url.Values) (*sdk.ReadResourceResult, error) {
+	if err := s.validateAreaQuery(ctx, q); err != nil {
+		if ce, ok := err.(*callError); ok && ce.Code == codeNotFound {
+			return nil, sdk.ResourceNotFoundError(uri)
+		}
+		return nil, publicError(err)
+	}
 	raw, err := s.get(ctx, path, q)
 	if err != nil {
 		if ce, ok := err.(*callError); ok && ce.Code == codeNotFound {

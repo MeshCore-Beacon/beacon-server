@@ -5,7 +5,9 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,16 +19,17 @@ import (
 
 func TestAmbiguousNameAsksTheUserWhenTheClientCan(t *testing.T) {
 	f := newFakeReads()
-	f.json("/nodes", `{"items":[{"id":"`+nodeA+`","name":"Ridge North"},{"id":"`+nodeB+`","name":"Ridge South"}]}`)
+	f.json("/nodes", `{"items":[{"id":"`+nodeA+`","name":"Ridge North"},{"id":"`+nodeB+`","name":"Ridge South"}],"hasMore":false}`)
 	f.json("/nodes/"+nodeB, `{"id":"`+nodeB+`","name":"Ridge South"}`)
 	srv := newTestServer(t, testConfig(t, nil), f)
 
-	asked := 0
-	answer := &sdk.ElicitResult{Action: "accept", Content: map[string]any{"id": nodeB}}
+	var asked atomic.Int32
+	var answer atomic.Pointer[sdk.ElicitResult]
+	answer.Store(&sdk.ElicitResult{Action: "accept", Content: map[string]any{"id": nodeB}})
 	c := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, &sdk.ClientOptions{
 		ElicitationHandler: func(_ context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
-			asked++
-			return answer, nil
+			asked.Add(1)
+			return answer.Load(), nil
 		},
 	})
 	cs, err := c.Connect(context.Background(), &sdk.StreamableClientTransport{Endpoint: srv.URL}, nil)
@@ -35,15 +38,29 @@ func TestAmbiguousNameAsksTheUserWhenTheClientCan(t *testing.T) {
 	}
 	defer cs.Close()
 
-	env, _ := call(t, cs, "beacon_get_node", map[string]any{"node": "ridge"})
-	if asked != 1 || env.Status != "ok" || env.Scope["nodeId"] != nodeB {
-		t.Fatalf("asked=%d status=%q scope=%v", asked, env.Status, env.Scope)
+	env, _ := call(t, cs, "beacon_get_node", map[string]any{"node": "ridge", "onAmbiguous": "ask_user"})
+	if asked.Load() != 1 || env.Status != "ok" || env.Scope["nodeId"] != nodeB {
+		t.Fatalf("asked=%d status=%q scope=%v", asked.Load(), env.Status, env.Scope)
 	}
-	// A declined question falls back to the candidate list, and is not asked twice.
-	asked, answer = 0, &sdk.ElicitResult{Action: "decline"}
+	// Without opt-in, return candidates even to a capable client.
+	asked.Store(0)
 	env, _ = call(t, cs, "beacon_get_node", map[string]any{"node": "ridge"})
-	if asked != 1 || env.Status != "ambiguous" || len(env.Candidates) != 2 {
-		t.Errorf("declined: asked=%d status=%q", asked, env.Status)
+	if asked.Load() != 0 || env.Status != "ambiguous" || len(env.Candidates) != 2 {
+		t.Fatalf("default resolution: asked=%d env=%+v", asked.Load(), env)
+	}
+	// A declined question does not trigger a second elicitation.
+	asked.Store(0)
+	answer.Store(&sdk.ElicitResult{Action: "decline"})
+	env, _ = call(t, cs, "beacon_get_node", map[string]any{"node": "ridge", "onAmbiguous": "ask_user"})
+	if asked.Load() != 1 || env.Status != "ambiguous" {
+		t.Errorf("declined: asked=%d status=%q", asked.Load(), env.Status)
+	}
+	// An incomplete candidate page must not be presented as a forced choice.
+	asked.Store(0)
+	f.json("/nodes", `{"items":[{"id":"`+nodeA+`","name":"Ridge North"},{"id":"`+nodeB+`","name":"Ridge South"}],"hasMore":true,"nextPageCursor":"more"}`)
+	env, _ = call(t, cs, "beacon_get_node", map[string]any{"node": "ridge", "onAmbiguous": "ask_user"})
+	if asked.Load() != 0 || env.Status != "ambiguous" || env.Page == nil || !env.Page.Truncated {
+		t.Fatalf("incomplete candidates: asked=%d env=%+v", asked.Load(), env)
 	}
 }
 
@@ -148,32 +165,6 @@ func TestWatchableResources(t *testing.T) {
 	}
 }
 
-func TestChosenOnlyAcceptsAnIDForAStringArgument(t *testing.T) {
-	tl := &tool{name: "x", args: []arg{argNode, argDetail, argLimit}}
-	mk := func(state string, answer *sdk.ElicitResult) *sdk.CallToolRequest {
-		return &sdk.CallToolRequest{Params: &sdk.CallToolParamsRaw{
-			Arguments: []byte(`{"node":"ridge"}`), RequestState: state,
-			InputResponses: sdk.InputResponseMap{choiceKey: answer},
-		}}
-	}
-	ok := &sdk.ElicitResult{Action: "accept", Content: map[string]any{"id": nodeB}}
-	if raw, answered := chosen(tl, mk("node", ok)); !answered || string(raw) != `{"node":"`+nodeB+`"}` {
-		t.Errorf("a valid choice was not applied: %s", raw)
-	}
-	for name, req := range map[string]*sdk.CallToolRequest{
-		"not a uuid":     mk("node", &sdk.ElicitResult{Action: "accept", Content: map[string]any{"id": "../admin"}}),
-		"declined":       mk("node", &sdk.ElicitResult{Action: "decline"}),
-		"unknown arg":    mk("admin", ok),
-		"enum arg":       mk("detail", ok),
-		"non-string arg": mk("limit", ok),
-		"empty state":    mk("", ok),
-	} {
-		if raw, answered := chosen(tl, req); !answered || string(raw) != `{"node":"ridge"}` {
-			t.Errorf("%s changed the arguments: %s", name, raw)
-		}
-	}
-}
-
 func TestEventURIs(t *testing.T) {
 	cases := map[string]hub.Event{
 		"beacon://nodes/" + nodeA:     {Type: hub.EventNodeUpdate, Payload: []byte(`{"nodeId":"` + nodeA + `"}`)},
@@ -186,5 +177,80 @@ func TestEventURIs(t *testing.T) {
 		if got := eventURI(evt); got != want {
 			t.Errorf("%s: got %q, want %q", evt.Type, got, want)
 		}
+	}
+}
+
+func TestComparisonSupportsSuccessiveInteractiveChoices(t *testing.T) {
+	f := newFakeReads()
+	f.json("/nodes", `{"items":[{"id":"`+nodeA+`","name":"North"},{"id":"`+nodeB+`","name":"South"}],"hasMore":false}`)
+	f.json("/nodes/"+nodeA, `{"id":"`+nodeA+`"}`)
+	f.json("/nodes/"+nodeB, `{"id":"`+nodeB+`"}`)
+	f.json("/nodes/"+nodeA+"/activity", `{"summary":{"heard":0},"points":[]}`)
+	f.json("/nodes/"+nodeB+"/activity", `{"summary":{"heard":0},"points":[]}`)
+	srv := newTestServer(t, testConfig(t, nil), f)
+	var asked atomic.Int32
+	c := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, &sdk.ClientOptions{
+		ElicitationHandler: func(_ context.Context, _ *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+			id := nodeA
+			if asked.Add(1) > 1 {
+				id = nodeB
+			}
+			return &sdk.ElicitResult{Action: "accept", Content: map[string]any{"id": id}}, nil
+		},
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cs, err := c.Connect(ctx, &sdk.StreamableClientTransport{Endpoint: srv.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	env, res := call(t, cs, "beacon_compare_nodes", map[string]any{"nodeA": "ridge", "nodeB": "hill", "onAmbiguous": "ask_user"})
+	if res.IsError || env.Status != "ok" || asked.Load() != 2 || env.Scope["nodeAId"] != nodeA || env.Scope["nodeBId"] != nodeB {
+		t.Fatalf("comparison: asked=%d env=%+v", asked.Load(), env)
+	}
+}
+
+func TestDisabledSubscriptionsWithHub(t *testing.T) {
+	srv, _ := liveServer(t, func(c *config.MCPConfig) {
+		off := false
+		c.Subscriptions.Enabled = &off
+	})
+	_, body := post(t, srv.URL, nil, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`)
+	var result struct {
+		Result struct {
+			Capabilities struct {
+				Resources *struct {
+					Subscribe bool `json:"subscribe"`
+				} `json:"resources"`
+			} `json:"capabilities"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(body), &result); err != nil || result.Result.Capabilities.Resources == nil || result.Result.Capabilities.Resources.Subscribe {
+		t.Fatalf("disabled subscription capability: %s (%v)", body, err)
+	}
+}
+
+func TestLegacySubscriptionsAreNotAdvertisedOrAcceptedWithHub(t *testing.T) {
+	srv, _ := liveServer(t, nil)
+	_, body := post(t, srv.URL, nil, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"legacy","version":"1"}}}`)
+	var result struct {
+		Result struct {
+			Capabilities struct {
+				Resources *struct {
+					Subscribe bool `json:"subscribe"`
+				} `json:"resources"`
+			} `json:"capabilities"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(body), &result); err != nil || result.Result.Capabilities.Resources == nil || result.Result.Capabilities.Resources.Subscribe {
+		t.Fatalf("legacy initialize advertises subscription support: %s (%v)", body, err)
+	}
+	_, body = post(t, srv.URL, map[string]string{"MCP-Protocol-Version": "2025-03-26"}, `{"jsonrpc":"2.0","id":2,"method":"resources/subscribe","params":{"uri":"beacon://nodes/`+nodeA+`"}}`)
+	var refused struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(body), &refused); err != nil || len(refused.Error) == 0 || string(refused.Error) == "null" {
+		t.Fatalf("legacy subscribe was not refused: %s (%v)", body, err)
 	}
 }

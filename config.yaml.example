@@ -289,6 +289,7 @@ atlas:
 #  max_concurrent: 16             # requests running at once, all clients
 #  max_concurrent_per_client: 8
 #  allowed_origins: []            # extra browser origins, e.g. https://tools.example.org
+#                                 # same-host origins must match the scheme; behind a TLS proxy without DOMAIN, list yours here
 #  progress: false                # stream progress for long tools to clients that ask (SSE); the proxy must not buffer /mcp
 #  subscriptions:
 #    enabled: true                # live "this node or observer changed" notices

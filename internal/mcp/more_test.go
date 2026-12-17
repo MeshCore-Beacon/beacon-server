@@ -17,8 +17,8 @@ import (
 func TestCompareAreasTellsCodesFromRegions(t *testing.T) {
 	f := newFakeReads()
 	f.json("/iatas", `[{"iata":"YOW"},{"iata":"YUL"}]`)
-	f.json("/regions", `[{"slug":"east-coast"}]`)
-	f.json("/stats/overview", `{"totalPackets":5}`)
+	f.json("/regions", `[{"slug":"east-coast","id":1,"iatas":["YUL"]}]`)
+	f.json("/stats/overview", `{"since":1767225600000,"until":1767312000000,"windowHours":24,"totalPackets":5,"totalObservations":10}`)
 	f.json("/stats/node-types", `[]`)
 	srv := newTestServer(t, testConfig(t, nil), f)
 	env, res := call(t, connect(t, srv.URL, ""), "beacon_compare_areas", map[string]any{"areaA": "yow", "areaB": "east-coast"})
@@ -46,7 +46,7 @@ func TestCompareAreasTellsCodesFromRegions(t *testing.T) {
 func TestCompareNodes(t *testing.T) {
 	f := newFakeReads()
 	for _, id := range []string{nodeA, nodeB} {
-		f.json("/nodes/"+id, `{"id":"`+id+`","name":"n","neighbors":[{"id":"x"}]}`)
+		f.json("/nodes/"+id, `{"id":"`+id+`","name":"n","neighbors":[{"id":"`+nodeB+`"}]}`)
 		f.json("/nodes/"+id+"/activity", `{"summary":{"heard":3},"points":[{"t":1}]}`)
 	}
 	srv := newTestServer(t, testConfig(t, nil), f)
@@ -65,6 +65,7 @@ func TestCompareNodes(t *testing.T) {
 
 func TestRouteSearchInBothDirections(t *testing.T) {
 	f := newFakeReads()
+	f.json("/iatas", `[{"iata":"YOW"}]`)
 	f.json("/routes/search", `[{"id":1}]`)
 	srv := newTestServer(t, testConfig(t, nil), f)
 	cs := connect(t, srv.URL, "")
@@ -73,7 +74,7 @@ func TestRouteSearchInBothDirections(t *testing.T) {
 		t.Fatalf("%+v", env.Error)
 	}
 	data := env.Data.(map[string]any)
-	if len(data["out"].([]any)) != 1 || len(data["in"].([]any)) != 1 || f.count() != 2 {
+	if len(data["out"].([]any)) != 1 || len(data["in"].([]any)) != 1 || f.count() != 3 {
 		t.Errorf("data %v reads %d", data, f.count())
 	}
 	if q := f.last(t).URL.Query(); q.Get("from") != "cd" || q.Get("to") != "ab" {
@@ -116,8 +117,9 @@ func TestTelemetryCanBeNarrowedToOneSensorField(t *testing.T) {
 
 func TestCatchUpUsesTheBackfillReads(t *testing.T) {
 	f := newFakeReads()
+	f.json("/iatas", `[{"iata":"YOW"}]`)
 	f.json("/messages/backfill", `[{"id":9,"content":"hi"}]`)
-	f.json("/packets/backfill", `[{"packetHash":"aa"}]`)
+	f.json("/packets/backfill", `[{"packetHash":"aabbccdd"}]`)
 	srv := newTestServer(t, testConfig(t, nil), f)
 	cs := connect(t, srv.URL, "")
 	if env, res := call(t, cs, "beacon_search_messages", map[string]any{"afterId": 5, "iata": "YOW"}); res.IsError || len(env.Data.([]any)) != 1 {
@@ -144,12 +146,13 @@ func TestCatchUpUsesTheBackfillReads(t *testing.T) {
 
 func TestListTools(t *testing.T) {
 	f := newFakeReads()
+	f.json("/iatas", `[{"iata":"YOW"}]`)
 	f.json("/scopes/#bc", `{"name":"#bc"}`)
 	f.json("/scopes", `["#bc","#on"]`)
 	f.json("/brokers", `[{"name":"mqtt1","connected":true}]`)
 	f.json("/brokers/sources", `[{"name":"east"}]`)
 	f.json("/observers/directory", `{"items":[{"id":"`+nodeA+`","displayName":"Hill","observationCount":9}],"hasMore":true,"nextCursor":44,"windowStart":1767225600000,"windowEnd":1767229200000}`)
-	f.json("/observers/"+nodeA+"/adverts", `{"items":[{"nodeName":"n"}],"hasMore":false}`)
+	f.json("/observers/"+nodeA+"/adverts", `{"items":[{"id":1,"nodeName":"n","packetHash":"aabbccdd"}],"hasMore":false}`)
 	srv := newTestServer(t, testConfig(t, nil), f)
 	cs := connect(t, srv.URL, "")
 
@@ -189,7 +192,7 @@ func TestListTools(t *testing.T) {
 func TestCompletionForAnIATAResource(t *testing.T) {
 	f := newFakeReads()
 	f.json("/iatas", `[{"iata":"YOW"},{"iata":"YUL"},{"iata":"SEA"}]`)
-	f.json("/regions", `[{"slug":"yukon"}]`)
+	f.json("/regions", `[{"slug":"yukon","id":1,"iatas":[]}]`)
 	srv := newTestServer(t, testConfig(t, nil), f)
 	cs := connect(t, srv.URL, "")
 	res, err := cs.Complete(context.Background(), &sdk.CompleteParams{
@@ -209,7 +212,7 @@ func TestCompletionForAnIATAResource(t *testing.T) {
 func TestAreaListSaysWhenItIsCut(t *testing.T) {
 	f := newFakeReads()
 	f.json("/iatas", "["+strings.TrimSuffix(strings.Repeat(`{"iata":"AAA"},`, maxAreas+5), ",")+"]")
-	f.json("/regions", `[{"slug":"east"}]`)
+	f.json("/regions", `[{"slug":"east","id":1,"iatas":[]}]`)
 	srv := newTestServer(t, testConfig(t, nil), f)
 	env, res := call(t, connect(t, srv.URL, ""), "beacon_list_areas", nil)
 	if res.IsError || len(env.Data.(map[string]any)["iatas"].([]any)) != maxAreas || len(env.Notes) != 1 || !strings.Contains(env.Notes[0], "1005 iatas") {
@@ -241,6 +244,7 @@ func TestPayloadTypesMatchTheServer(t *testing.T) {
 
 func TestSearchPacketsByRequestType(t *testing.T) {
 	f := newFakeReads()
+	f.json("/iatas", `[{"iata":"SEA"}]`)
 	f.json("/packets", `{"items":[],"hasMore":false}`)
 	srv := newTestServer(t, testConfig(t, nil), f)
 	if env, res := call(t, connect(t, srv.URL, ""), "beacon_search_packets", map[string]any{"iata": "SEA", "payloadType": "request"}); res.IsError {
@@ -258,13 +262,13 @@ func TestGetPacketAcceptsAPrefix(t *testing.T) {
 	f.routes["/packets"] = func(r *http.Request) (int, string) {
 		switch r.URL.Query().Get("hashPrefix") {
 		case "aabbcc":
-			return 200, `{"items":[{"packetHash":"` + full + `"}]}`
+			return 200, `{"items":[{"packetHash":"` + full + `"}],"hasMore":false}`
 		case "aa":
 			return 400, `{"error":{"code":"bad_request","message":"hashPrefix too short"}}`
 		case "aabb":
-			return 200, `{"items":[{"packetHash":"` + full + `","payloadTypeName":"advert"},{"packetHash":"aabb000000000000"}]}`
+			return 200, `{"items":[{"packetHash":"` + full + `","payloadTypeName":"advert"},{"packetHash":"aabb000000000000"}],"hasMore":false}`
 		}
-		return 200, `{"items":[]}`
+		return 200, `{"items":[],"hasMore":false}`
 	}
 	srv := newTestServer(t, testConfig(t, nil), f)
 	cs := connect(t, srv.URL, "")
@@ -290,7 +294,7 @@ func TestGetPacketAcceptsAPrefix(t *testing.T) {
 func TestAreasCarryCountryAndCanBeFiltered(t *testing.T) {
 	f := newFakeReads()
 	f.json("/iatas", `[{"iata":"YOW","displayName":"Ottawa"},{"iata":"SEA","displayName":"Seattle"},{"iata":"ZZ9","displayName":"Nowhere"}]`)
-	f.json("/regions", `[{"slug":"east","name":"Eastern Ontario"}]`)
+	f.json("/regions", `[{"slug":"east","name":"Eastern Ontario","id":1,"iatas":[]}]`)
 	srv := newTestServer(t, testConfig(t, nil), f)
 	cs := connect(t, srv.URL, "")
 	env, _ := call(t, cs, "beacon_list_areas", nil)
@@ -321,6 +325,7 @@ func TestAreasCarryCountryAndCanBeFiltered(t *testing.T) {
 
 func TestAreaCarriers(t *testing.T) {
 	f := newFakeReads()
+	f.json("/iatas", `[{"iata":"SEA","lat":47,"lon":-122},{"iata":"PAE","lat":48,"lon":-122},{"iata":"YKM","lat":46,"lon":-120}]`)
 	f.json("/routes/carriers", `{"fromIatas":["SEA","PAE"],"toIatas":["YKM"],"hours":48,"packets":40,"senders":9,"medianHops":6,"carriers":[{"hashes":["be","beef"],"packets":30,"share":0.75,"match":"exact","node":{"id":"0d96455c-692a-451a-81d2-9eccc2cd0d02","name":"Ridge"},"pathPosition":0.5}]}`)
 	srv := newTestServer(t, testConfig(t, nil), f)
 	cs := connect(t, srv.URL, "")
@@ -347,6 +352,7 @@ func TestAreaCarriers(t *testing.T) {
 
 func TestAnalyzeCrossings(t *testing.T) {
 	f := newFakeReads()
+	f.json("/iatas", `[{"iata":"SEA"},{"iata":"PAE"},{"iata":"YKM"}]`)
 	f.json("/routes/crossings", `{"sideA":["PAE","SEA"],"sideB":["YKM"],"since":1,"until":2,"crossingPackets":40,"aToB":25,"bToA":10,"unclearDirection":5,"pathsRead":90,"hopsRead":300,"hopsMatched":100,"hopsMatchedShare":0.333,"packetsWithMatchedPaths":30,"packetsWithCrossingStepSeen":20,"crossingPoints":[{"id":"0d96455c-692a-451a-81d2-9eccc2cd0d02","name":"Stacker","role":"first hop on the far side","packets":12,"share":0.6}],"lastHopsBeforeCrossing":[],"bridges":[],"repeaters":[{"id":"0d96455c-692a-451a-81d2-9eccc2cd0d02","name":"Stacker","side":"B","packets":18,"share":0.6}],"shareOf":{"crossingPoints":"packetsWithCrossingStepSeen","bridges":"packetsWithCrossingStepSeen","repeaters":"packetsWithMatchedPaths"},"map":{"nodes":[],"links":[{"from":"0d96455c-692a-451a-81d2-9eccc2cd0d02","to":"0d96455c-692a-451a-81d2-9eccc2cd0d03","packets":3,"crossing":true}]},"notes":["method","not proof that it is essential"]}`)
 	srv := newTestServer(t, testConfig(t, nil), f)
 	cs := connect(t, srv.URL, "")
@@ -426,5 +432,32 @@ func TestRepeaterReach(t *testing.T) {
 	}
 	if _, res := call(t, cs, "beacon_repeater_reach", map[string]any{"node": id, "maxHops": 64}); !res.IsError {
 		t.Error("accepted 64 hops")
+	}
+}
+
+func TestPacketPrefixIncompleteCandidatePage(t *testing.T) {
+	f := newFakeReads()
+	f.json("/packets", `{"items":[{"packetHash":"aabb000000000000"}],"hasMore":true,"nextCursor":1}`)
+	cs := connect(t, newTestServer(t, testConfig(t, nil), f).URL, "")
+	env, res := call(t, cs, "beacon_get_packet", map[string]any{"hash": "aabb"})
+	if res.IsError || env.Status != "ambiguous" || env.Page == nil || !env.Page.Truncated || len(env.Candidates) != 1 {
+		t.Fatalf("incomplete packet candidates: %+v", env)
+	}
+}
+
+func TestRawScopeNameEscapesFragmentWithoutAllowingTraversal(t *testing.T) {
+	f := newFakeReads()
+	f.json("/scopes/#bc", `{"name":"#bc"}`)
+	cs := connect(t, newTestServer(t, testConfig(t, nil), f).URL, "")
+	env, res := call(t, cs, "beacon_call_operation", map[string]any{"operation": "scopes.get", "parameters": map[string]any{"name": "#bc"}})
+	if res.IsError || env.Status != "ok" || f.last(t).URL.Path != "/api/v1/scopes/#bc" || f.last(t).URL.Fragment != "" {
+		t.Fatalf("literal scope name: %+v", env)
+	}
+	before := f.count()
+	for _, name := range []string{".", "..", "../admin"} {
+		env, res = call(t, cs, "beacon_call_operation", map[string]any{"operation": "scopes.get", "parameters": map[string]any{"name": name}})
+		if !res.IsError || env.Error == nil || env.Error.Code != codeInvalidArgument || f.count() != before {
+			t.Fatalf("bad scope path: %+v", env)
+		}
 	}
 }

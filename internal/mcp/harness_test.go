@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -31,10 +32,14 @@ func newFakeReads() *fakeReads {
 }
 
 func (f *fakeReads) json(path, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.routes[path] = func(*http.Request) (int, string) { return http.StatusOK, body }
 }
 
 func (f *fakeReads) fail(path string, status int, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.routes[path] = func(*http.Request) (int, string) { return status, body }
 }
 
@@ -122,8 +127,8 @@ func call(t *testing.T, cs *sdk.ClientSession, name string, arguments map[string
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
-	if len(res.Content) != 1 {
-		t.Fatalf("%s: want one content block, got %d", name, len(res.Content))
+	if len(res.Content) == 0 {
+		t.Fatalf("%s: missing text content", name)
 	}
 	text, ok := res.Content[0].(*sdk.TextContent)
 	if !ok {
@@ -132,6 +137,24 @@ func call(t *testing.T, cs *sdk.ClientSession, name string, arguments map[string
 	var env envelope
 	if err := json.Unmarshal([]byte(text.Text), &env); err != nil {
 		t.Fatalf("%s: envelope: %v\n%s", name, err, text.Text)
+	}
+	// Both representations are part of the tool contract; compare decoded JSON
+	// instead of depending on key order or the SDK's concrete map type.
+	body, err := json.Marshal(res.StructuredContent)
+	var structured, textual any
+	if err != nil || json.Unmarshal(body, &structured) != nil || json.Unmarshal([]byte(text.Text), &textual) != nil || !reflect.DeepEqual(structured, textual) {
+		t.Fatalf("%s: structured content differs from text: %s vs %s", name, body, text.Text)
+	}
+	// The server advertises only the envelope; hold every real result to the
+	// tool's full output contract here.
+	if err := checkOutput(name, body); err != nil {
+		t.Fatalf("%s: result breaks its output contract: %v\n%s", name, err, body)
+	}
+	for _, block := range res.Content[1:] {
+		link, ok := block.(*sdk.ResourceLink)
+		if !ok || link.URI != env.Links["resource"] {
+			t.Fatalf("%s: unexpected resource link: %v", name, block)
+		}
 	}
 	return env, res
 }

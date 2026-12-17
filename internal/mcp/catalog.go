@@ -31,6 +31,7 @@ type Param struct {
 	Enum        []string `json:"enum,omitempty"`
 	Min         *float64 `json:"minimum,omitempty"`
 	Max         *float64 `json:"maximum,omitempty"`
+	UpstreamMax *float64 `json:"upstreamMaximum,omitempty"`
 }
 
 // Catalog is the reviewed list of reads MCP exposes: operation ID to path. This list, not Swagger,
@@ -180,7 +181,9 @@ func (op *Operation) build(args map[string]any) (string, url.Values, error) {
 			}
 		}
 		if p.In == "path" {
-			if value == "" || strings.ContainsAny(value, "/?#") {
+			// A scope's literal leading # is data, not a URI fragment; escape
+			// it as a path segment. Other path parameters remain restricted.
+			if value == "" || value == "." || value == ".." || strings.ContainsAny(value, "/?") || strings.Contains(value, "#") && !(op.ID == "scopes.get" && p.Name == "name") {
 				return "", nil, errInvalid("%q is not a valid value for %s.", value, p.Name)
 			}
 			path = strings.Replace(path, "{"+p.Name+"}", url.PathEscape(value), 1)
@@ -199,11 +202,27 @@ func (op *Operation) build(args map[string]any) (string, url.Values, error) {
 func paramString(p Param, raw any) (string, error) {
 	var out string
 	switch p.Type {
-	case "integer", "number":
+	case "integer":
+		n, ok := exactInteger(raw)
+		if !ok {
+			return "", errInvalid("%s must be a whole number within the safe integer range.", p.Name)
+		}
+		f := float64(n)
+		if p.Min != nil && f < *p.Min || p.Max != nil && f > *p.Max && p.Name != "limit" {
+			return "", errInvalid("%s is out of range.", p.Name)
+		}
+		out = strconv.FormatInt(n, 10)
+	case "number":
 		var f float64
 		switch v := raw.(type) {
 		case float64:
 			f = v
+		case json.Number:
+			parsed, err := v.Float64()
+			if err != nil {
+				return "", errInvalid("%s must be a finite number.", p.Name)
+			}
+			f = parsed
 		case string:
 			parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 			if err != nil {
@@ -213,8 +232,8 @@ func paramString(p Param, raw any) (string, error) {
 		default:
 			return "", errInvalid("%s must be a number.", p.Name)
 		}
-		if p.Type == "integer" && (f != math.Trunc(f) || math.Abs(f) > 1<<53) {
-			return "", errInvalid("%s must be a whole number.", p.Name)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return "", errInvalid("%s must be a finite number.", p.Name)
 		}
 		if p.Min != nil && f < *p.Min || p.Max != nil && f > *p.Max && p.Name != "limit" {
 			return "", errInvalid("%s is out of range.", p.Name)
