@@ -844,33 +844,22 @@ func (w *Worker) handlePacket(ctx context.Context, iata, pubkeyHex string, raw [
 	if err != nil {
 		w.log.Error("path resolution failed", "error", err)
 	}
-	var resolvedIDs []uuid.UUID
-	for _, entries := range resolved {
-		for _, e := range entries {
-			resolvedIDs = append(resolvedIDs, e.NodeID)
-		}
-	}
 	if len(routeHashes) > 0 && resolved != nil {
-		allHigh := true
+		// A capability is permanent. Only reached hops with one candidate prove it.
 		nodeIDs := make([]uuid.UUID, 0, len(routeHashes))
-		hashPrefixes := make([][]byte, 0, len(routeHashes))
 		for _, hash := range routeHashes {
-			key := hex.EncodeToString(hash)
-			entries := resolved[key]
-			if len(entries) != 1 {
-				allHigh = false
-				break
+			if entries := resolved[hex.EncodeToString(hash)]; len(entries) == 1 {
+				nodeIDs = append(nodeIDs, entries[0].NodeID)
 			}
-			nodeIDs = append(nodeIDs, entries[0].NodeID)
-			hashPrefixes = append(hashPrefixes, hash)
 		}
-		if allHigh && len(nodeIDs) > 1 {
-			if err := w.db.UpsertKnownRoute(ctx, nodeIDs, hashPrefixes, iata, int32(len(nodeIDs))); err != nil {
+		if len(nodeIDs) == len(routeHashes) && len(nodeIDs) > 1 {
+			if err := w.db.UpsertKnownRoute(ctx, nodeIDs, routeHashes, iata, int32(len(nodeIDs))); err != nil {
 				w.log.Error("failed to upsert known route", "error", err)
 			}
 		}
+		// TRACE stores SNR bytes in the outer path. Its hop width comes from the payload.
+		w.runCapabilityDetection(ctx, packet.PayloadType(), uint8(len(routeHashes[0])), nodeIDs)
 	}
-	w.runCapabilityDetection(ctx, packet.PayloadType(), packet.PathHashSize(), resolvedIDs)
 
 	if inserted || repeat {
 		if inserted {
