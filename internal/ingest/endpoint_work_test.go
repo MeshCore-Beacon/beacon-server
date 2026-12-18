@@ -5,6 +5,7 @@ package ingest
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/MeshCore-Beacon/beacon-server/internal/api"
@@ -36,8 +37,8 @@ func TestEndpointLookupsOnlyForLiveHearings(t *testing.T) {
 	}
 	hear(true, 0x11)
 	first := len(d.calls)
-	if first == 0 {
-		t.Fatal("first hearing missing endpoint lookup")
+	if !reflect.DeepEqual(d.calls, [][][]byte{{{0xaa}, {0xbb}}}) {
+		t.Fatalf("got %x, want one paired source and destination lookup", d.calls)
 	}
 	hear(false, 0x11)
 	if len(d.calls) != first {
