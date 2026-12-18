@@ -267,7 +267,12 @@ func TestNodePollerForeignPostgres(t *testing.T) {
 		}
 		return id
 	}
-	w.claimVia(foreign, foreignOtherBroker, 2, reqNode(pollKey(tg), false, "no_reply"))
+	claim := func(fields string, nodes ...string) {
+		body := reqClaimJSON(foreign.pub, w.now, 0, nodes...)
+		body = bytes.Replace(body, []byte(`"nodes":`), []byte(fields+`"nodes":`), 1)
+		w.svc.HandleClaim(ctx, hex.EncodeToString(foreign.pub), foreignOtherBroker, body)
+	}
+	claim(`"max_slots":1,"poll_interval":60,`, reqNode(pollKey(tg), false, "no_reply"))
 	w.reading(foreign, tg, 1)
 	w.reading(local, tg, 2)
 
@@ -293,6 +298,23 @@ func TestNodePollerForeignPostgres(t *testing.T) {
 	if tgt := p.Targets[0]; tgt.Role != "unassigned" || tgt.State != "no_reply" || tgt.NodeID == nil || *tgt.NodeID != target ||
 		!bytes.Equal(pollKey(tg), mustHex(t, tgt.PublicKey)) || tgt.LatestReadingAt == nil {
 		t.Fatalf("target: %+v", p.Targets[0])
+	}
+	if p.Claim.Slots.Max != 1 || p.Claim.Slots.Used != 1 || p.Claim.PollIntervalMinutes == nil || *p.Claim.PollIntervalMinutes != 60 {
+		t.Fatalf("expected one of one slots and a 60 minute interval, got %+v", p.Claim)
+	}
+	// A replacement can clear the interval and explicitly report zero capacity.
+	w.now = w.now.Add(polling.ClaimMinInterval + time.Second)
+	claim(`"max_slots":0,`)
+	p, err = s.GetNodePoller(ctx, foreignNode)
+	if err != nil || p.Claim == nil || p.Claim.Slots.Max != 0 || p.Claim.Slots.Used != 0 || p.Claim.PollIntervalMinutes != nil {
+		t.Fatalf("zero capacity: %+v %v", p, err)
+	}
+	// Only an omitted limit gets the firmware default.
+	w.now = w.now.Add(polling.ClaimMinInterval + time.Second)
+	w.claimVia(foreign, foreignOtherBroker, 0)
+	p, err = s.GetNodePoller(ctx, foreignNode)
+	if err != nil || p.Claim == nil || p.Claim.Slots.Max != polling.MaxRequestSlots || p.Claim.PollIntervalMinutes != nil {
+		t.Fatalf("omitted limits: %+v %v", p, err)
 	}
 	// One that only sends readings, as an observer in local mode does: no claim, its readings are counted and
 	// the repeater they were for is listed.

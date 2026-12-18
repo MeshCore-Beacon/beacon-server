@@ -1365,7 +1365,7 @@ func (q *Queries) LockPollingTarget(ctx context.Context, targetPublicKey []byte)
 }
 
 const nodeForeignPoller = `-- name: NodeForeignPoller :many
-SELECT fc.received_at, fc.poll_host, fc.signed, ft.target_public_key, ft.state, ft.misses,
+SELECT fc.received_at, fc.poll_host, fc.signed, fc.max_slots, fc.poll_interval, ft.target_public_key, ft.state, ft.misses,
        n.id AS node_id, COALESCE(n.name, '')::text AS name,
        lr.sampled_at::timestamptz AS latest_reading_at, lr.poll_rssi AS latest_reading_rssi,
        COALESCE(lr.signed, false)::boolean AS latest_reading_signed, lr.requested AS latest_reading_requested
@@ -1385,6 +1385,8 @@ type NodeForeignPollerRow struct {
 	ReceivedAt             pgtype.Timestamptz `json:"received_at"`
 	PollHost               string             `json:"poll_host"`
 	Signed                 bool               `json:"signed"`
+	MaxSlots               *int16             `json:"max_slots"`
+	PollInterval           *int32             `json:"poll_interval"`
 	TargetPublicKey        []byte             `json:"target_public_key"`
 	State                  *string            `json:"state"`
 	Misses                 *int16             `json:"misses"`
@@ -1411,6 +1413,8 @@ func (q *Queries) NodeForeignPoller(ctx context.Context, observerPublicKey []byt
 			&i.ReceivedAt,
 			&i.PollHost,
 			&i.Signed,
+			&i.MaxSlots,
+			&i.PollInterval,
 			&i.TargetPublicKey,
 			&i.State,
 			&i.Misses,
@@ -2216,13 +2220,14 @@ func (q *Queries) TryPollingElectionLock(ctx context.Context) (bool, error) {
 }
 
 const upsertForeignClaim = `-- name: UpsertForeignClaim :execrows
-INSERT INTO polling_foreign_claims (observer_public_key, observer_id, client, poll_host, signed, claimed_at, received_at)
+INSERT INTO polling_foreign_claims (observer_public_key, observer_id, client, poll_host, signed, max_slots, poll_interval, claimed_at, received_at)
 VALUES ($1, $2, $3, $4, $5,
-        $6, $7)
+        $6, $7, $8, $9)
 ON CONFLICT (observer_public_key) DO UPDATE SET
     observer_id = EXCLUDED.observer_id, client = EXCLUDED.client, poll_host = EXCLUDED.poll_host, signed = EXCLUDED.signed,
+    max_slots = EXCLUDED.max_slots, poll_interval = EXCLUDED.poll_interval,
     claimed_at = EXCLUDED.claimed_at, received_at = EXCLUDED.received_at
-WHERE EXCLUDED.claimed_at > polling_foreign_claims.claimed_at AND polling_foreign_claims.received_at <= $8
+WHERE EXCLUDED.claimed_at > polling_foreign_claims.claimed_at AND polling_foreign_claims.received_at <= $10
 `
 
 type UpsertForeignClaimParams struct {
@@ -2231,6 +2236,8 @@ type UpsertForeignClaimParams struct {
 	Client             string             `json:"client"`
 	PollHost           string             `json:"poll_host"`
 	Signed             bool               `json:"signed"`
+	MaxSlots           *int16             `json:"max_slots"`
+	PollInterval       *int32             `json:"poll_interval"`
 	ClaimedAt          pgtype.Timestamptz `json:"claimed_at"`
 	ReceivedAt         pgtype.Timestamptz `json:"received_at"`
 	PreviousReceivedBy pgtype.Timestamptz `json:"previous_received_by"`
@@ -2244,6 +2251,8 @@ func (q *Queries) UpsertForeignClaim(ctx context.Context, arg UpsertForeignClaim
 		arg.Client,
 		arg.PollHost,
 		arg.Signed,
+		arg.MaxSlots,
+		arg.PollInterval,
 		arg.ClaimedAt,
 		arg.ReceivedAt,
 		arg.PreviousReceivedBy,

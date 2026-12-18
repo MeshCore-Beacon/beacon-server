@@ -685,6 +685,8 @@ type PollingForeignClaim struct {
 	Signed            bool               `json:"signed"`
 	ClaimedAt         pgtype.Timestamptz `json:"claimed_at"`
 	ReceivedAt        pgtype.Timestamptz `json:"received_at"`
+	MaxSlots          *int16             `json:"max_slots"`
+	PollInterval      *int32             `json:"poll_interval"`
 }
 
 type PollingForeignTarget struct {
