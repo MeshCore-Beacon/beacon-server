@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -119,5 +120,30 @@ func TestPacketBrokersForgottenWithThePacket(t *testing.T) {
 	}
 	if len(st.upserts) != 2 || len(c.packetBrokers["a"]) != 1 {
 		t.Fatalf("upserts %v, remembered %v", st.upserts, c.packetBrokers["a"])
+	}
+}
+
+func TestPacketBrokerRetryAtCapacity(t *testing.T) {
+	c := New(nil, time.Second, time.Hour)
+	now := time.Now()
+	for i := range maxRequeuedPacketBrokers {
+		c.newPacketBrokers[strconv.Itoa(i)] = []string{"current"}
+	}
+	c.dirtyPackets["0"] = now
+	c.dirtyPackets["1"] = now.Add(-time.Minute)
+	c.requeuePacketBrokers(
+		map[string]time.Time{"0": now.Add(-time.Minute), "1": now, "extra": now},
+		map[string][]string{"0": {"current", "retry"}, "1": {"retry"}, "extra": {"other"}},
+	)
+	for _, hash := range []string{"0", "1"} {
+		if got := sortedCSV(strings.Join(c.newPacketBrokers[hash], ",")); got != "current,retry" {
+			t.Errorf("packet %s brokers = %q, want current,retry", hash, got)
+		}
+		if !c.dirtyPackets[hash].Equal(now) {
+			t.Errorf("packet %s lost its latest timestamp", hash)
+		}
+	}
+	if len(c.newPacketBrokers) != maxRequeuedPacketBrokers || len(c.dirtyPackets) != 2 {
+		t.Fatal("retry of an extra key grew the batch")
 	}
 }
