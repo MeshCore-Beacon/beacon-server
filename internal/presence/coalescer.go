@@ -410,10 +410,12 @@ const maxRequeuedPacketBrokers = 50000
 func (c *Coalescer) requeuePacketBrokers(packets map[string]time.Time, brokers map[string][]string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	dropped := 0
 	for key, names := range brokers {
-		if len(c.newPacketBrokers) >= maxRequeuedPacketBrokers {
-			slog.Error("presence: too many packet brokers waiting, dropping the rest", "component", "presence")
-			return
+		// The limit is on packet keys. A newer batch may already include this hash.
+		if _, queued := c.newPacketBrokers[key]; !queued && len(c.newPacketBrokers) >= maxRequeuedPacketBrokers {
+			dropped++
+			continue
 		}
 		for _, n := range names {
 			if !slices.Contains(c.newPacketBrokers[key], n) {
@@ -423,6 +425,9 @@ func (c *Coalescer) requeuePacketBrokers(packets map[string]time.Time, brokers m
 		if packets[key].After(c.dirtyPackets[key]) {
 			c.dirtyPackets[key] = packets[key]
 		}
+	}
+	if dropped > 0 {
+		slog.Error("presence: too many packet brokers waiting", "component", "presence", "dropped", dropped)
 	}
 }
 
