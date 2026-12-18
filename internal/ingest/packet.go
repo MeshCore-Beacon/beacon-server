@@ -887,16 +887,19 @@ func (w *Worker) handlePacket(ctx context.Context, iata, pubkeyHex string, raw [
 					resolvedSource = &hop
 				}
 			}
-		} else if len(sourceHashByte) == 1 {
-			if r, err := w.db.ResolveEndpointHashes(ctx, iata, [][]byte{sourceHashByte}); err == nil {
-				hop := api.BuildResolvedPath([][]byte{sourceHashByte}, r)[0]
-				resolvedSource = &hop
+		} else if len(destHashByte) == 1 {
+			// Anonymous requests have only a destination. Resolve both positions in order
+			// for other short endpoints, even when their prefixes are identical.
+			endpoints := [][]byte{sourceHashByte, destHashByte}
+			if len(sourceHashByte) == 0 {
+				endpoints = endpoints[1:]
 			}
-		}
-		if len(destHashByte) == 1 {
-			if r, err := w.db.ResolveEndpointHashes(ctx, iata, [][]byte{destHashByte}); err == nil {
-				hop := api.BuildResolvedPath([][]byte{destHashByte}, r)[0]
-				resolvedDestination = &hop
+			if r, err := w.db.ResolveEndpointHashes(ctx, iata, endpoints); err == nil {
+				hops := api.BuildResolvedPath(endpoints, r)
+				if len(hops) == 2 {
+					resolvedSource = &hops[0]
+				}
+				resolvedDestination = &hops[len(hops)-1]
 			}
 		}
 		evt := packetObservationEvent{}

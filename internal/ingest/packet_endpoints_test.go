@@ -32,8 +32,10 @@ func (s *endpointCaptureDB) GetNodesByIDs(context.Context, []uuid.UUID) (map[uui
 	return map[uuid.UUID]*api.ResolvedNode{s.node.ID: &s.node}, nil
 }
 func (s *endpointCaptureDB) ResolveEndpointHashes(_ context.Context, _ string, hashes [][]byte) (map[string][]api.ResolvedPathEntry, error) {
-	if len(hashes) == 1 && hashes[0][0] == 0xaa {
-		return map[string][]api.ResolvedPathEntry{"aa": {{NodeID: s.node.ID, Name: s.node.Name, PublicKey: []byte{0xaa}}}}, nil
+	for _, hash := range hashes {
+		if hash[0] == 0xaa {
+			return map[string][]api.ResolvedPathEntry{"aa": {{NodeID: s.node.ID, Name: s.node.Name, PublicKey: []byte{0xaa}}}}, nil
+		}
 	}
 	return nil, nil
 }
@@ -45,7 +47,7 @@ func (s *endpointCaptureDB) InsertObservation(context.Context, InsertObservation
 // Stored rows resolve endpoints at read time, but live events still carry them.
 func TestHandlePacketBroadcastsEndpoints(t *testing.T) {
 	name := "Companion"
-	for _, kind := range []string{"advert", "direct message"} {
+	for _, kind := range []string{"advert", "direct message", "same prefix", "anonymous"} {
 		t.Run(kind, func(t *testing.T) {
 			w, base := newTestWorker()
 			db := &endpointCaptureDB{stubDB: base, node: api.ResolvedNode{ID: uuid.New(), Name: &name, PublicKey: "aa"}}
@@ -59,13 +61,24 @@ func TestHandlePacketBroadcastsEndpoints(t *testing.T) {
 			waitForSummarySubscriber(t, ctx, w.hub, client)
 
 			packet := buildAdvertPacket(t, false)
-			wantSource := api.ResolveExactNode(&db.node)
+			source := api.ResolveExactNode(&db.node)
+			wantSource := &source
 			var wantDestination *api.ResolvedHop
-			if kind == "direct message" {
-				packet = &meshcore.Packet{Header: meshcore.MakeHeader(meshcore.RouteTypeFlood, meshcore.PayloadTypeTxtMsg, 0), Payload: append([]byte{0xbb, 0xaa, 0, 0}, make([]byte, 16)...)}
-				wantSource = api.BuildResolvedPath([][]byte{{0xaa}}, map[string][]api.ResolvedPathEntry{"aa": {{NodeID: db.node.ID, Name: &name, PublicKey: []byte{0xaa}}}})[0]
+			switch kind {
+			case "anonymous":
+				packet = &meshcore.Packet{Header: meshcore.MakeHeader(meshcore.RouteTypeFlood, meshcore.PayloadTypeAnonReq, 0), Payload: append([]byte{0xbb}, make([]byte, 50)...)}
+				wantSource = nil
 				d := api.BuildResolvedPath([][]byte{{0xbb}}, nil)[0]
 				wantDestination = &d
+			case "direct message", "same prefix":
+				packet = endpointTestPacket()
+				wantSource = &api.BuildResolvedPath([][]byte{{0xaa}}, map[string][]api.ResolvedPathEntry{"aa": {{NodeID: db.node.ID, Name: &name, PublicKey: []byte{0xaa}}}})[0]
+				d := api.BuildResolvedPath([][]byte{{0xbb}}, nil)[0]
+				wantDestination = &d
+				if kind == "same prefix" {
+					packet.Payload[0] = 0xaa
+					wantDestination = wantSource
+				}
 			}
 			w.handlePacket(ctx, "YYZ", "0102", packetEnvelope(t, packet))
 			if db.observed != 1 {
@@ -86,7 +99,7 @@ func TestHandlePacketBroadcastsEndpoints(t *testing.T) {
 					if err := json.Unmarshal(event.Payload, &got); err != nil {
 						t.Fatal(err)
 					}
-					if !reflect.DeepEqual(got.Observation.ResolvedSource, &wantSource) || !reflect.DeepEqual(got.Observation.ResolvedDestination, wantDestination) {
+					if !reflect.DeepEqual(got.Observation.ResolvedSource, wantSource) || !reflect.DeepEqual(got.Observation.ResolvedDestination, wantDestination) {
 						t.Fatalf("live endpoints: got %+v / %+v", got.Observation.ResolvedSource, got.Observation.ResolvedDestination)
 					}
 					return
