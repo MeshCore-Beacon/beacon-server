@@ -222,6 +222,7 @@ func (s *Store) ReplaceForeignClaim(ctx context.Context, c polling.Claim, observ
 		n, err := q.UpsertForeignClaim(ctx, sqlc.UpsertForeignClaimParams{
 			ObserverPublicKey: c.Observer, ObserverID: observerID, Client: clipText(c.Client, 128),
 			PollHost: clipText(c.PollHost, 255), Signed: c.Signed,
+			MaxSlots: claimMaxSlots(c), PollInterval: claimPollInterval(c),
 			ClaimedAt: ts(c.Timestamp), ReceivedAt: ts(receivedAt),
 			PreviousReceivedBy: ts(receivedAt.Add(-polling.ClaimMinInterval)),
 		})
@@ -1152,6 +1153,9 @@ func (s *Store) foreignPoller(ctx context.Context, key []byte, out *api.NodePoll
 	}
 	cl := rows[0]
 	slots := api.NodePollerSlots{Max: polling.MaxRequestSlots}
+	if cl.MaxSlots != nil {
+		slots.Max = int(*cl.MaxSlots)
+	}
 	for _, r := range rows {
 		if r.TargetPublicKey == nil {
 			continue
@@ -1179,6 +1183,7 @@ func (s *Store) foreignPoller(ctx context.Context, key []byte, out *api.NodePoll
 	out.Claim = &api.NodePollerClaim{
 		ReceivedAt: cl.ReceivedAt.Time.UnixMilli(), Live: cl.ReceivedAt.Time.After(now.Add(-polling.ClaimTTL)),
 		Signed: cl.Signed, Foreign: true, Slots: slots,
+		PollIntervalMinutes: ptrConv(cl.PollInterval, func(v int32) int { return int(v) }),
 	}
 	if cl.PollHost != "" {
 		h := cl.PollHost
