@@ -4,15 +4,18 @@
 package db
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	sqlc "github.com/MeshCore-Beacon/beacon-server/db/sqlc"
 	"github.com/MeshCore-Beacon/beacon-server/internal/api"
 	"github.com/MeshCore-Beacon/beacon-server/internal/ingest"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -137,65 +140,49 @@ func (s *Store) resolveTraceRoute(ctx context.Context, payload *tracePayload, ia
 	if payload == nil || len(payload.PathHashes) == 0 {
 		return nil
 	}
-	hashSize := int(1 << (payload.Flags & 0x03))
-	hashes := make([][]byte, 0, len(payload.PathHashes))
-	for _, h := range payload.PathHashes {
+	// Retain raw positions, including undecodable hops, so signal samples stay aligned.
+	hashes := make([][]byte, len(payload.PathHashes))
+	valid := make([][]byte, 0, len(hashes))
+	for i, h := range payload.PathHashes {
 		b, err := hex.DecodeString(h)
-		if err == nil {
-			hashes = append(hashes, b)
+		if err != nil || len(b) == 0 || len(b) > 4 || (len(valid) > 0 && len(b) != len(valid[0])) {
+			continue
 		}
+		hashes[i] = b
+		valid = append(valid, b)
 	}
-	confidenceRank := map[string]int{"none": 0, "ambiguous": 1, "high": 2}
-	type hopResult struct {
-		confidence string
-		entries    []api.ResolvedPathEntry
-	}
-	merged := make([]hopResult, len(hashes))
-	for i := range merged {
-		merged[i] = hopResult{confidence: "none"}
-	}
+
+	// Confidence belongs to the union of reporting regions. The same node
+	// heard in multiple regions is still one candidate for its prefix.
+	merged := make(map[string][]api.ResolvedPathEntry)
+	seen := make(map[uuid.UUID]bool)
 	for _, iata := range iatas {
-		resolved, err := s.ResolvePathHashes(ctx, iata, hashes)
+		resolved, err := s.ResolvePathHashes(ctx, iata, valid)
 		if err != nil {
 			continue
 		}
-		for i, hash := range hashes {
-			key := hex.EncodeToString(hash[:hashSize])
-			entries := resolved[key]
-			var confidence string
-			switch len(entries) {
-			case 0:
-				confidence = "none"
-			case 1:
-				confidence = "high"
-			default:
-				confidence = "ambiguous"
-			}
-			if confidenceRank[confidence] > confidenceRank[merged[i].confidence] {
-				merged[i] = hopResult{confidence: confidence, entries: entries}
+		if len(iatas) == 1 {
+			merged = resolved
+			break
+		}
+		for key, entries := range resolved {
+			for _, entry := range entries {
+				if !seen[entry.NodeID] {
+					seen[entry.NodeID] = true
+					merged[key] = append(merged[key], entry)
+				}
 			}
 		}
 	}
-	route := make([]api.ResolvedHop, 0, len(hashes))
-	for i, hr := range merged {
-		hop := api.ResolvedHop{
-			Confidence: hr.confidence,
-			Nodes:      make([]api.ResolvedNode, 0, len(hr.entries)),
+	if len(iatas) > 1 {
+		for _, entries := range merged {
+			slices.SortFunc(entries, func(a, b api.ResolvedPathEntry) int { return bytes.Compare(a.NodeID[:], b.NodeID[:]) })
 		}
-		if i < len(payload.SNRValues) {
-			snr := payload.SNRValues[i]
-			hop.SNR = &snr
-		}
-		for _, e := range hr.entries {
-			hop.Nodes = append(hop.Nodes, api.ResolvedNode{
-				ID:        e.NodeID,
-				Name:      e.Name,
-				Latitude:  e.Latitude,
-				Longitude: e.Longitude,
-				PublicKey: hex.EncodeToString(e.PublicKey),
-			})
-		}
-		route = append(route, hop)
+	}
+	route := api.BuildResolvedPath(hashes, merged)
+	for i := range min(len(route), len(payload.SNRValues)) {
+		snr := payload.SNRValues[i]
+		route[i].SNR = &snr
 	}
 	return route
 }
