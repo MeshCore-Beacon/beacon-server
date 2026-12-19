@@ -67,7 +67,7 @@ INSERT INTO packet_observations (id,packet_hash,observer_id,iata,heard_at,path_l
 SELECT i,decode(lpad(to_hex(i),64,'0'),'hex'),md5(i::text)::uuid,'YVR','2026-01-01 00:00:00+00'::timestamptz+interval '2 seconds',1,1,1
 FROM generate_series(1,100) i WHERE i<>99;
 -- The first packet was heard in YYJ before YVR. A repeat YYJ observation must
--- not trigger another region lookup or change equal-confidence precedence.
+-- not trigger another region lookup or outweigh the conflicting YVR identity.
 INSERT INTO packet_observations (id,packet_hash,observer_id,iata,heard_at,path_length_byte,hash_size,hop_count) VALUES
  (101,decode(lpad('1',64,'0'),'hex'),md5('101')::uuid,'YYJ','2026-01-01 00:00:00+00'::timestamptz,1,1,1),
  (102,decode(lpad('1',64,'0'),'hex'),md5('102')::uuid,'YYJ','2026-01-01 00:00:00+00'::timestamptz+interval '3 seconds',1,1,1);
@@ -107,12 +107,22 @@ ANALYZE packets; ANALYZE packet_observations; ANALYZE nodes; ANALYZE node_short_
 			}
 			continue
 		}
-		want := "YVR relay"
-		if number == 1 {
-			want = "YYJ relay"
+		if len(p.ResolvedRoute) != 1 {
+			t.Fatalf("wrong hop count at %d: %d", number, len(p.ResolvedRoute))
 		}
-		if len(p.ResolvedRoute) != 1 || p.ResolvedRoute[0].Confidence != "high" || len(p.ResolvedRoute[0].Nodes) != 1 || p.ResolvedRoute[0].Nodes[0].Name == nil || *p.ResolvedRoute[0].Nodes[0].Name != want {
-			t.Fatalf("wrong region precedence/resolution at %d", number)
+		hop := p.ResolvedRoute[0]
+		want, confidence := []string{"YVR relay"}, "high"
+		if number == 1 {
+			// Both regions match aa. Neither identity wins by timing or frequency.
+			want, confidence = []string{"YVR relay", "YYJ relay"}, "ambiguous"
+		}
+		if hop.Confidence != confidence || len(hop.Nodes) != len(want) {
+			t.Fatalf("wrong confidence or candidate count at %d: %+v", number, hop)
+		}
+		for j, name := range want {
+			if hop.Nodes[j].Name == nil || *hop.Nodes[j].Name != name {
+				t.Fatalf("wrong candidate %d at %d: want %s", j, number, name)
+			}
 		}
 		if p.ResolvedRoute[0].SNR == nil || *p.ResolvedRoute[0].SNR != 12.5 {
 			t.Fatal("resolved SNR changed")
