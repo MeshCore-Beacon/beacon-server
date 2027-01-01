@@ -73,21 +73,20 @@ func TestAlertsPushServer(t *testing.T) {
 	if err != nil || r.PushServer != "https://push.mcbeacon.net" || !r.OfficialServer || r.PushID != "inst_abc" || r.PushSecret != "s" {
 		t.Fatalf("default: %+v %v", r, err)
 	}
-	for in, want := range map[string]string{
-		"https://push.mcbeacon.net/":            OfficialPushServer,
-		"https://push.meshcorebeacon.ca":        OfficialPushServer,
-		" https://PUSH.MeshCoreBeacon.ca:443/ ": OfficialPushServer,
-		"https://push.meshcorebeacon.ca:8443":   "https://push.meshcorebeacon.ca:8443",
-		"https://push.example.org:8443":         "https://push.example.org:8443",
+	for _, tc := range []struct {
+		configured, want string
+		official         bool
+	}{
+		{"https://push.mcbeacon.net/", OfficialPushServer, true},
+		{"https://push.meshcorebeacon.ca", "https://push.meshcorebeacon.ca", true},
+		{" https://PUSH.MeshCoreBeacon.ca:443/ ", "https://push.meshcorebeacon.ca:443", true},
+		{"https://push.meshcorebeacon.ca:8443", "https://push.meshcorebeacon.ca:8443", false},
+		{"https://push.example.org:8443", "https://push.example.org:8443", false},
 	} {
-		r, err := AlertsConfig{Push: AlertsPushConfig{Enabled: true, ID: "inst_abc", Server: in}}.ResolveWithSecret("local", "s")
-		if err != nil || r.PushServer != want || r.OfficialServer != (want == OfficialPushServer) {
-			t.Errorf("%s: %+v %v", in, r, err)
+		r, err := AlertsConfig{Push: AlertsPushConfig{Enabled: true, ID: "inst_abc", Server: tc.configured}}.ResolveWithSecret("local", "s")
+		if err != nil || r.PushServer != tc.want || r.OfficialServer != tc.official {
+			t.Errorf("%s: %+v %v", tc.configured, r, err)
 		}
-	}
-	r, _ = AlertsConfig{Push: AlertsPushConfig{Enabled: true, ID: "inst_abc", Server: "https://push.example.org"}}.ResolveWithSecret("local", "s")
-	if r.OfficialServer {
-		t.Error("another server read as the official one")
 	}
 	for _, bad := range []string{"http://push.mcbeacon.net", "https://push.meshcorebeacon.ca/path", "https://push.example.org/v1", "https://u:p@push.example.org", "https://push.example.org?x=1",
 		"https://push.example.org#f", "push.example.org", "https://"} {

@@ -104,7 +104,10 @@ func (a AlertsConfig) resolve(accountsMode, secret string, needSecret bool) (Res
 			return ResolvedAlerts{}, fmt.Errorf("BEACON_PUSH_SECRET is not a Push secret: copy it again from %s", register)
 		}
 	}
-	r.Push, r.PushServer, r.PushID, r.PushSecret, r.OfficialServer = true, server, id, secret, server == OfficialPushServer
+	r.Push, r.PushServer, r.PushID, r.PushSecret = true, server, id, secret
+	// Both names reach the official relay. Keep the configured origin for delivery and /info.
+	origin := strings.TrimSuffix(server, ":443")
+	r.OfficialServer = origin == OfficialPushServer || origin == "https://push.meshcorebeacon.ca"
 	return r, nil
 }
 
@@ -122,11 +125,5 @@ func pushServer(s string) (string, error) {
 		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
 		return "", fmt.Errorf("alerts.push.server must be an https address with no path, query or credentials, such as %s", OfficialPushServer)
 	}
-	// Older example files pinned the official relay by name.
-	origin := "https://" + strings.ToLower(u.Host)
-	switch strings.TrimSuffix(origin, ":443") {
-	case "https://push.meshcorebeacon.ca", OfficialPushServer:
-		return OfficialPushServer, nil
-	}
-	return origin, nil
+	return "https://" + strings.ToLower(u.Host), nil
 }
