@@ -193,8 +193,8 @@ func TestAlertFeatures(t *testing.T) {
 	}{
 		{Options{}, []string{`"alerts":false`, `"alertChannels":{"email":false,"push":false}`}, []string{`"push":{`}},
 		{Options{AlertEmail: true}, []string{`"alerts":true`, `"alertChannels":{"email":true,"push":false}`}, []string{`"push":{`}},
-		{Options{AlertPush: true, PushServer: "https://push.meshcorebeacon.ca", PushID: "inst_abc"},
-			[]string{`"alerts":true`, `"alertChannels":{"email":false,"push":true}`, `"push":{"server":"https://push.meshcorebeacon.ca","pushId":"inst_abc"}`}, nil},
+		{Options{AlertPush: true, PushServer: "https://push.mcbeacon.net", PushID: "inst_abc"},
+			[]string{`"alerts":true`, `"alertChannels":{"email":false,"push":true}`, `"push":{"server":"https://push.mcbeacon.net","pushId":"inst_abc"}`}, nil},
 	} {
 		h := New(nil, nil, nil, tc.opts)
 		w := httptest.NewRecorder()
@@ -220,7 +220,7 @@ func TestPushDomainCheckRoute(t *testing.T) {
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("push off: %d", w.Code)
 	}
-	on := New(nil, nil, nil, Options{AlertPush: true, PushServer: "https://push.meshcorebeacon.ca", PushID: "inst_abc", PushSecret: "s"})
+	on := New(nil, nil, nil, Options{AlertPush: true, PushServer: "https://push.mcbeacon.net", PushID: "inst_abc", PushSecret: "s"})
 	limited := 0
 	for i := 0; i < 40; i++ {
 		w := httptest.NewRecorder()

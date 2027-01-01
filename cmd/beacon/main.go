@@ -57,7 +57,7 @@ import (
 var version = "dev"
 
 //	@title			MeshCore Beacon API
-//	@version		2.3.5
+//	@version		2.3.6
 //	@description	MeshCore network observation backend. Ingests LoRa packets from MQTT brokers, stores in PostgreSQL, and streams live events via WebSocket.
 //	@description	REST requests share a configurable per-client rate limit (default 600/minute and a 600-request one-second burst cap). Exceeded limits return HTTP 429 with error.code=rate_limited and a Retry-After header in seconds. CORS preflights and WebSocket upgrades do not consume this API budget.
 //	@description	WebSocket upgrade attempts at /ws have a configurable per-client limit (default 10/minute, including failed handshakes). Rate exhaustion returns HTTP 429 with Retry-After before upgrade. An accepted socket exceeding the concurrent cap closes with code 1013 before hello; established connections remain open.
@@ -897,7 +897,7 @@ func main() {
 
 // Shutdown budgets after the HTTP shutdown (30 s) and the ingest drain: the background jobs, which stop on their
 // cancelled context, and the last presence flushes (Run's final flush is bounded at 10 s inside it). Docker's
-// stop_grace_period must cover the sum; see docs/operations.md.
+// stop_grace_period must cover the sum. See https://mcbeacon.net/reference/server/running/#stopping-the-server
 const (
 	backgroundStopWait = 15 * time.Second
 	presenceStopWait   = 15 * time.Second

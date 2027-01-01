@@ -25,9 +25,7 @@ in PostgreSQL, and streams live events to WebSocket clients.
 - Seeds regions, IATA display names, and channel keys from a YAML config file on
   startup
 
-This repo is the code. Deploying, configuring and operating Beacon is documented in
-[beacon-docs](https://github.com/MeshCore-Beacon/beacon-docs); see
-[Documentation](#documentation) below.
+See [mcbeacon.net](https://mcbeacon.net/) for installation, configuration and operations.
 
 ## Stack
 
@@ -58,9 +56,9 @@ go run ./cmd/beacon
 ```
 
 Fill in `POSTGRES_DSN` and your MQTT broker credentials in `.env`. Every variable is described
-in [Configuration](https://github.com/MeshCore-Beacon/beacon-docs/blob/main/docs/configuration.md),
-and the fully annotated `config.yaml` lives in beacon-docs as well; the copy here is a working
-starter. Migrations run on startup. The API listens on `LISTEN_ADDR` (default `:8080`) and
+in [Environment variables](https://mcbeacon.net/reference/server/environment/).
+The [annotated config.yaml](https://mcbeacon.net/reference/server/example-files/#configyaml) lists all defaults.
+The copy here is a working starter. Migrations run on startup. The API listens on `LISTEN_ADDR` (default `:8080`) and
 Swagger is at `http://localhost:8080/swagger/index.html`.
 
 ### MeshMapper authentication
@@ -108,7 +106,7 @@ remain MeshMapper Server work, tracked in
 [MeshMapper_Server#431](https://github.com/MeshMapper/MeshMapper_Server/issues/431).
 
 To run the web frontend against it, see
-[Running the full stack locally](https://github.com/MeshCore-Beacon/beacon-docs/blob/main/CONTRIBUTING.md#running-the-full-stack-locally).
+[Running the full stack locally](https://mcbeacon.net/project/contributing/#running-the-full-stack-locally).
 
 The published image is `ghcr.io/meshcore-beacon/beacon-server`. `latest` tracks stable
 releases, `dev` follows the development branch, and each release is also tagged `X.Y.Z` and
@@ -127,17 +125,15 @@ GRP_TXT packets whose channel key is not known yet are stored hash-only. After a
 
 ## Documentation
 
-In [beacon-docs](https://github.com/MeshCore-Beacon/beacon-docs):
-
-- [Deploy with Docker](https://github.com/MeshCore-Beacon/beacon-docs#deploy-the-all-in-one-stack)
-- [Getting packets in](https://github.com/MeshCore-Beacon/beacon-docs/blob/main/docs/getting-packets-in.md): brokers, the subscriber account, topics
-- [Configuration](https://github.com/MeshCore-Beacon/beacon-docs/blob/main/docs/configuration.md): environment variables and `config.yaml`
-- [API contract](https://github.com/MeshCore-Beacon/beacon-docs/blob/main/docs/api-contract.md): REST, WebSocket, admin endpoints
-- [Reverse proxy and rate limits](https://github.com/MeshCore-Beacon/beacon-docs/blob/main/docs/reverse-proxy.md)
-- [Upgrading](https://github.com/MeshCore-Beacon/beacon-docs/blob/main/docs/upgrading.md)
-- [Operations](https://github.com/MeshCore-Beacon/beacon-docs/blob/main/docs/operations.md), [backup and export](https://github.com/MeshCore-Beacon/beacon-docs/blob/main/docs/backup-export.md) and [CPU profiling](https://github.com/MeshCore-Beacon/beacon-docs/blob/main/docs/profiling.md)
-- [High level design](https://github.com/MeshCore-Beacon/beacon-docs/blob/main/docs/high-level-design.md)
-- [Releases and versioning](https://github.com/MeshCore-Beacon/beacon-docs/blob/main/docs/releases.md)
+- [Deploy with Docker](https://mcbeacon.net/admin/install/one-server/)
+- [Getting packets in](https://mcbeacon.net/admin/install/broker/): brokers, the subscriber account, topics
+- [Configuration](https://mcbeacon.net/admin/setup/settings/): environment variables and `config.yaml`
+- [API contract](https://mcbeacon.net/reference/api-contract/): REST, WebSocket, admin endpoints
+- [Reverse proxy and rate limits](https://mcbeacon.net/reference/server/proxy/)
+- [Upgrading](https://mcbeacon.net/admin/maintain/update/)
+- [Operations](https://mcbeacon.net/admin/maintain/health/), [backup and export](https://mcbeacon.net/admin/maintain/backup/) and [CPU profiling](https://mcbeacon.net/reference/large/profiling/)
+- [High level design](https://mcbeacon.net/reference/high-level-design/)
+- [Releases and versioning](https://mcbeacon.net/reference/releases/)
 
 In this repo: [Historical stats](docs/historical-stats.md) explains the hourly rollups behind
 the stats endpoints, for anyone changing them. `docs/swagger.yaml` is the generated OpenAPI
@@ -147,7 +143,7 @@ description.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) covers code style, tests, and database and API changes.
 Branches, commits and the release flow are shared across the Beacon repos and live in
-[beacon-docs/CONTRIBUTING.md](https://github.com/MeshCore-Beacon/beacon-docs/blob/main/CONTRIBUTING.md).
+[the shared contributor guide](https://mcbeacon.net/project/contributing/).
 Please read the [Code of Conduct](CODE_OF_CONDUCT.md). Security reports go through
 [SECURITY.md](SECURITY.md).
 

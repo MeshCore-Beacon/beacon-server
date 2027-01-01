@@ -13,7 +13,7 @@ import (
 )
 
 // OfficialPushServer is the push server the Beacon app receives notifications through.
-const OfficialPushServer = "https://push.meshcorebeacon.ca"
+const OfficialPushServer = "https://push.mcbeacon.net"
 
 // AlertsConfig picks the channels alerts go out by. Both are off by default.
 type AlertsConfig struct {
@@ -104,7 +104,10 @@ func (a AlertsConfig) resolve(accountsMode, secret string, needSecret bool) (Res
 			return ResolvedAlerts{}, fmt.Errorf("BEACON_PUSH_SECRET is not a Push secret: copy it again from %s", register)
 		}
 	}
-	r.Push, r.PushServer, r.PushID, r.PushSecret, r.OfficialServer = true, server, id, secret, server == OfficialPushServer
+	r.Push, r.PushServer, r.PushID, r.PushSecret = true, server, id, secret
+	// Both names reach the official relay. Keep the configured origin for delivery and /info.
+	origin := strings.TrimSuffix(server, ":443")
+	r.OfficialServer = origin == OfficialPushServer || origin == "https://push.meshcorebeacon.ca"
 	return r, nil
 }
 

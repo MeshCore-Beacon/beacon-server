@@ -10,7 +10,7 @@ before opening a PR.
 
 Branches, the pull request flow, commit message format and the release process are the same
 for every Beacon repo and live in
-[beacon-docs/CONTRIBUTING.md](https://github.com/MeshCore-Beacon/beacon-docs/blob/main/CONTRIBUTING.md).
+[the shared contributor guide](https://mcbeacon.net/project/contributing/).
 In short: open or comment on an issue first, branch from `dev`, keep each PR to one change,
 write conventional commit messages, and open the PR against `dev`. Running beacon-web against
 a local server is described there too.
@@ -65,7 +65,7 @@ BEACON_BACKUP_TEST_POSTGRES=1 BEACON_BACKUP_TEST_BINARY="$PWD/beacon-backup" \
 
 The test creates, migrates, restores and drops two randomly named databases. The export
 format and operator usage are documented in
-[Backup and export](https://github.com/MeshCore-Beacon/beacon-docs/blob/main/docs/backup-export.md).
+[Backup and export](https://mcbeacon.net/admin/maintain/backup/).
 
 ---
 
@@ -259,7 +259,7 @@ Key patterns to understand before contributing:
 ## Releases
 
 The flow is in
-[Releases and versioning](https://github.com/MeshCore-Beacon/beacon-docs/blob/main/docs/releases.md#cutting-a-release).
+[Releases and versioning](https://mcbeacon.net/reference/releases/#cutting-a-release).
 The server-specific step is bumping `@version` in `cmd/beacon/main.go` and regenerating Swagger:
 
 ```bash
