@@ -1,6 +1,6 @@
 # Beacon configuration file: local development starter. Copy to config.yaml and adjust.
 # The fully annotated reference, with every key and its default, is
-# https://github.com/MeshCore-Beacon/beacon-docs/blob/main/app_config/config.yaml.example
+# https://mcbeacon.net/reference/server/example-files/#configyaml
 # Durations are Go strings (30s, 1h, 168h); negative values prevent startup
 # (observers.delete_after excepted, where nonpositive disables it).
 
@@ -536,10 +536,8 @@ alerts:
   push:
     # Send alerts as push notifications to the Beacon app.
     enabled: false
-    # Your Push ID, from registering this server at https://push.meshcorebeacon.ca/register.
+    # Your Push ID, from registering this server at https://push.mcbeacon.net/register.
     # The matching Push secret goes in BEACON_PUSH_SECRET in .env, never here.
     id: ""
-    # The push server. You must use the official MeshCore Beacon push server:
-    # the Beacon app only receives notifications sent through it. Only change
-    # this if the project announces a new address.
-    server: https://push.meshcorebeacon.ca
+    # Leave this unset to follow the official relay when its address changes.
+    # server: https://push.mcbeacon.net

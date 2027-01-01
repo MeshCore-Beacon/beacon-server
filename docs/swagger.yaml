@@ -1081,7 +1081,7 @@ definitions:
         example: inst_7f3k2m9qxa
         type: string
       server:
-        example: https://push.meshcorebeacon.ca
+        example: https://push.mcbeacon.net
         type: string
     type: object
   github_com_MeshCore-Beacon_beacon-server_internal_api.KnownRoute:

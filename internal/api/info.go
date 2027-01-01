@@ -93,7 +93,7 @@ type InfoAlertChannels struct {
 
 // InfoPush is where the app registers for this server's push notifications.
 type InfoPush struct {
-	Server string `json:"server" example:"https://push.meshcorebeacon.ca"`
+	Server string `json:"server" example:"https://push.mcbeacon.net"`
 	PushID string `json:"pushId" example:"inst_7f3k2m9qxa"`
 }
 

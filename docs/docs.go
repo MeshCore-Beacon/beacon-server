@@ -9621,7 +9621,7 @@ const docTemplate = `{
                 },
                 "server": {
                     "type": "string",
-                    "example": "https://push.meshcorebeacon.ca"
+                    "example": "https://push.mcbeacon.net"
                 }
             }
         },

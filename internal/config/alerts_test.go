@@ -42,7 +42,7 @@ func TestAlertsChannelsNeedAccounts(t *testing.T) {
 
 func TestAlertsPushNeedsIDAndSecret(t *testing.T) {
 	_, err := AlertsConfig{Push: AlertsPushConfig{Enabled: true}}.ResolveWithSecret("local", "secret")
-	if err == nil || !strings.Contains(err.Error(), "alerts.push.id") || !strings.Contains(err.Error(), "https://push.meshcorebeacon.ca/register") {
+	if err == nil || !strings.Contains(err.Error(), "alerts.push.id") || !strings.Contains(err.Error(), "https://push.mcbeacon.net/register") {
 		t.Fatalf("no id: %v", err)
 	}
 	_, err = AlertsConfig{Push: AlertsPushConfig{Enabled: true, ID: "inst_abc", Server: "https://push.example.org"}}.ResolveWithSecret("local", "")
@@ -70,12 +70,18 @@ func TestAlertsPushNeedsIDAndSecret(t *testing.T) {
 
 func TestAlertsPushServer(t *testing.T) {
 	r, err := AlertsConfig{Push: AlertsPushConfig{Enabled: true, ID: "inst_abc"}}.ResolveWithSecret("local", "s")
-	if err != nil || r.PushServer != "https://push.meshcorebeacon.ca" || !r.OfficialServer || r.PushID != "inst_abc" || r.PushSecret != "s" {
+	if err != nil || r.PushServer != "https://push.mcbeacon.net" || !r.OfficialServer || r.PushID != "inst_abc" || r.PushSecret != "s" {
 		t.Fatalf("default: %+v %v", r, err)
 	}
-	for in, want := range map[string]string{"https://push.meshcorebeacon.ca/": "https://push.meshcorebeacon.ca", "https://push.example.org:8443": "https://push.example.org:8443"} {
+	for in, want := range map[string]string{
+		"https://push.mcbeacon.net/":            OfficialPushServer,
+		"https://push.meshcorebeacon.ca":        OfficialPushServer,
+		" https://PUSH.MeshCoreBeacon.ca:443/ ": OfficialPushServer,
+		"https://push.meshcorebeacon.ca:8443":   "https://push.meshcorebeacon.ca:8443",
+		"https://push.example.org:8443":         "https://push.example.org:8443",
+	} {
 		r, err := AlertsConfig{Push: AlertsPushConfig{Enabled: true, ID: "inst_abc", Server: in}}.ResolveWithSecret("local", "s")
-		if err != nil || r.PushServer != want {
+		if err != nil || r.PushServer != want || r.OfficialServer != (want == OfficialPushServer) {
 			t.Errorf("%s: %+v %v", in, r, err)
 		}
 	}
@@ -83,7 +89,7 @@ func TestAlertsPushServer(t *testing.T) {
 	if r.OfficialServer {
 		t.Error("another server read as the official one")
 	}
-	for _, bad := range []string{"http://push.meshcorebeacon.ca", "https://push.example.org/v1", "https://u:p@push.example.org", "https://push.example.org?x=1",
+	for _, bad := range []string{"http://push.mcbeacon.net", "https://push.meshcorebeacon.ca/path", "https://push.example.org/v1", "https://u:p@push.example.org", "https://push.example.org?x=1",
 		"https://push.example.org#f", "push.example.org", "https://"} {
 		if _, err := (AlertsConfig{Push: AlertsPushConfig{Enabled: true, ID: "inst_abc", Server: bad}}).ResolveWithSecret("local", "s"); err == nil ||
 			!strings.Contains(err.Error(), "alerts.push.server") {

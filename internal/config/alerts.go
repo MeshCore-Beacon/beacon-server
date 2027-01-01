@@ -13,7 +13,7 @@ import (
 )
 
 // OfficialPushServer is the push server the Beacon app receives notifications through.
-const OfficialPushServer = "https://push.meshcorebeacon.ca"
+const OfficialPushServer = "https://push.mcbeacon.net"
 
 // AlertsConfig picks the channels alerts go out by. Both are off by default.
 type AlertsConfig struct {
@@ -122,5 +122,11 @@ func pushServer(s string) (string, error) {
 		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
 		return "", fmt.Errorf("alerts.push.server must be an https address with no path, query or credentials, such as %s", OfficialPushServer)
 	}
-	return "https://" + strings.ToLower(u.Host), nil
+	// Older example files pinned the official relay by name.
+	origin := "https://" + strings.ToLower(u.Host)
+	switch strings.TrimSuffix(origin, ":443") {
+	case "https://push.meshcorebeacon.ca", OfficialPushServer:
+		return OfficialPushServer, nil
+	}
+	return origin, nil
 }

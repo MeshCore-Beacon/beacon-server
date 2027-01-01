@@ -54,14 +54,14 @@ func TestAlertSenderPushLogsTheNoticeAndNeverTheSecret(t *testing.T) {
 		t.Fatal("push sender not built")
 	}
 	out := buf.String()
-	if strings.Count(out, "push server (push.meshcorebeacon.ca)") != 1 || strings.Contains(out, "not the official") || strings.Contains(out, "topsecret") ||
+	if strings.Count(out, "push server (push.mcbeacon.net)") != 1 || strings.Contains(out, "not the official") || strings.Contains(out, "topsecret") ||
 		strings.Contains(out, "reports") || !strings.Contains(out, "never readable by the push server") {
 		t.Fatalf("%s", out)
 	}
 	buf.Reset()
 	ra.PushServer, ra.OfficialServer = "https://push.example.org", false
 	newAlertSender(ra, true, nil, nil, pu)
-	if !strings.Contains(buf.String(), "push server (push.example.org)") || strings.Contains(buf.String(), "meshcorebeacon.ca") ||
+	if !strings.Contains(buf.String(), "push server (push.example.org)") || strings.Contains(buf.String(), "mcbeacon.net") ||
 		!strings.Contains(buf.String(), "WARNING") || !strings.Contains(buf.String(), "official Beacon app will not receive") || strings.Contains(buf.String(), "topsecret") {
 		t.Fatalf("%s", buf.String())
 	}

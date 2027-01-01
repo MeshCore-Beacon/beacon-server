@@ -897,7 +897,7 @@ func main() {
 
 // Shutdown budgets after the HTTP shutdown (30 s) and the ingest drain: the background jobs, which stop on their
 // cancelled context, and the last presence flushes (Run's final flush is bounded at 10 s inside it). Docker's
-// stop_grace_period must cover the sum; see docs/operations.md.
+// stop_grace_period must cover the sum. See https://mcbeacon.net/reference/server/running/#stopping-the-server
 const (
 	backgroundStopWait = 15 * time.Second
 	presenceStopWait   = 15 * time.Second
