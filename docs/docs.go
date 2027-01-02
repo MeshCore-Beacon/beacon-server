@@ -4971,6 +4971,12 @@ const docTemplate = `{
                         "description": "Filter by region slug, expands to member IATAs",
                         "name": "region",
                         "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Include each node's name (true/false); omit for none",
+                        "name": "names",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -10164,6 +10170,10 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "nodeId": {
+                    "type": "string"
+                },
+                "nodeName": {
+                    "description": "only when names were asked for",
                     "type": "string"
                 },
                 "sampledAt": {

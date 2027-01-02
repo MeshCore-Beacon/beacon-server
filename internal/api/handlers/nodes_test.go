@@ -749,6 +749,35 @@ func TestListLatestNodeReadings_Shape(t *testing.T) {
 	}
 }
 
+func TestListLatestNodeReadings_NamesAreOptIn(t *testing.T) {
+	named, unnamed, name := uuid.New(), uuid.New(), "Hill"
+	stored := []api.NodeLatestReading{{NodeID: named}, {NodeID: unnamed}}
+	sr := stubReader{
+		listLatestNodeReadings: func(context.Context, []string, time.Time) ([]api.NodeLatestReading, error) { return stored, nil },
+		getNodesByIDs: func(context.Context, []uuid.UUID) (map[uuid.UUID]*api.ResolvedNode, error) {
+			return map[uuid.UUID]*api.ResolvedNode{named: {Name: &name}}, nil
+		},
+	}
+	for query, want := range map[string]int{"": 0, "?names=false": 0, "?names=true": 1} {
+		w := latestGet(t, sr, true, "/nodes/telemetry/latest"+query)
+		if got := strings.Count(w.Body.String(), `"nodeName":"Hill"`); w.Code != http.StatusOK || got != want {
+			t.Errorf("%q: %d %s", query, w.Code, w.Body)
+		}
+	}
+	if stored[0].NodeName != nil {
+		t.Error("the reader's own slice was changed")
+	}
+	if w := latestGet(t, sr, true, "/nodes/telemetry/latest?names=maybe"); w.Code != http.StatusBadRequest {
+		t.Errorf("names=maybe: %d %s", w.Code, w.Body)
+	}
+	sr.getNodesByIDs = func(context.Context, []uuid.UUID) (map[uuid.UUID]*api.ResolvedNode, error) {
+		return nil, errors.New("boom")
+	}
+	if w := latestGet(t, sr, true, "/nodes/telemetry/latest?names=true"); w.Code != http.StatusInternalServerError {
+		t.Errorf("failed name lookup: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestListLatestNodeReadings_EmptyIsArray(t *testing.T) {
 	w := latestGet(t, stubReader{}, true, "/nodes/telemetry/latest")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"items":[]`) {

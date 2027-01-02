@@ -1467,6 +1467,9 @@ definitions:
         type: integer
       nodeId:
         type: string
+      nodeName:
+        description: only when names were asked for
+        type: string
       sampledAt:
         description: epoch ms
         type: integer
@@ -7581,6 +7584,10 @@ paths:
         in: query
         name: region
         type: string
+      - description: Include each node's name (true/false); omit for none
+        in: query
+        name: names
+        type: boolean
       produces:
       - application/json
       responses:
