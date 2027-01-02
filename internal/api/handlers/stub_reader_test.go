@@ -49,6 +49,7 @@ type stubReader struct {
 	getNodeNeighbors             func(ctx context.Context, nodeID uuid.UUID) ([]api.NodeNeighbor, error)
 	getNodeActivity              func(ctx context.Context, nodeID uuid.UUID, window time.Duration) (*api.NodeActivity, error)
 	getNodeActivityExact         func(ctx context.Context, nodeID uuid.UUID, window time.Duration) (*api.NodeActivity, error)
+	findEntities                 func(ctx context.Context, q api.EntityQuery) (api.EntityMatches, error)
 	listNodeObservations         func(ctx context.Context, nodeID uuid.UUID, cursor int64, limit int32) (api.Page[api.PacketObservationSummary], error)
 	searchPacketsByHashPrefix    func(ctx context.Context, lo, hi []byte, payloadTypes, routeTypes []int16, iatas []string, scopes []string, since, until time.Time, cursor int64, limit int32) (api.Page[api.PacketSummary], error)
 	listPackets                  func(ctx context.Context, payloadTypes, routeTypes []int16, iatas []string, scopes []string, since, until time.Time, cursor int64, pageCursor *api.PacketCursor, limit int32) (api.PacketPage, error)
@@ -295,6 +296,13 @@ func (s stubReader) GetNodeActivityExact(ctx context.Context, nodeID uuid.UUID, 
 		return s.getNodeActivityExact(ctx, nodeID, window)
 	}
 	return nil, nil
+}
+
+func (s stubReader) FindEntities(ctx context.Context, q api.EntityQuery) (api.EntityMatches, error) {
+	if s.findEntities != nil {
+		return s.findEntities(ctx, q)
+	}
+	return api.EntityMatches{}, nil
 }
 
 func (s stubReader) GetNodeActivity(ctx context.Context, nodeID uuid.UUID, window time.Duration) (*api.NodeActivity, error) {

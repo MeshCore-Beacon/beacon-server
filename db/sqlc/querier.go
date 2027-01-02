@@ -230,6 +230,12 @@ type Querier interface {
 	FillRollupObs(ctx context.Context, dollar_1 pgtype.Timestamptz) error
 	// The requested sites that have at least one row: a site with none adds no row to any site page.
 	FilterKnownSites(ctx context.Context, iatas []string) ([]string, error)
+	// Nodes and observers that an identifier could mean, best match first: an ID or whole public key (0), the exact
+	// name (1), part of a name (2), the start of a public key (3). Names compare without case, outer spaces or repeated
+	// spaces; @name must arrive with its spaces already collapsed. strpos, not ILIKE, so % and _ stay literal.
+	// Empty @name, @key_prefix and NULL @id, @pubkey match nothing. Ranking before the limit is the point: an exact
+	// name is found however many partial ones were heard more recently.
+	FindEntities(ctx context.Context, arg FindEntitiesParams) ([]FindEntitiesRow, error)
 	FinishAlertPass(ctx context.Context, passID uuid.UUID) error
 	// Marks the hour complete and bumps the revision only when its content changed.
 	FinishRollupHour(ctx context.Context, arg FinishRollupHourParams) (bool, error)

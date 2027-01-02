@@ -204,6 +204,7 @@ func mountPublicReads(r chi.Router, reader api.Reader, workers []*ingest.Worker,
 	r.Mount("/packets", handlers.PacketsRouter(reader))
 	r.Mount("/nodes", handlers.NodesRouter(reader, opts.PollingEnabled))
 	r.Mount("/brokers", handlers.BrokersRouter(workers, reader))
+	r.Mount("/entities", handlers.EntitiesRouter(reader))
 	r.Mount("/observers", handlers.ObserversRouter(reader))
 	r.Mount("/channels", handlers.ChannelsRouter(reader))
 	r.Mount("/messages", handlers.MessagesRouter(reader))

@@ -267,6 +267,11 @@ func (cr *CachedReader) GetNodeActivityExact(ctx context.Context, nodeID uuid.UU
 	})
 }
 
+// FindEntities implements [api.Reader].
+func (cr *CachedReader) FindEntities(ctx context.Context, q api.EntityQuery) (api.EntityMatches, error) {
+	return cr.inner.FindEntities(ctx, q)
+}
+
 // GetNodesByIDs implements [api.Reader].
 func (cr *CachedReader) GetNodesByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]*api.ResolvedNode, error) {
 	strs := make([]string, len(ids))

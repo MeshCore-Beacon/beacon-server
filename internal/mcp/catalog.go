@@ -41,6 +41,7 @@ var Catalog = map[string]string{
 	"channels.list":            "/channels",
 	"channels.get":             "/channels/{channelID}",
 	"channels.messages":        "/channels/{channelID}/messages",
+	"entities.find":            "/entities",
 	"iatas.list":               "/iatas",
 	"iatas.get":                "/iatas/{iata}",
 	"iatas.border":             "/iatas/{iata}/border",

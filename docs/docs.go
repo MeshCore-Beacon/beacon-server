@@ -2761,6 +2761,89 @@ const docTemplate = `{
                 }
             }
         },
+        "/entities": {
+            "get": {
+                "description": "Matches a UUID, a public key (or its first 6+ hex characters) or a name, ignoring case and repeated or outer spaces. Best match first: every exact match comes before any partial one, whatever the limit.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Entities"
+                ],
+                "summary": "Find the nodes and observers an identifier could mean",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID, name (partial is fine), public key or key prefix",
+                        "name": "query",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "node",
+                            "observer"
+                        ],
+                        "type": "string",
+                        "description": "Only nodes or only observers; both when omitted",
+                        "name": "kind",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Nodes heard in, and observers registered in, any of these comma-separated IATA codes",
+                        "name": "iatas",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Filter by region ID, expands to member IATAs",
+                        "name": "regionId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by region slug, expands to member IATAs",
+                        "name": "region",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Max results (default 50); must be positive, values above 200 are clamped",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.EntityMatches"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api_handlers.APIError"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api_handlers.APIError"
+                        }
+                    },
+                    "503": {
+                        "description": "The read took too long: retry after Retry-After seconds",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api_handlers.APIError"
+                        }
+                    }
+                }
+            }
+        },
         "/iatas": {
             "get": {
                 "produces": [
@@ -9451,6 +9534,67 @@ const docTemplate = `{
             "properties": {
                 "email": {
                     "type": "string"
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.EntityMatch": {
+            "type": "object",
+            "properties": {
+                "iatas": {
+                    "description": "where a node was heard, or the one area an observer is registered in",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "node",
+                        "observer"
+                    ]
+                },
+                "lastSeen": {
+                    "description": "epoch ms",
+                    "type": "integer"
+                },
+                "matchType": {
+                    "description": "MatchType is id (UUID or whole public key), exact_name, partial_name or key_prefix.",
+                    "type": "string",
+                    "enum": [
+                        "id",
+                        "exact_name",
+                        "partial_name",
+                        "key_prefix"
+                    ]
+                },
+                "name": {
+                    "type": "string"
+                },
+                "publicKey": {
+                    "description": "64 lowercase hex",
+                    "type": "string"
+                },
+                "type": {
+                    "description": "node type name, or the observer's software type",
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_MeshCore-Beacon_beacon-server_internal_api.EntityMatches": {
+            "type": "object",
+            "properties": {
+                "hasMore": {
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.EntityMatch"
+                    }
                 }
             }
         },
