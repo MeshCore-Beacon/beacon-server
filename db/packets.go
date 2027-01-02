@@ -449,12 +449,14 @@ func (s *Store) GetPacket(ctx context.Context, packetHash []byte) (*api.Packet, 
 	// trace payload's own embedded PathHashes -- constant for this packet hash, so
 	// compute it once rather than per observation.
 	var traceRawHashes [][]byte
+	var tracePathHex string
 	if row.PayloadType == int16(meshcore.PayloadTypeTrace) {
 		if trace, err := meshcore.TraceFromBytes(row.RawPayload); err == nil {
 			hashSize := int(trace.PathHashSize())
 			for i := 0; i+hashSize <= len(trace.PathHashes); i += hashSize {
 				traceRawHashes = append(traceRawHashes, trace.PathHashes[i:i+hashSize])
 			}
+			tracePathHex = hex.EncodeToString(trace.PathHashes[:len(traceRawHashes)*hashSize])
 		}
 	}
 	// Endpoints resolve against each observation's IATA, all in one batch.
@@ -464,6 +466,13 @@ func (s *Store) GetPacket(ctx context.Context, packetHash []byte) (*api.Packet, 
 		lookups[i] = endpointLookup{iata: v.Iata, ep: ep}
 	}
 	sources, destinations := s.resolveEndpoints(ctx, lookups)
+	// Multiple observers can report the same route. Reuse only successful
+	// resolutions for this response, including the region and hop width.
+	type pathKey struct {
+		iata, path string
+		width      int16
+	}
+	paths := make(map[pathKey][]api.ResolvedHop)
 	for i, v := range obsRows {
 		obs := api.PacketObservationDetail{
 			ID:           v.ID,
@@ -483,42 +492,12 @@ func (s *Store) GetPacket(ctx context.Context, packetHash []byte) (*api.Packet, 
 		}
 		prop := int32(v.HeardAt.Time.Sub(minHeardAt).Milliseconds())
 		obs.PropagationTimeMs = &prop
-		resolvedPath := []api.ResolvedHop{}
-		if row.PayloadType == int16(meshcore.PayloadTypeTrace) {
-			if len(traceRawHashes) > 0 {
-				resolved, err := s.ResolvePathHashes(ctx, v.Iata, traceRawHashes)
-				if err != nil {
-					slog.Error(fmt.Sprintf("store: path resolution failed for observation %d", v.ID), "component", "db", "error", err)
-				} else {
-					resolvedPath = api.BuildResolvedPath(traceRawHashes, resolved)
-				}
-			}
-		} else if v.PathBytes != nil && v.HashSize > 0 {
-			hashSize := int(v.HashSize)
-			hashes := make([][]byte, 0, len(v.PathBytes)/hashSize)
-			for i := 0; i+hashSize <= len(v.PathBytes); i += hashSize {
-				hashes = append(hashes, v.PathBytes[i:i+hashSize])
-			}
-			resolved, err := s.ResolvePathHashes(ctx, v.Iata, hashes)
-			if err != nil {
-				slog.Error(fmt.Sprintf("store: path resolution failed for observation %d", v.ID), "component", "db", "error", err)
-			} else {
-				resolvedPath = api.BuildResolvedPath(hashes, resolved)
-			}
-		}
-		obs.ResolvedPath = resolvedPath
 		obs.ResolvedSource, obs.ResolvedDestination = sources[i], destinations[i]
-		if row.PayloadType == int16(meshcore.PayloadTypeTrace) && len(traceRawHashes) > 0 {
-			// Swap in the trace's own path hashes so PathData's hop-block split (driven by
-			// pathBytes + hashSize) lines up 1:1 with resolvedPath -- the raw SNR bytes
-			// from the physical Path field don't chunk into the same hop count.
-			var traceHashBytes []byte
-			for _, h := range traceRawHashes {
-				traceHashBytes = append(traceHashBytes, h...)
-			}
-			pb := hex.EncodeToString(traceHashBytes)
-			obs.PathBytes = &pb
-			// The frame is rebuilt from the bytes that were in the path slot, which pathBytes no longer holds.
+		obs.ResolvedPath = []api.ResolvedHop{}
+		isTrace := row.PayloadType == int16(meshcore.PayloadTypeTrace)
+		if isTrace && len(traceRawHashes) > 0 {
+			// TRACE hops come from the payload. Keep each hearing's SNR bytes for wire reconstruction.
+			obs.PathBytes = &tracePathHex
 			wire := hex.EncodeToString(v.PathBytes)
 			obs.WirePathBytes = &wire
 			obs.PathLength.HashSize = int16(len(traceRawHashes[0]))
@@ -526,6 +505,28 @@ func (s *Store) GetPacket(ctx context.Context, packetHash []byte) (*api.Packet, 
 		} else if v.PathBytes != nil {
 			pb := hex.EncodeToString(v.PathBytes)
 			obs.PathBytes = &pb
+		}
+		if obs.PathBytes != nil && obs.PathLength.HashSize > 0 && (!isTrace || len(traceRawHashes) > 0) {
+			key := pathKey{v.Iata, *obs.PathBytes, obs.PathLength.HashSize}
+			if path, ok := paths[key]; ok {
+				obs.ResolvedPath = path
+			} else {
+				hashes := traceRawHashes
+				if !isTrace {
+					width := int(v.HashSize)
+					hashes = make([][]byte, 0, len(v.PathBytes)/width)
+					for i := 0; i+width <= len(v.PathBytes); i += width {
+						hashes = append(hashes, v.PathBytes[i:i+width])
+					}
+				}
+				resolved, err := s.ResolvePathHashes(ctx, v.Iata, hashes)
+				if err != nil {
+					slog.Error(fmt.Sprintf("store: path resolution failed for observation %d", v.ID), "component", "db", "error", err)
+				} else {
+					obs.ResolvedPath = api.BuildResolvedPath(hashes, resolved)
+					paths[key] = obs.ResolvedPath
+				}
+			}
 		}
 		if v.RadioFreqMhz != nil || v.SpreadFactor != nil || v.BandwidthKhz != nil || v.CodingRate != nil {
 			obs.Radio = &api.PacketRadio{
