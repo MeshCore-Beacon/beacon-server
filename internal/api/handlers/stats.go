@@ -153,8 +153,10 @@ func getStatsObservations(reader api.Reader) http.HandlerFunc {
 //	@Param		iatas		query	string	false	"Comma-separated IATA codes"
 //	@Param		regionId	query	int		false	"Filter by region ID, expands to member IATAs"
 //	@Param		region		query	string	false	"Filter by region slug, expands to member IATAs"
-//	@Param		since	query		int		false	"Start of window epoch ms (default last 24h)"
+//	@Param		since	query		int		false	"Start of window epoch ms, rounded down to the hour (default last 24h)"
+//	@Param		until	query		int		false	"Exclusive end of window epoch ms, rounded down to the hour (default no upper bound)"
 //	@Success	200		{array}		api.PayloadBreakdownItem
+//	@Failure	400		{object}	handlers.APIError
 //	@Failure	500		{object}	handlers.APIError
 //	@Failure	503		{object}	handlers.APIError	"The read took too long: retry after Retry-After seconds"
 //	@Router		/stats/payload-breakdown [get]
@@ -177,7 +179,20 @@ func getStatsPayloadBreakdown(reader api.Reader) http.HandlerFunc {
 			respondError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		breakdown, err := reader.GetStatsPayloadBreakdown(r.Context(), iatas, since)
+		var until time.Time
+		if p := r.URL.Query().Get("until"); p != "" {
+			ms, err := strconv.ParseInt(p, 10, 64)
+			if err != nil {
+				respondError(w, http.StatusBadRequest, "until must be epoch milliseconds")
+				return
+			}
+			until = time.UnixMilli(ms)
+			if !since.IsZero() && !since.Before(until) {
+				respondError(w, http.StatusBadRequest, "since must be before until")
+				return
+			}
+		}
+		breakdown, err := reader.GetStatsPayloadBreakdown(r.Context(), iatas, since, until)
 		if err != nil {
 			respondReaderError(w, err, "internal server error")
 			return

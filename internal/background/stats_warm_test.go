@@ -43,7 +43,7 @@ func (s *countingStats) GetStatsObservations(context.Context, []string, time.Tim
 	s.calls.Add(1)
 	return []api.ObservationPoint{}, nil
 }
-func (s *countingStats) GetStatsPayloadBreakdown(context.Context, []string, time.Time) ([]api.PayloadBreakdownItem, error) {
+func (s *countingStats) GetStatsPayloadBreakdown(context.Context, []string, time.Time, time.Time) ([]api.PayloadBreakdownItem, error) {
 	s.calls.Add(1)
 	return []api.PayloadBreakdownItem{}, nil
 }

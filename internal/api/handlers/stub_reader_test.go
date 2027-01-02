@@ -56,7 +56,7 @@ type stubReader struct {
 	getRadioPresets              func(ctx context.Context, preset string, iatas []string) ([]api.RadioPreset, error)
 	getStatsOverview             func(ctx context.Context, iatas []string) (*api.StatsOverview, error)
 	getStatsObservations         func(ctx context.Context, iatas []string, since time.Time) ([]api.ObservationPoint, error)
-	getStatsPayloadBreakdown     func(ctx context.Context, iatas []string, since time.Time) ([]api.PayloadBreakdownItem, error)
+	getStatsPayloadBreakdown     func(ctx context.Context, iatas []string, since, until time.Time) ([]api.PayloadBreakdownItem, error)
 	getStatsTopNodes             func(ctx context.Context, iatas []string, since time.Time, limit int32) ([]api.TopNode, error)
 	getStatsTopObservers         func(ctx context.Context, iatas []string, since time.Time, limit int32) ([]api.TopObserver, error)
 	getStatsTopAdvertisers       func(ctx context.Context, iatas []string, since time.Time, limit int32, sort api.AdvertiserSort) ([]api.TopAdvertiser, error)
@@ -352,9 +352,9 @@ func (s stubReader) GetStatsObservations(ctx context.Context, iatas []string, si
 	return nil, nil
 }
 
-func (s stubReader) GetStatsPayloadBreakdown(ctx context.Context, iatas []string, since time.Time) ([]api.PayloadBreakdownItem, error) {
+func (s stubReader) GetStatsPayloadBreakdown(ctx context.Context, iatas []string, since, until time.Time) ([]api.PayloadBreakdownItem, error) {
 	if s.getStatsPayloadBreakdown != nil {
-		return s.getStatsPayloadBreakdown(ctx, iatas, since)
+		return s.getStatsPayloadBreakdown(ctx, iatas, since, until)
 	}
 	return nil, nil
 }

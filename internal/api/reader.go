@@ -215,8 +215,8 @@ type Reader interface {
 
 	// GetStatsPayloadBreakdown returns observation counts grouped by payload type.
 	// Pass nil for iatas to return stats across all IATAs.
-	// since defines the start of the window; pass zero time for default (last 24h).
-	GetStatsPayloadBreakdown(ctx context.Context, iatas []string, since time.Time) ([]PayloadBreakdownItem, error)
+	// The window is [since, until) in whole hours; a zero since means the last 24h and a zero until no upper bound.
+	GetStatsPayloadBreakdown(ctx context.Context, iatas []string, since, until time.Time) ([]PayloadBreakdownItem, error)
 
 	// GetStatsTopNodes returns the top N nodes by observation count.
 	// Pass nil for iatas to return stats across all IATAs.

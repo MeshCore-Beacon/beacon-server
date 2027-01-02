@@ -28,7 +28,7 @@ const (
 	keyScopeNames               = "beacon:scope:names"
 	keyScopeStats               = "beacon:scope:stats"
 	keyScopeByNamePrefix        = "beacon:scope:name:"
-	keyStatsOverviewPrefix      = "beacon:stats:overview:"
+	keyStatsOverviewPrefix      = "beacon:stats:overview-v2:" // renamed when missingHours was added: without it an old entry reads as complete
 	keyStatsObservationsPrefix  = "beacon:stats:observations:"
 	keySignalStatsPrefix        = "beacon:stats:signal:"
 	keyStatsSeriesPrefix        = "beacon:stats:series:"

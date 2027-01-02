@@ -184,7 +184,7 @@ func (e errReader) GetPathStats(ctx context.Context, since, until time.Time, iat
 	return v, e.err
 }
 
-func (e errReader) GetStatsPayloadBreakdown(ctx context.Context, iatas []string, since time.Time) (v []api.PayloadBreakdownItem, err error) {
+func (e errReader) GetStatsPayloadBreakdown(ctx context.Context, iatas []string, since, until time.Time) (v []api.PayloadBreakdownItem, err error) {
 	return v, e.err
 }
 

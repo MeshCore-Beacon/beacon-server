@@ -7330,8 +7330,14 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "Start of window epoch ms (default last 24h)",
+                        "description": "Start of window epoch ms, rounded down to the hour (default last 24h)",
                         "name": "since",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Exclusive end of window epoch ms, rounded down to the hour (default no upper bound)",
+                        "name": "until",
                         "in": "query"
                     }
                 ],
@@ -7343,6 +7349,12 @@ const docTemplate = `{
                             "items": {
                                 "$ref": "#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.PayloadBreakdownItem"
                             }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api_handlers.APIError"
                         }
                     },
                     "500": {
@@ -12679,6 +12691,17 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "activeObservers": {
+                    "type": "integer"
+                },
+                "missingHours": {
+                    "description": "MissingHours are the hours in the window the totals leave out, epoch ms: their rollup is not there yet or\ntheir raw rows were deleted first. They say nothing about traffic.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "revision": {
+                    "description": "the rollup revision the totals were read at, as in StatsSeries",
                     "type": "integer"
                 },
                 "since": {

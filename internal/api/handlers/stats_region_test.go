@@ -29,7 +29,7 @@ func (r iataRecorder) GetStatsObservations(_ context.Context, iatas []string, _ 
 	r.rec(iatas)
 	return nil, nil
 }
-func (r iataRecorder) GetStatsPayloadBreakdown(_ context.Context, iatas []string, _ time.Time) ([]api.PayloadBreakdownItem, error) {
+func (r iataRecorder) GetStatsPayloadBreakdown(_ context.Context, iatas []string, _, _ time.Time) ([]api.PayloadBreakdownItem, error) {
 	r.rec(iatas)
 	return nil, nil
 }

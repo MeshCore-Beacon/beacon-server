@@ -2015,13 +2015,13 @@ LEFT JOIN nodes n ON n.public_key = r.origin_pubkey
 ORDER BY r.observation_count DESC, r.origin_pubkey;
 
 -- name: GetStatsPayloadBreakdown :many
--- Payload-type observation counts since the given hour, from the hourly rollup.
+-- Payload-type observation counts for the hours in [@since, @until), from the hourly rollup.
 SELECT
   payload_type,
   SUM(count)::bigint AS count
 FROM analytics_hourly_payload_breakdown
 WHERE (COALESCE(cardinality(@iatas::bpchar[]), 0) = 0 OR iata = ANY(@iatas::bpchar[]))
-  AND hour >= @since::timestamptz
+  AND hour >= @since::timestamptz AND hour < @until::timestamptz
 GROUP BY payload_type
 ORDER BY count DESC;
 

@@ -353,7 +353,7 @@ type Querier interface {
 	GetStatsNodeTypesAll(ctx context.Context) ([]GetStatsNodeTypesAllRow, error)
 	// Node counts by type for nodes heard in any of @iatas.
 	GetStatsNodeTypesByIATAs(ctx context.Context, iatas []string) ([]GetStatsNodeTypesByIATAsRow, error)
-	// Payload-type observation counts since the given hour, from the hourly rollup.
+	// Payload-type observation counts for the hours in [@since, @until), from the hourly rollup.
 	GetStatsPayloadBreakdown(ctx context.Context, arg GetStatsPayloadBreakdownParams) ([]GetStatsPayloadBreakdownRow, error)
 	// One row per hour in [since, until) plus a summary row (hour NULL) over its complete hours.
 	// Counts sum; observers, IATAs and scopes are distinct across the window; packets count
