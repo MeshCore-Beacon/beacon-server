@@ -15,38 +15,6 @@ import (
 	"github.com/MeshCore-Beacon/beacon-server/internal/hub"
 )
 
-func TestAmbiguousNameAsksTheUserWhenTheClientCan(t *testing.T) {
-	f := newFakeReads()
-	f.json("/nodes", `{"items":[{"id":"`+nodeA+`","name":"Ridge North"},{"id":"`+nodeB+`","name":"Ridge South"}]}`)
-	f.json("/nodes/"+nodeB, `{"id":"`+nodeB+`","name":"Ridge South"}`)
-	srv := newTestServer(t, testConfig(t, nil), f)
-
-	asked := 0
-	answer := &sdk.ElicitResult{Action: "accept", Content: map[string]any{"id": nodeB}}
-	c := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, &sdk.ClientOptions{
-		ElicitationHandler: func(_ context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
-			asked++
-			return answer, nil
-		},
-	})
-	cs, err := c.Connect(context.Background(), &sdk.StreamableClientTransport{Endpoint: srv.URL}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cs.Close()
-
-	env, _ := call(t, cs, "beacon_get_node", map[string]any{"node": "ridge"})
-	if asked != 1 || env.Status != "ok" || env.Scope["nodeId"] != nodeB {
-		t.Fatalf("asked=%d status=%q scope=%v", asked, env.Status, env.Scope)
-	}
-	// A declined question falls back to the candidate list, and is not asked twice.
-	asked, answer = 0, &sdk.ElicitResult{Action: "decline"}
-	env, _ = call(t, cs, "beacon_get_node", map[string]any{"node": "ridge"})
-	if asked != 1 || env.Status != "ambiguous" || len(env.Candidates) != 2 {
-		t.Errorf("declined: asked=%d status=%q", asked, env.Status)
-	}
-}
-
 func liveServer(t *testing.T, mutate func(*config.MCPConfig)) (*httptest.Server, *hub.Hub) {
 	t.Helper()
 	h := hub.New()
@@ -110,22 +78,26 @@ func TestStreamCapIsEnforced(t *testing.T) {
 		c.Subscriptions.MaxStreams, c.Subscriptions.MaxStreamsPerClient = 3, 2
 	})
 	st := newStreams(&service{cfg: cfg, hub: h})
-	if !st.enter("a") || !st.enter("a") {
-		t.Fatal("streams within the cap were refused")
-	}
-	if st.enter("a") {
-		t.Error("per-client stream cap not applied")
-	}
-	if !st.enter("b") || st.enter("c") {
-		t.Error("total stream cap not applied")
+	var leave []func()
+	for _, step := range []struct {
+		client string
+		want   bool
+	}{{"a", true}, {"a", true}, {"a", false}, {"b", true}, {"c", false}} {
+		free, ok := st.enter(step.client)
+		if ok != step.want {
+			t.Errorf("stream for %s: admitted %v, want %v", step.client, ok, step.want)
+		}
+		if ok {
+			leave = append(leave, free)
+		}
 	}
 	if st.client == nil {
 		t.Error("the hub was not joined while streams are open")
 	}
-	st.leave("a")
-	st.leave("a")
-	st.leave("b")
-	if st.open != 0 || st.client != nil || len(st.perClient) != 0 {
+	for _, free := range leave {
+		free()
+	}
+	if st.open != 0 || st.client != nil || st.slots.total != 0 || len(st.slots.perClient) != 0 {
 		t.Errorf("streams did not unwind: open=%d", st.open)
 	}
 }
@@ -144,32 +116,6 @@ func TestWatchableResources(t *testing.T) {
 	} {
 		if off.watchable(uri) != want[0] || on.watchable(uri) != want[1] {
 			t.Errorf("%s: off=%v on=%v", uri, off.watchable(uri), on.watchable(uri))
-		}
-	}
-}
-
-func TestChosenOnlyAcceptsAnIDForAStringArgument(t *testing.T) {
-	tl := &tool{name: "x", args: []arg{argNode, argDetail, argLimit}}
-	mk := func(state string, answer *sdk.ElicitResult) *sdk.CallToolRequest {
-		return &sdk.CallToolRequest{Params: &sdk.CallToolParamsRaw{
-			Arguments: []byte(`{"node":"ridge"}`), RequestState: state,
-			InputResponses: sdk.InputResponseMap{choiceKey: answer},
-		}}
-	}
-	ok := &sdk.ElicitResult{Action: "accept", Content: map[string]any{"id": nodeB}}
-	if raw, answered := chosen(tl, mk("node", ok)); !answered || string(raw) != `{"node":"`+nodeB+`"}` {
-		t.Errorf("a valid choice was not applied: %s", raw)
-	}
-	for name, req := range map[string]*sdk.CallToolRequest{
-		"not a uuid":     mk("node", &sdk.ElicitResult{Action: "accept", Content: map[string]any{"id": "../admin"}}),
-		"declined":       mk("node", &sdk.ElicitResult{Action: "decline"}),
-		"unknown arg":    mk("admin", ok),
-		"enum arg":       mk("detail", ok),
-		"non-string arg": mk("limit", ok),
-		"empty state":    mk("", ok),
-	} {
-		if raw, answered := chosen(tl, req); !answered || string(raw) != `{"node":"ridge"}` {
-			t.Errorf("%s changed the arguments: %s", name, raw)
 		}
 	}
 }

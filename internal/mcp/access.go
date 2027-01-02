@@ -4,8 +4,14 @@
 package mcp
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -13,126 +19,155 @@ import (
 	"time"
 
 	"github.com/go-chi/httprate"
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/MeshCore-Beacon/beacon-server/internal/metrics"
 )
 
-// The access layer sets these on every request it lets through, after removing whatever the client
-// sent, so handlers can trust them.
-const (
-	headerCaller = "X-Beacon-Mcp-Caller" // key name, or "public"
-	headerClient = "X-Beacon-Mcp-Client" // limiter key: "key:<name>" or "ip:<addr>"
-	headerAddr   = "X-Beacon-Mcp-Addr"   // resolved client address, for the guards
-)
+// headerAddr carries the client address to the handlers. The access layer sets it on every request it lets
+// through, over whatever the client sent, so it can be trusted.
+const headerAddr = "X-Beacon-Mcp-Addr"
+
+const maxBody = 256 << 10 // largest request body
 
 // caller is who is behind one MCP request.
 type caller struct {
 	name   string // key name, or "public"
-	client string // what the limits count by
-	addr   string
+	client string // what the limits count by: "key:<name>" or "ip:<addr>"
+	addr   string // for the guards
 }
 
-func callerFrom(h http.Header) caller {
-	c := caller{name: h.Get(headerCaller), client: h.Get(headerClient), addr: h.Get(headerAddr)}
-	if c.name == "" {
-		c.name = "public"
+func callerFrom(extra *sdk.RequestExtra) caller {
+	if extra == nil {
+		return caller{name: "public", client: "ip:"}
 	}
-	if c.client == "" {
-		c.client = "ip:" + c.addr
-	}
-	return c
+	return newCaller(extra.TokenInfo, extra.Header.Get(headerAddr))
 }
 
-type keyEntry struct {
-	name string
-	sum  [sha256.Size]byte
-	rpm  int
+func newCaller(token *auth.TokenInfo, addr string) caller {
+	if token != nil {
+		return caller{name: token.UserID, client: "key:" + token.UserID, addr: addr}
+	}
+	ip, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		ip = addr
+	}
+	return caller{name: "public", client: "ip:" + httprate.CanonicalizeIP(ip), addr: addr}
 }
 
 // access checks origin, key and request rate before a request reaches the MCP handler.
 func (s *service) access(next http.Handler) http.Handler {
-	keys := make([]keyEntry, 0, len(s.cfg.Keys))
-	for _, k := range s.cfg.Keys {
-		keys = append(keys, keyEntry{name: k.Name, sum: sha256.Sum256([]byte(k.Key)), rpm: k.RequestsPerMinute})
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.originAllowed(r) {
-			metrics.MCPRejected.WithLabelValues("origin").Inc()
-			httpError(w, http.StatusForbidden, "forbidden_origin", "This origin may not call the MCP endpoint.")
+	admitted := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c := newCaller(auth.TokenInfoFromContext(r.Context()), r.RemoteAddr)
+		charge := func() bool {
+			wait, ok := s.rate.take(c.client, s.rpmFor(c))
+			if !ok {
+				metrics.MCPRejected.WithLabelValues("rate").Inc()
+				w.Header().Set("Retry-After", strconv.Itoa(wait))
+				httpError(w, http.StatusTooManyRequests, "rate_limited", "Request rate limit exceeded. Retry later.")
+			}
+			return ok
+		}
+		if !charge() {
 			return
 		}
-		addr := r.RemoteAddr
-		if ip, err := httprate.KeyByIP(r); err == nil {
-			addr = ip
+		more, ok := batched(r)
+		if !ok {
+			httpError(w, http.StatusBadRequest, "invalid_request", "The batch is not valid JSON.")
+			return
 		}
-		c := caller{name: "public", client: "ip:" + addr, addr: r.RemoteAddr}
-		rpm := s.cfg.RequestsPerMinute
-		if len(keys) > 0 {
-			k, ok := matchKey(keys, r.Header.Get("Authorization"))
-			if !ok {
-				metrics.MCPRejected.WithLabelValues("key").Inc()
-				w.Header().Set("WWW-Authenticate", `Bearer realm="beacon-mcp"`)
-				httpError(w, http.StatusUnauthorized, "unauthorized", "A valid key is required.")
+		for range more {
+			if !charge() {
 				return
 			}
-			c.name, c.client, rpm = k.name, "key:"+k.name, k.rpm
 		}
-		if wait, ok := s.rate.take(c.client, rpm, 1); !ok {
-			metrics.MCPRejected.WithLabelValues("rate").Inc()
-			w.Header().Set("Retry-After", strconv.Itoa(wait))
-			httpError(w, http.StatusTooManyRequests, "rate_limited", "Request rate limit exceeded. Retry later.")
-			return
-		}
-		r.Header.Set(headerCaller, c.name)
-		r.Header.Set(headerClient, c.client)
 		r.Header.Set(headerAddr, c.addr)
 		// The key has done its job; keep it away from handlers and logs.
 		r.Header.Del("Authorization")
 		next.ServeHTTP(&deadlineWriter{ResponseWriter: w, rc: http.NewResponseController(w)}, r)
 	})
+	return s.sameOrigin(s.requireKey(admitted))
 }
 
-// matchKey compares digests in constant time so neither a key's content nor its length leaks.
-func matchKey(keys []keyEntry, header string) (keyEntry, bool) {
-	scheme, token, ok := strings.Cut(header, " ")
-	if !ok || !strings.EqualFold(scheme, "Bearer") {
-		return keyEntry{}, false
+// batched counts the JSON-RPC messages in r after the first. Protocol versions before 2025-06-18 let one request
+// carry many, and a small batch of list requests has a very large answer. The SDK's parser is laxer than this one,
+// so a batch that cannot be counted is not ok.
+func batched(r *http.Request) (more int, ok bool) {
+	head, _ := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(head), r.Body), r.Body}
+	if len(head) > maxBody || !bytes.HasPrefix(bytes.TrimSpace(head), []byte("[")) {
+		return 0, true // the SDK refuses the first kind by its size
 	}
-	sum := sha256.Sum256([]byte(strings.TrimSpace(token)))
-	var hit keyEntry
-	found := 0
-	for _, k := range keys {
-		if subtle.ConstantTimeCompare(sum[:], k.sum[:]) == 1 {
-			hit, found = k, 1
-		}
+	var batch []json.RawMessage
+	// Like the SDK, read the first value and ignore what follows it.
+	if json.NewDecoder(bytes.NewReader(head)).Decode(&batch) != nil {
+		return 0, false
 	}
-	return hit, found == 1
+	return max(len(batch)-1, 0), true
 }
 
-// originAllowed passes requests with no Origin (anything that is not a browser), same-host ones, the
-// web app's, and configured extras. It stops other sites' pages driving the endpoint from a browser.
-func (s *service) originAllowed(r *http.Request) bool {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		return true
+// requireKey lets only configured keys through, when there are any.
+func (s *service) requireKey(next http.Handler) http.Handler {
+	if len(s.cfg.Keys) == 0 {
+		return next
 	}
-	u, err := url.Parse(origin)
-	if err != nil || u.Host == "" {
-		return false
+	const challenge = `Bearer realm="beacon-mcp"`
+	sums := make(map[string][sha256.Size]byte, len(s.cfg.Keys))
+	for _, k := range s.cfg.Keys {
+		sums[k.Name] = sha256.Sum256([]byte(k.Key))
 	}
-	if strings.EqualFold(u.Host, r.Host) {
-		return true
+	// Digests are compared in constant time, so neither a key's content nor its length leaks.
+	verify := func(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
+		sum := sha256.Sum256([]byte(token))
+		var hit *auth.TokenInfo
+		for name, want := range sums {
+			if subtle.ConstantTimeCompare(sum[:], want[:]) == 1 {
+				hit = &auth.TokenInfo{UserID: name}
+			}
+		}
+		if hit == nil {
+			return nil, auth.ErrInvalidToken
+		}
+		return hit, nil
 	}
-	o := strings.ToLower(u.Scheme + "://" + u.Host)
-	if s.webURL != "" && o == strings.ToLower(s.webURL) {
-		return true
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The SDK names no scheme when the key is missing; a 401 has to.
+		w.Header().Set("WWW-Authenticate", challenge)
+		ok := false
+		auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(
+			http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ok = true
+				w.Header().Del("WWW-Authenticate")
+				next.ServeHTTP(w, r)
+			})).ServeHTTP(w, r)
+		if !ok {
+			metrics.MCPRejected.WithLabelValues("key").Inc()
+		}
+	})
+}
+
+// sameOrigin stops other sites' pages driving the endpoint from a browser. Requests that are not from a
+// browser, same-host ones, the web app's and the configured extras pass.
+func (s *service) sameOrigin(next http.Handler) http.Handler {
+	guard := http.NewCrossOriginProtection()
+	trusted := s.cfg.AllowedOrigins
+	if u, err := url.Parse(strings.ToLower(s.webURL)); err == nil && u.Host != "" {
+		trusted = append([]string{u.Scheme + "://" + u.Host}, trusted...)
 	}
-	for _, allowed := range s.cfg.AllowedOrigins {
-		if o == allowed {
-			return true
+	for _, origin := range trusted {
+		if err := guard.AddTrustedOrigin(origin); err != nil {
+			slog.Error("mcp: ignoring an origin", "component", "mcp", "origin", origin, "error", err)
 		}
 	}
-	return false
+	guard.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		metrics.MCPRejected.WithLabelValues("origin").Inc()
+		httpError(w, http.StatusForbidden, "forbidden_origin", "This origin may not call the MCP endpoint.")
+	}))
+	return guard.Handler(next)
 }
 
 func httpError(w http.ResponseWriter, status int, code, message string) {

@@ -6,10 +6,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"log/slog"
 	"regexp"
-	"runtime/debug"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -39,34 +36,43 @@ var (
 // streams bounds the long-lived change streams and feeds them from the hub. It tells a client that
 // a resource changed; the client reads it again. Events can be missed, so nothing is replayed.
 type streams struct {
-	s  *service
-	mu sync.Mutex
-	// open counts streams in total and per client.
-	open      int
-	perClient map[string]int
-	client    *hub.Client
-	stop      chan struct{}
-	pending   map[string]struct{}
-	sending   atomic.Bool
+	s       *service
+	slots   *gate
+	mu      sync.Mutex
+	open    int
+	client  *hub.Client
+	stop    chan struct{}
+	pending map[string]struct{}
+	sending atomic.Bool
 }
 
 func newStreams(s *service) *streams {
-	return &streams{s: s, perClient: map[string]int{}, pending: map[string]struct{}{}}
+	return &streams{s: s, slots: newGate(s.cfg.MaxStreams, s.cfg.MaxStreamsPerClient), pending: map[string]struct{}{}}
 }
 
-func tooMany(message string) error {
+func refused(message string) error {
 	return &jsonrpc.Error{Code: jsonrpc.CodeInvalidRequest, Message: message}
 }
 
-// listen admits one subscriptions/listen request within the stream limits and ends it after the
-// configured maximum duration, so a forgotten stream cannot hold a connection forever.
+// limit holds subscriptions/listen requests to the stream limits.
+func (st *streams) limit(next sdk.MethodHandler) sdk.MethodHandler {
+	return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+		if method == "subscriptions/listen" {
+			return st.listen(ctx, method, req, next)
+		}
+		return next(ctx, method, req)
+	}
+}
+
+// listen admits one stream and ends it after the configured maximum duration, so a forgotten one cannot hold a
+// connection forever.
 func (st *streams) listen(ctx context.Context, method string, req sdk.Request, next sdk.MethodHandler) (sdk.Result, error) {
 	if !st.s.subscriptionsOn() {
-		return nil, tooMany("Subscriptions are turned off on this server.")
+		return nil, refused("Subscriptions are turned off on this server.")
 	}
 	if p, ok := req.GetParams().(*sdk.SubscriptionsListenParams); ok && p != nil && p.Notifications != nil {
 		if len(p.Notifications.ResourceSubscriptions) > maxURIsPerStream {
-			return nil, tooMany("A stream may watch at most " + strconv.Itoa(maxURIsPerStream) + " resources.")
+			return nil, refused("A stream may watch at most " + strconv.Itoa(maxURIsPerStream) + " resources.")
 		}
 		// Keep only what can change live. The acknowledgment tells the client which ones were kept.
 		kept := []string{}
@@ -77,44 +83,41 @@ func (st *streams) listen(ctx context.Context, method string, req sdk.Request, n
 		}
 		p.Notifications.ResourceSubscriptions = kept
 	}
-	c := caller{name: "public"}
-	if extra := req.GetExtra(); extra != nil {
-		c = callerFrom(extra.Header)
-	}
-	if !st.enter(c.client) {
+	c := callerFrom(req.GetExtra())
+	leave, ok := st.enter(c.client)
+	if !ok {
 		metrics.MCPRejected.WithLabelValues("streams").Inc()
-		return nil, tooMany("Too many subscription streams are open. Close one or retry later.")
+		return nil, refused("Too many subscription streams are open. Close one or retry later.")
 	}
-	defer st.leave(c.client)
+	defer leave()
 	ctx, cancel := context.WithTimeout(ctx, st.s.cfg.MaxStreamDuration)
 	defer cancel()
 	return next(ctx, method, req)
 }
 
-func (st *streams) enter(client string) bool {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.open >= st.s.cfg.MaxStreams || st.perClient[client] >= st.s.cfg.MaxStreamsPerClient {
-		return false
+// enter opens a stream if the limits allow it; the first one joins the hub and the last one leaves it.
+func (st *streams) enter(client string) (leave func(), ok bool) {
+	free, ok := st.slots.enter(client)
+	if !ok {
+		return nil, false
 	}
-	st.open++
-	st.perClient[client]++
-	metrics.MCPStreams.Set(float64(st.open))
-	if st.open == 1 {
-		st.start()
-	}
-	return true
+	st.count(1)
+	return func() {
+		st.count(-1)
+		free()
+	}, true
 }
 
-func (st *streams) leave(client string) {
+func (st *streams) count(change int) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.open--
-	if st.perClient[client]--; st.perClient[client] <= 0 {
-		delete(st.perClient, client)
-	}
+	before := st.open
+	st.open += change
 	metrics.MCPStreams.Set(float64(st.open))
-	if st.open == 0 {
+	switch {
+	case before == 0:
+		st.start()
+	case st.open == 0:
 		st.halt()
 	}
 }
@@ -133,9 +136,6 @@ func (st *streams) start() {
 
 // halt leaves the hub. Callers hold st.mu.
 func (st *streams) halt() {
-	if st.client == nil {
-		return
-	}
 	close(st.stop)
 	st.s.hub.Remove(st.client)
 	st.client, st.stop = nil, nil
@@ -146,11 +146,7 @@ func (st *streams) halt() {
 // resource per debounce interval, so a chatty node cannot flood a stream. The hub drops events for
 // a slow client on its own, which is fine here: a notice is a hint to read again.
 func (st *streams) run(c *hub.Client, stop <-chan struct{}) {
-	interval := st.s.cfg.Debounce
-	if interval <= 0 {
-		interval = 50 * time.Millisecond
-	}
-	tick := time.NewTicker(interval)
+	tick := time.NewTicker(st.s.cfg.Debounce)
 	defer tick.Stop()
 	for {
 		select {
@@ -246,36 +242,3 @@ func (s *service) subscribe(_ context.Context, req *sdk.SubscribeRequest) error 
 }
 
 func (s *service) unsubscribe(context.Context, *sdk.UnsubscribeRequest) error { return nil }
-
-// limitMiddleware gives every read-style method the same concurrency slot and call budget a tool
-// call gets, and routes stream requests through the stream limits.
-func (s *service) limitMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
-	return func(ctx context.Context, method string, req sdk.Request) (res sdk.Result, err error) {
-		// The SDK runs handlers on its own goroutines, outside the HTTP router's recovery. A panic
-		// here would end the process, so it stops at this line.
-		defer func() {
-			if p := recover(); p != nil {
-				slog.Error("mcp: handler panicked", "component", "mcp", "method", method, "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
-				res, err = nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: codeInternal + ": The server could not answer this request."}
-			}
-		}()
-		switch method {
-		case "subscriptions/listen":
-			return s.streams.listen(ctx, method, req, next)
-		case "resources/read", "prompts/get", "completion/complete":
-			c := caller{name: "public"}
-			if extra := req.GetExtra(); extra != nil {
-				c = callerFrom(extra.Header)
-			}
-			leave, ok := s.gate.enter(c.client)
-			if !ok {
-				return nil, tooMany("Too many requests are running. Retry in a moment.")
-			}
-			defer leave()
-			ctx, cancel := withBudget(ctx, c)
-			defer cancel()
-			return next(ctx, method, req)
-		}
-		return next(ctx, method, req)
-	}
-}

@@ -7,8 +7,8 @@ description: Explain which observer polls a MeshCore repeater for telemetry, who
 
 Some observers ask repeaters for telemetry over the radio. The server assigns one poller per node and keeps standbys.
 
-1. `beacon_get_polling_status` for a node shows `polledBy` (assigned poller, standbys, foreign pollers, latest reading time) and `polls` (what the node itself polls, if it is a poller).
-2. `beacon_get_node_telemetry` with `range` `24h` shows whether readings arrive regularly.
+1. `beacon_get_node` shows `polling.polledBy` (assigned poller, standbys, foreign pollers, latest reading time) and, for a node that polls others, `poller.polls`.
+2. `beacon_get_node_history` with `kind` `telemetry` and `range` `24h` shows whether readings arrive regularly.
 
 ## Cautions
 

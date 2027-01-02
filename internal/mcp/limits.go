@@ -5,6 +5,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"hash/fnv"
 	"net/netip"
 	"strconv"
@@ -56,8 +57,8 @@ func newRateLimiter() *rateLimiter {
 	return &rateLimiter{now: time.Now, windows: map[string]*rateWindow{}}
 }
 
-// take spends cost from client's minute. When the minute is spent it reports how many seconds are left.
-func (l *rateLimiter) take(client string, perMinute, cost int) (retryAfter int, ok bool) {
+// take spends one read or request from client's minute. When the minute is spent it reports how many seconds are left.
+func (l *rateLimiter) take(client string, perMinute int) (retryAfter int, ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -84,14 +85,14 @@ func (l *rateLimiter) take(client string, perMinute, cost int) (retryAfter int, 
 		w = &rateWindow{start: now}
 		l.windows[client] = w
 	}
-	if w.used+cost > perMinute {
+	if w.used >= perMinute {
 		return int((time.Minute - now.Sub(w.start) + time.Second - 1) / time.Second), false
 	}
-	w.used += cost
+	w.used++
 	return 0, true
 }
 
-// gate bounds how much work runs at once: a total and a share per client.
+// gate bounds how much is open at once, calls or streams: a total and a share per client.
 type gate struct {
 	mu        sync.Mutex
 	total     int
@@ -113,23 +114,14 @@ func (g *gate) enter(client string) (leave func(), ok bool) {
 	}
 	g.total++
 	g.perClient[client]++
-	var once sync.Once
 	return func() {
-		once.Do(func() {
-			g.mu.Lock()
-			defer g.mu.Unlock()
-			g.total--
-			if g.perClient[client]--; g.perClient[client] <= 0 {
-				delete(g.perClient, client)
-			}
-		})
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.total--
+		if g.perClient[client]--; g.perClient[client] == 0 {
+			delete(g.perClient, client)
+		}
 	}, true
-}
-
-func (g *gate) active() int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.total
 }
 
 // Limits on one tool call, resource read or prompt.
@@ -140,32 +132,20 @@ const (
 	resultMaxBytes = 96 << 10
 )
 
-// budget is what one call has left.
+// budget is what one call has left. One goroutine runs a call, so it needs no lock.
 type budget struct {
-	mu     sync.Mutex
-	reads  int
-	caller caller
+	reads    int
+	caller   caller
+	registry map[string]json.RawMessage // the area lists this call has read
+	tooLarge *callError                 // what a tool call fails with if its answer is too large
 }
 
 type budgetKey struct{}
 
 func withBudget(ctx context.Context, c caller) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(ctx, callDeadline)
-	return context.WithValue(ctx, budgetKey{}, &budget{reads: callMaxReads, caller: c}), cancel
+	return context.WithValue(ctx, budgetKey{}, &budget{reads: callMaxReads, caller: c, registry: map[string]json.RawMessage{}}), cancel
 }
 
-func budgetFrom(ctx context.Context) *budget {
-	b, _ := ctx.Value(budgetKey{}).(*budget)
-	return b
-}
-
-// spendRead counts one REST read against the call's allowance.
-func (b *budget) spendRead() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.reads <= 0 {
-		return false
-	}
-	b.reads--
-	return true
-}
+// budgetFrom is the budget limitWork gave the call.
+func budgetFrom(ctx context.Context) *budget { return ctx.Value(budgetKey{}).(*budget) }

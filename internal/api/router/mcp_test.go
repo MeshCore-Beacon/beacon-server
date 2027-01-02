@@ -6,7 +6,6 @@ package router
 import (
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -15,50 +14,26 @@ import (
 	"github.com/MeshCore-Beacon/beacon-server/internal/api"
 	"github.com/MeshCore-Beacon/beacon-server/internal/config"
 	"github.com/MeshCore-Beacon/beacon-server/internal/guards"
-	"github.com/MeshCore-Beacon/beacon-server/internal/mcp"
 )
 
-// Every route MCP can reach must be in the reviewed catalog, and the other way round. A new public
-// read fails here until someone decides whether assistants should see it.
-func TestPublicReadsAreClassified(t *testing.T) {
-	param := regexp.MustCompile(`\{[^}]+\}`)
-	norm := func(p string) string {
-		p = strings.TrimSuffix(strings.TrimPrefix(p, "/api/v1"), "/")
-		return param.ReplaceAllString(p, "{}")
-	}
-	catalog := map[string]string{}
-	for id, path := range mcp.Catalog {
-		catalog[norm(path)] = id
-	}
-	routed := map[string]bool{}
+// MCP tools read through publicReads, so what it mounts is all they can ever reach.
+func TestMCPReachesOnlyPublicReads(t *testing.T) {
+	routes := 0
 	err := chi.Walk(publicReads(nil, nil, Options{}, api.Info{}), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		route = norm(strings.ReplaceAll(route, "/*/", "/"))
+		routes++
+		route = strings.TrimPrefix(strings.ReplaceAll(route, "/*/", "/"), "/api/v1")
 		if method != http.MethodGet {
 			t.Errorf("MCP can reach a non-GET route: %s %s", method, route)
 		}
-		routed[route] = true
-		if _, ok := catalog[route]; !ok {
-			t.Errorf("public read %s is not in mcp.Catalog; add it there on purpose or keep it out of mountPublicReads", route)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for route, id := range catalog {
-		if !routed[route] {
-			t.Errorf("mcp.Catalog operation %s (%s) is not a mounted public read", id, route)
-		}
-	}
-	for route := range routed {
 		for _, private := range []string{"/admin", "/me", "/auth", "/ws-ticket"} {
 			if route == private || strings.HasPrefix(route, private+"/") {
 				t.Errorf("MCP can reach %s", route)
 			}
 		}
-	}
-	if len(routed) != len(mcp.Catalog) {
-		t.Errorf("%d routes, %d catalog entries", len(routed), len(mcp.Catalog))
+		return nil
+	})
+	if err != nil || routes == 0 {
+		t.Fatalf("%d routes: %v", routes, err)
 	}
 }
 

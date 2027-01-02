@@ -8,10 +8,10 @@ description: Look up known multi-hop routes in a MeshCore mesh, the evidence beh
 - List saved routes: `beacon_search_routes` with `iata`.
 - Find a segment: add `from` and `to` hop hash prefixes (2 to 8 hex characters). `direction` `either` also searches the reverse.
 - Across areas: give two or more IATA codes and set `crossArea` to true.
-- Between two groups of areas (a pass, a strait): `beacon_analyze_crossings` with `sideA` and `sideB` for all flood traffic both ways; `beacon_list_area_carriers` for adverts one way.
-- How far a repeater's packets get: `beacon_repeater_reach` with `node`.
-- Evidence: `beacon_get_route_evidence` with the row's `iata` and `pathKey`.
-- Traces: `beacon_search_traces`, then `beacon_get_trace` with the `traceTag`.
+- Between two groups of areas (a pass, a strait): `beacon_analyze_area_links` with `areaA` and `areaB`: all flood traffic both ways, or adverts from A to B with `direction` `one_way`.
+- How far a repeater's packets get: `beacon_get_repeater_reach` with `node`.
+- Evidence: `beacon_get_route_evidence` with the row's `iata` and `pathKey`. Its cursor keeps the window of the first page.
+- Traces: `beacon_get_traces` lists runs; give it a row's `traceTag` as `tag` for one in full.
 
 ## Cautions
 
