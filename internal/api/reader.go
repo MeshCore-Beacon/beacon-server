@@ -159,6 +159,10 @@ type Reader interface {
 	// Returns pgx.ErrNoRows for an unknown node. Range is left empty for the handler to fill.
 	GetNodeActivity(ctx context.Context, nodeID uuid.UUID, window time.Duration) (*NodeActivity, error)
 
+	// GetNodeActivityExact is GetNodeActivity without rounding the start up to a whole hour, and also counts the
+	// distinct packets heard. Where raw rows for the first part-hour are gone it starts later and says so.
+	GetNodeActivityExact(ctx context.Context, nodeID uuid.UUID, window time.Duration) (*NodeActivity, error)
+
 	// ListNodeObservations returns a paginated list of packet observations originating from a node.
 	// Newest packet first, then its newest observation; cursor is the previous page's last observation ID.
 	// Pass cursor=0 to start from the beginning.

@@ -259,6 +259,14 @@ func (cr *CachedReader) GetNodeActivity(ctx context.Context, nodeID uuid.UUID, w
 	})
 }
 
+// GetNodeActivityExact implements [api.Reader].
+func (cr *CachedReader) GetNodeActivityExact(ctx context.Context, nodeID uuid.UUID, window time.Duration) (*api.NodeActivity, error) {
+	key := keyNodeActivityPrefix + "exact:" + nodeID.String() + ":" + window.String()
+	return getOrSet(ctx, cr.c, key, observerActivityTTL, func(ctx context.Context) (*api.NodeActivity, error) {
+		return cr.inner.GetNodeActivityExact(ctx, nodeID, window)
+	})
+}
+
 // GetNodesByIDs implements [api.Reader].
 func (cr *CachedReader) GetNodesByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]*api.ResolvedNode, error) {
 	strs := make([]string, len(ids))

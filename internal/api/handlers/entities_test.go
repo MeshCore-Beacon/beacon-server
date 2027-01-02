@@ -11,12 +11,24 @@ import (
 	"time"
 
 	"github.com/MeshCore-Beacon/beacon-server/internal/api"
+	"github.com/google/uuid"
 )
 
 // windowReader records how the reads behind the newer query parameters were called.
 type windowReader struct {
 	stubReader
+	exact        bool
 	since, until time.Time
+}
+
+func (r *windowReader) GetNodeActivity(context.Context, uuid.UUID, time.Duration) (*api.NodeActivity, error) {
+	r.exact = false
+	return &api.NodeActivity{}, nil
+}
+
+func (r *windowReader) GetNodeActivityExact(context.Context, uuid.UUID, time.Duration) (*api.NodeActivity, error) {
+	r.exact = true
+	return &api.NodeActivity{}, nil
 }
 
 func (r *windowReader) GetStatsPayloadBreakdown(_ context.Context, _ []string, since, until time.Time) ([]api.PayloadBreakdownItem, error) {
@@ -28,6 +40,19 @@ func ask(h http.Handler, target string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
 	return w
+}
+
+func TestExactActivityIsOptIn(t *testing.T) {
+	r := &windowReader{}
+	h := NodesRouter(r, false)
+	for query, want := range map[string]bool{"": false, "?exact=false": false, "?exact=true": true} {
+		if w := ask(h, "/00000000-0000-0000-0000-000000000001/activity"+query); w.Code != http.StatusOK || r.exact != want {
+			t.Errorf("%q: HTTP %d exact %v", query, w.Code, r.exact)
+		}
+	}
+	if w := ask(h, "/00000000-0000-0000-0000-000000000001/activity?exact=maybe"); w.Code != http.StatusBadRequest {
+		t.Errorf("exact=maybe: HTTP %d", w.Code)
+	}
 }
 
 func TestPayloadBreakdownUntil(t *testing.T) {

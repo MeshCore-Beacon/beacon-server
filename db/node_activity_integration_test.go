@@ -107,11 +107,23 @@ func TestNodeActivityMatchesRawPostgres(t *testing.T) {
 		}
 		return string(b)
 	}
+	exact := false // whether check reads the exact window
 	check := func(label string, node uuid.UUID, pubkey []byte, window time.Duration, covered func(a *api.NodeActivity) time.Time) *api.NodeActivity {
 		t.Helper()
-		a, err := store.nodeActivityAt(ctx, node, window, at)
+		a, err := store.nodeActivityAt(ctx, node, window, at, exact)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if exact {
+			var packets int64
+			if err := tx.QueryRow(ctx, `SELECT count(DISTINCT po.packet_hash) FROM packet_observations po JOIN packets p ON p.packet_hash = po.packet_hash
+				WHERE p.origin_pubkey = $1 AND po.heard_at >= $2 AND po.heard_at < $3`, pubkey, time.UnixMilli(a.WindowStart), at).Scan(&packets); err != nil {
+				t.Fatal(err)
+			}
+			if a.Summary.DistinctPackets == nil || *a.Summary.DistinctPackets != packets || a.WindowStart != at.Add(-window).UnixMilli() {
+				t.Fatalf("%s: %v packets from %d, raw %d", label, a.Summary.DistinctPackets, a.WindowStart, packets)
+			}
+			a.Summary.DistinctPackets, a.Summary.LastHeardAt = nil, nil // the rest is held against the raw rows
 		}
 		points, summary := expected(pubkey, covered(a), time.UnixMilli(a.WindowEnd).Add(time.Millisecond))
 		if got, want := text(a.Points), text(points); got != want {
@@ -156,6 +168,13 @@ func TestNodeActivityMatchesRawPostgres(t *testing.T) {
 		a = check("rolled a "+window.String(), nodeA, []byte{0xa1}, window, windowStart)
 		check("rolled b "+window.String(), nodeB, []byte{0xb1}, window, windowStart)
 	}
+	// The exact window adds its first part-hour from raw rows, and must not count any hour twice.
+	exact = true
+	for _, window := range []time.Duration{36 * time.Hour, 24 * time.Hour, 6 * time.Hour, time.Hour, 90 * time.Minute} {
+		check("exact a "+window.String(), nodeA, []byte{0xa1}, window, windowStart)
+		check("exact b "+window.String(), nodeB, []byte{0xb1}, window, windowStart)
+	}
+	exact = false
 	if a.RolledUntil == nil || *a.RolledUntil != *a.RawFrom || *a.RolledUntil != hours[len(hours)-1].Add(time.Hour).UnixMilli() {
 		t.Fatalf("rolled: rolledUntil %v rawFrom %v", a.RolledUntil, a.RawFrom)
 	}
@@ -181,7 +200,7 @@ func TestNodeActivityMatchesRawPostgres(t *testing.T) {
 		SELECT count(*) FILTER (WHERE heard_at >= $1) FROM gone`, rolledUntil).Scan(&tailGone); err != nil {
 		t.Fatal(err)
 	}
-	rolledOnly, err := store.nodeActivityAt(ctx, nodeA, 48*time.Hour, at)
+	rolledOnly, err := store.nodeActivityAt(ctx, nodeA, 48*time.Hour, at, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,11 +208,113 @@ func TestNodeActivityMatchesRawPostgres(t *testing.T) {
 		t.Fatalf("after deleting the raw rows, %d in the tail: %d observations, had %d", tailGone, rolledOnly.Summary.Observations, before)
 	}
 
-	quiet, err := store.nodeActivityAt(ctx, uuid.MustParse("00000000-0000-0000-0000-0000000000c1"), 24*time.Hour, at)
+	quiet, err := store.nodeActivityAt(ctx, uuid.MustParse("00000000-0000-0000-0000-0000000000c1"), 24*time.Hour, at, false)
 	if err != nil || quiet.Points == nil || len(quiet.Points) != 0 || quiet.Latest != nil || quiet.Summary != (api.NodeActivitySummary{}) {
 		t.Fatalf("quiet node: %+v, %v", quiet, err)
 	}
-	if _, err := store.nodeActivityAt(ctx, uuid.New(), 24*time.Hour, at); !errors.Is(err, pgx.ErrNoRows) {
+	if _, err := store.nodeActivityAt(ctx, uuid.New(), 24*time.Hour, at, false); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("unknown node: %v, want pgx.ErrNoRows", err)
+	}
+}
+
+// An hour asked for at 12:37:01 is [11:37:01, 12:37:01), not the part of it that fits whole hours.
+func TestNodeActivityExactWindowPostgres(t *testing.T) {
+	ctx, tx := retentionTx(t)
+	applyBaseline(t, ctx, tx)
+	node := uuid.MustParse("00000000-0000-0000-0000-0000000000a1")
+	day := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	at := func(h, m, s int) time.Time {
+		return day.Add(time.Duration(h)*time.Hour + time.Duration(m)*time.Minute + time.Duration(s)*time.Second)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO nodes(id,public_key,node_type,name) VALUES ('00000000-0000-0000-0000-0000000000a1','\xa1',2,'a')`); err != nil {
+		t.Fatal(err)
+	}
+	// hear stores one packet, heard by a new observer at each time.
+	observers := 0
+	hear := func(hash byte, times ...time.Time) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, `INSERT INTO packets(packet_hash,payload_type,payload_version,route_type,origin_pubkey,raw_payload,raw_header,first_heard_at,last_heard_at)
+			VALUES ($1,4,0,1,'\xa1','\x00','\x00',$2,$3)`, []byte{hash}, times[0], times[len(times)-1]); err != nil {
+			t.Fatal(err)
+		}
+		for _, heard := range times {
+			observers++
+			id := uuid.UUID{1, byte(observers)}
+			if _, err := tx.Exec(ctx, `INSERT INTO observers(id,public_key) VALUES ($1,$2)`, id, id[:]); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO packet_observations(packet_hash,observer_id,iata,heard_at,path_length_byte,hash_size,hop_count,payload_type,rssi,snr)
+				VALUES ($1,$2,'YVR',$3,0,1,0,4,-80,5)`, []byte{hash}, id, heard); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	now := at(12, 37, 1)
+	hear(0x01, at(11, 37, 1).Add(-time.Microsecond)) // just before the window
+	hear(0x03, now)                                  // the end is not in it
+	times := []time.Time{at(11, 37, 1)}              // the start is
+	for range 17 {
+		times = append(times, at(11, 45, 0))
+	}
+	last := at(12, 10, 0)
+	hear(0x02, append(times, last)...)
+
+	store := &Store{q: sqlc.New(tx)}
+	look := func(window time.Duration, now time.Time) *api.NodeActivity {
+		t.Helper()
+		a, err := store.nodeActivityAt(ctx, node, window, now, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	packets := func(a *api.NodeActivity) int64 {
+		if a.Summary.DistinctPackets == nil {
+			return -1
+		}
+		return *a.Summary.DistinctPackets
+	}
+	hour := func(label string) {
+		t.Helper()
+		a := look(time.Hour, now)
+		if a.Summary.Observations != 19 || packets(a) != 1 || a.WindowStart != at(11, 37, 1).UnixMilli() || a.WindowEnd != now.UnixMilli() || a.RequestedStart != nil {
+			t.Errorf("%s: %+v, %d packets, %d to %d", label, a.Summary, packets(a), a.WindowStart, a.WindowEnd)
+		}
+		if a.Summary.LastHeardAt == nil || *a.Summary.LastHeardAt != last.UnixMilli() {
+			t.Errorf("%s: last heard %v", label, a.Summary.LastHeardAt)
+		}
+		// The newest packet at all is another one, heard after the window's last.
+		if a.Latest == nil || a.Latest.PacketHash != "03" {
+			t.Errorf("%s: latest %+v", label, a.Latest)
+		}
+	}
+	hour("raw")
+	if a := look(24*time.Hour, now); a.Summary.Observations != 20 || packets(a) != 2 {
+		t.Errorf("24h: %+v, %d packets", a.Summary, packets(a))
+	}
+	if a := look(time.Hour, at(12, 0, 0)); a.Summary.Observations != 19 || a.WindowStart != at(11, 0, 0).UnixMilli() {
+		t.Errorf("on the hour: %+v from %d", a.Summary, a.WindowStart)
+	}
+
+	// Rolled hours are not read raw as well, and the part-hour before them still is.
+	if _, err := tx.Exec(ctx, `INSERT INTO analytics_rollup_hours (hour, status) VALUES ($1, 'missing')`, at(11, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if outcome, _, err := rollHour(ctx, tx, at(11, 0, 0)); err != nil || outcome != RollComplete {
+		t.Fatalf("roll: %v %v", outcome, err)
+	}
+	hour("rolled")
+
+	// Once retention has passed the start, the part-hour cannot be counted: the window shrinks and says so.
+	if _, err := tx.Exec(ctx, `UPDATE analytics_raw_state SET raw_deleted_before = $1`, at(11, 20, 0)); err != nil {
+		t.Fatal(err)
+	}
+	a := look(time.Hour, now)
+	if a.RequestedStart == nil || *a.RequestedStart != at(11, 37, 1).UnixMilli() || a.WindowStart != at(12, 0, 0).UnixMilli() || a.Summary.Observations != 1 || packets(a) != 1 {
+		t.Errorf("pruned: %+v from %d, asked from %v, %d packets", a.Summary, a.WindowStart, a.RequestedStart, packets(a))
+	}
+	// A window that starts on a rolled hour still counts hearings, but not packets: their hashes are gone.
+	if a := look(time.Hour, at(12, 0, 0)); a.Summary.Observations != 19 || a.Summary.DistinctPackets != nil || a.RequestedStart != nil {
+		t.Errorf("rolled and pruned: %+v", a.Summary)
 	}
 }

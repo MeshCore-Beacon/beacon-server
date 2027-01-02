@@ -1393,6 +1393,11 @@ definitions:
       rawFrom:
         description: start of the raw tail, epoch ms
         type: integer
+      requestedStart:
+        description: |-
+          RequestedStart is set when an exact window was asked for and windowStart had to be later: the raw rows
+          between them are gone, so what was heard then is unknown. Epoch ms.
+        type: integer
       rolledUntil:
         description: |-
           Hours before rolledUntil come from rollups and from rawFrom on from raw rows; when rawFrom is later, the
@@ -1404,7 +1409,7 @@ definitions:
         description: exclusive, epoch ms; the last hour is still filling
         type: integer
       windowStart:
-        description: inclusive, epoch ms, on the hour
+        description: inclusive, epoch ms, on the hour unless the window is exact
         type: integer
     type: object
   github_com_MeshCore-Beacon_beacon-server_internal_api.NodeActivityLatest:
@@ -1432,8 +1437,15 @@ definitions:
     type: object
   github_com_MeshCore-Beacon_beacon-server_internal_api.NodeActivitySummary:
     properties:
+      distinctPackets:
+        description: |-
+          Exact windows only. DistinctPackets is how many different packets the hearings were of, left out when raw
+          rows for part of the window are gone; LastHeardAt is the newest hearing still stored in it, epoch ms.
+        type: integer
       hopAvg:
         type: number
+      lastHeardAt:
+        type: integer
       observations:
         type: integer
       rssiAvg:
@@ -7242,6 +7254,12 @@ paths:
         in: query
         name: range
         type: string
+      - description: Cover the whole range instead of starting at its first whole
+          hour, and count distinct packets. The first point can then start before
+          windowStart
+        in: query
+        name: exact
+        type: boolean
       produces:
       - application/json
       responses:

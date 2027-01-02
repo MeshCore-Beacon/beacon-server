@@ -1953,6 +1953,21 @@ func (mr *MockQuerierMockRecorder) GetNodeActivityHourly(ctx, arg any) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetNodeActivityHourly", reflect.TypeOf((*MockQuerier)(nil).GetNodeActivityHourly), ctx, arg)
 }
 
+// GetNodeActivityPackets mocks base method.
+func (m *MockQuerier) GetNodeActivityPackets(ctx context.Context, arg db.GetNodeActivityPacketsParams) (db.GetNodeActivityPacketsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetNodeActivityPackets", ctx, arg)
+	ret0, _ := ret[0].(db.GetNodeActivityPacketsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetNodeActivityPackets indicates an expected call of GetNodeActivityPackets.
+func (mr *MockQuerierMockRecorder) GetNodeActivityPackets(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetNodeActivityPackets", reflect.TypeOf((*MockQuerier)(nil).GetNodeActivityPackets), ctx, arg)
+}
+
 // GetNodeByID mocks base method.
 func (m *MockQuerier) GetNodeByID(ctx context.Context, id uuid.UUID) (db.GetNodeByIDRow, error) {
 	m.ctrl.T.Helper()

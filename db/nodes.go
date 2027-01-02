@@ -338,21 +338,45 @@ const nodeActivityLateSlack = 30 * time.Minute
 // GetNodeActivity returns hourly heard-activity for the packets a node originated: the hourly rollup plus raw
 // rows for the unrolled tail. Range is left empty for the handler to fill.
 func (s *Store) GetNodeActivity(ctx context.Context, nodeID uuid.UUID, window time.Duration) (*api.NodeActivity, error) {
-	return s.nodeActivityAt(ctx, nodeID, window, time.Now().UTC())
+	return s.nodeActivityAt(ctx, nodeID, window, time.Now().UTC(), false)
 }
 
-// nodeActivityAt is GetNodeActivity as of now, which tests hold still.
-func (s *Store) nodeActivityAt(ctx context.Context, nodeID uuid.UUID, window time.Duration, now time.Time) (*api.NodeActivity, error) {
+// GetNodeActivityExact is GetNodeActivity over the whole window asked for: its first part-hour comes from raw rows.
+func (s *Store) GetNodeActivityExact(ctx context.Context, nodeID uuid.UUID, window time.Duration) (*api.NodeActivity, error) {
+	return s.nodeActivityAt(ctx, nodeID, window, time.Now().UTC(), true)
+}
+
+// nodeActivityAt is GetNodeActivity, or with exact GetNodeActivityExact, as of now, which tests hold still.
+func (s *Store) nodeActivityAt(ctx context.Context, nodeID uuid.UUID, window time.Duration, now time.Time, exact bool) (*api.NodeActivity, error) {
 	pubkey, err := s.q.GetNodePublicKey(ctx, nodeID)
 	if err != nil {
 		return nil, err
 	}
 	until := now
 	since := until.Add(-window)
-	if !since.Equal(since.Truncate(time.Hour)) {
-		since = since.Truncate(time.Hour).Add(time.Hour)
+	wholeHour := since.Truncate(time.Hour)
+	if !since.Equal(wholeHour) {
+		wholeHour = wholeHour.Add(time.Hour)
 	}
-	activity := &api.NodeActivity{WindowStart: since.UnixMilli(), WindowEnd: until.UnixMilli(), GeneratedAt: now.UnixMilli()}
+	var rawFloor time.Time // everything heard from here on is still stored raw
+	var requested *int64
+	if exact {
+		since = since.Truncate(time.Millisecond) // as the response reports it
+		deleted, err := s.q.GetRawDeletedBefore(ctx)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		if deleted.Valid {
+			rawFloor = deleted.Time.Add(30*time.Minute + time.Microsecond)
+		}
+		if since.Before(rawFloor) && since.Before(wholeHour) {
+			requested = new(since.UnixMilli())
+			since = wholeHour
+		}
+	} else {
+		since = wholeHour
+	}
+	activity := &api.NodeActivity{RequestedStart: requested, WindowStart: since.UnixMilli(), WindowEnd: until.UnixMilli(), GeneratedAt: now.UnixMilli()}
 	// Unrolled hours read raw rows from the rollup watermark, at most activityRawTail back.
 	watermark, err := s.q.GetLatestCompleteRollupHour(ctx)
 	if err != nil {
@@ -367,22 +391,35 @@ func (s *Store) nodeActivityAt(ctx context.Context, nodeID uuid.UUID, window tim
 		}
 	}
 	activity.RawFrom = new(tailStart.UnixMilli())
-	rawFrom := tailStart
-	if since.After(rawFrom) {
-		rawFrom = since
+	read := func(since, until, tailStart time.Time) ([]sqlc.GetNodeActivityHourlyRow, error) {
+		rawFrom := tailStart
+		if since.After(rawFrom) {
+			rawFrom = since
+		}
+		return s.q.GetNodeActivityHourly(ctx, sqlc.GetNodeActivityHourlyParams{
+			OriginPubkey: pubkey,
+			Since:        ts(since),
+			Until:        ts(until),
+			TailStart:    ts(tailStart),
+			PacketFrom:   ts(rawFrom.Add(-nodeActivityPacketLead)),
+			LateFrom:     ts(rawFrom.Add(-nodeActivityLateSlack)),
+			PacketUntil:  ts(until.Add(30 * time.Minute)),
+		})
 	}
-	rows, err := s.q.GetNodeActivityHourly(ctx, sqlc.GetNodeActivityHourlyParams{
-		OriginPubkey: pubkey,
-		Since:        ts(since),
-		Until:        ts(until),
-		TailStart:    ts(tailStart),
-		PacketFrom:   ts(rawFrom.Add(-nodeActivityPacketLead)),
-		LateFrom:     ts(rawFrom.Add(-nodeActivityLateSlack)),
-		PacketUntil:  ts(until.Add(30 * time.Minute)),
-	})
+	var rows []sqlc.GetNodeActivityHourlyRow
+	bodyFrom := since
+	if since.Before(wholeHour) && since.Before(tailStart) {
+		// The first part-hour is rolled up only as a whole, so count it raw and start the rollups after it.
+		if rows, err = read(since, wholeHour, since); err != nil {
+			return nil, err
+		}
+		bodyFrom = wholeHour
+	}
+	body, err := read(bodyFrom, until, tailStart)
 	if err != nil {
 		return nil, err
 	}
+	rows = append(rows, body...)
 	var total nodeActivitySums
 	activity.Points = make([]api.NodeActivityPoint, 0, len(rows))
 	for _, r := range rows {
@@ -400,6 +437,25 @@ func (s *Store) nodeActivityAt(ctx context.Context, nodeID uuid.UUID, window tim
 	}
 	activity.Summary.Observations = total.observations
 	activity.Summary.SNRAvg, activity.Summary.RSSIAvg, activity.Summary.HopAvg = total.averages()
+	if exact {
+		from := since
+		if from.Before(rawFloor) {
+			from = rawFloor
+		}
+		packets, err := s.q.GetNodeActivityPackets(ctx, sqlc.GetNodeActivityPacketsParams{
+			OriginPubkey: pubkey, Since: ts(from), Until: ts(until),
+			LateFrom: ts(from.Add(-nodeActivityLateSlack)), PacketUntil: ts(until.Add(30 * time.Minute)),
+		})
+		if err != nil {
+			return nil, err
+		}
+		if from.Equal(since) {
+			activity.Summary.DistinctPackets = &packets.Packets
+		}
+		if packets.LastHeardAt.Valid {
+			activity.Summary.LastHeardAt = new(packets.LastHeardAt.Time.UnixMilli())
+		}
+	}
 	latest, err := s.q.GetNodeLatestPacket(ctx, pubkey)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):

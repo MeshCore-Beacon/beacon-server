@@ -5075,6 +5075,12 @@ const docTemplate = `{
                         "description": "Trailing hourly window as a Go duration, from 1h to 720h (default 24h)",
                         "name": "range",
                         "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Cover the whole range instead of starting at its first whole hour, and count distinct packets. The first point can then start before windowStart",
+                        "name": "exact",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -10060,6 +10066,10 @@ const docTemplate = `{
                     "description": "start of the raw tail, epoch ms",
                     "type": "integer"
                 },
+                "requestedStart": {
+                    "description": "RequestedStart is set when an exact window was asked for and windowStart had to be later: the raw rows\nbetween them are gone, so what was heard then is unknown. Epoch ms.",
+                    "type": "integer"
+                },
                 "rolledUntil": {
                     "description": "Hours before rolledUntil come from rollups and from rawFrom on from raw rows; when rawFrom is later, the\nhours between are uncovered, not quiet.",
                     "type": "integer"
@@ -10072,7 +10082,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "windowStart": {
-                    "description": "inclusive, epoch ms, on the hour",
+                    "description": "inclusive, epoch ms, on the hour unless the window is exact",
                     "type": "integer"
                 }
             }
@@ -10114,8 +10124,15 @@ const docTemplate = `{
         "github_com_MeshCore-Beacon_beacon-server_internal_api.NodeActivitySummary": {
             "type": "object",
             "properties": {
+                "distinctPackets": {
+                    "description": "Exact windows only. DistinctPackets is how many different packets the hearings were of, left out when raw\nrows for part of the window are gone; LastHeardAt is the newest hearing still stored in it, epoch ms.",
+                    "type": "integer"
+                },
                 "hopAvg": {
                     "type": "number"
+                },
+                "lastHeardAt": {
+                    "type": "integer"
                 },
                 "observations": {
                     "type": "integer"

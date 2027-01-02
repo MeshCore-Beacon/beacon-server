@@ -266,6 +266,9 @@ type Querier interface {
 	// the node's packets first heard in [@packet_from, @packet_until) and through its older packets heard again
 	// since @late_from. Each branch reads one range of an (origin_pubkey, time) index, and no packet is in both.
 	GetNodeActivityHourly(ctx context.Context, arg GetNodeActivityHourlyParams) ([]GetNodeActivityHourlyRow, error)
+	// How many distinct packets a node originated were heard in [@since, @until) and when one last was, from raw rows.
+	// @late_from and @packet_until widen the packet bounds by the ingest clamp; the hearings decide.
+	GetNodeActivityPackets(ctx context.Context, arg GetNodeActivityPacketsParams) (GetNodeActivityPacketsRow, error)
 	GetNodeByID(ctx context.Context, id uuid.UUID) (GetNodeByIDRow, error)
 	GetNodeByPubkey(ctx context.Context, publicKey []byte) (uuid.UUID, error)
 	// The node's most recently first-heard packet, one probe of idx_packets_origin.

@@ -194,6 +194,10 @@ func (s *stubReader) GetObserverActivity(_ context.Context, _ uuid.UUID, _, _ ti
 	return nil, nil
 }
 
+func (s *stubReader) GetNodeActivityExact(_ context.Context, _ uuid.UUID, _ time.Duration) (*api.NodeActivity, error) {
+	return nil, nil
+}
+
 func (s *stubReader) GetNodeActivity(_ context.Context, _ uuid.UUID, _ time.Duration) (*api.NodeActivity, error) {
 	return nil, nil
 }

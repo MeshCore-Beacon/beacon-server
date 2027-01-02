@@ -398,6 +398,7 @@ func listNodeObservations(reader api.Reader) http.HandlerFunc {
 //	@Produce	json
 //	@Param		nodeId	path		string	true	"Node UUID"
 //	@Param		range	query		string	false	"Trailing hourly window as a Go duration, from 1h to 720h (default 24h)"
+//	@Param		exact	query		bool	false	"Cover the whole range instead of starting at its first whole hour, and count distinct packets. The first point can then start before windowStart"
 //	@Success	200		{object}	api.NodeActivity
 //	@Failure	400		{object}	handlers.APIError
 //	@Failure	404		{object}	handlers.APIError
@@ -420,7 +421,18 @@ func getNodeActivity(reader api.Reader) http.HandlerFunc {
 			respondError(w, http.StatusBadRequest, "invalid range, use a duration from 1h to 720h e.g. 24h, 168h, 720h")
 			return
 		}
-		activity, err := reader.GetNodeActivity(r.Context(), nodeID, window)
+		read := reader.GetNodeActivity
+		if v := r.URL.Query().Get("exact"); v != "" {
+			exact, err := strconv.ParseBool(v)
+			if err != nil {
+				respondError(w, http.StatusBadRequest, "invalid exact value")
+				return
+			}
+			if exact {
+				read = reader.GetNodeActivityExact
+			}
+		}
+		activity, err := read(r.Context(), nodeID, window)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows), err == nil && activity == nil:
 			respondError(w, http.StatusNotFound, "node not found")
