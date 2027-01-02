@@ -6,11 +6,14 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"regexp"
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/MeshCore-Beacon/beacon-server/internal/api"
 )
 
 const (
@@ -26,15 +29,23 @@ type resourceRoute struct {
 	title    string
 	desc     string
 	pattern  *regexp.Regexp
-	path     func(m []string) (string, url.Values)
+	read     resourceRead
+	finish   func(raw json.RawMessage, answer map[string]any) error // adds what the read leaves to be worked out; may be nil
 }
 
-func route(template, name, title, desc, pattern string, path func(m []string) (string, url.Values)) resourceRoute {
-	return resourceRoute{template: template, name: name, title: title, desc: desc, pattern: regexp.MustCompile("^" + pattern + "$"), path: path}
+// resourceRead turns what the pattern matched into a read. It may look things up first.
+type resourceRead func(ctx context.Context, s *service, m []string) (path string, params url.Values, err error)
+
+func route(template, name, title, desc, pattern string, read resourceRead) resourceRoute {
+	return resourceRoute{template: template, name: name, title: title, desc: desc, pattern: regexp.MustCompile("^" + pattern + "$"), read: read}
 }
 
-func plain(prefix, suffix string) func(m []string) (string, url.Values) {
-	return func(m []string) (string, url.Values) { return prefix + strings.ToLower(m[1]) + suffix, nil }
+func plain(prefix, suffix string) resourceRead { return with(prefix, suffix, nil) }
+
+func with(prefix, suffix string, params url.Values) resourceRead {
+	return func(_ context.Context, _ *service, m []string) (string, url.Values, error) {
+		return prefix + strings.ToLower(m[1]) + suffix, params, nil
+	}
 }
 
 var resourceRoutes = []resourceRoute{
@@ -47,7 +58,7 @@ var resourceRoutes = []resourceRoute{
 	route("beacon://nodes/{id}/neighbors", "node-neighbors", "Node neighbors", "Nodes heard next to this one.",
 		`beacon://nodes/`+id36+`/neighbors`, plain("/nodes/", "/neighbors")),
 	route("beacon://nodes/{id}/activity", "node-activity", "Node activity", "Hourly heard-activity for the last 24 hours.",
-		`beacon://nodes/`+id36+`/activity`, plain("/nodes/", "/activity")),
+		`beacon://nodes/`+id36+`/activity`, with("/nodes/", "/activity", activityParams(""))).finishing(activityValidity),
 	route("beacon://observers/{id}", "observer", "Observer", "One observer's details. Supports live update notices.",
 		`beacon://observers/`+id36, plain("/observers/", "")),
 	route("beacon://packets/{hash}", "packet", "Packet", "One packet with its observations.",
@@ -59,84 +70,129 @@ var resourceRoutes = []resourceRoute{
 	route("beacon://regions/{id}", "region", "Region", "One region and its IATA codes.",
 		`beacon://regions/([0-9]{1,9})`, plain("/regions/", "")),
 	route("beacon://iatas/{iata}", "iata", "IATA area", "One IATA area.",
-		`beacon://iatas/([A-Za-z0-9]{2,8})`, func(m []string) (string, url.Values) { return "/iatas/" + strings.ToUpper(m[1]), nil }),
-	route("beacon://iatas/{iata}/overview", "iata-overview", "IATA area overview", "Activity in one IATA area over the last 24 rolled hours.",
-		`beacon://iatas/([A-Za-z0-9]{2,8})/overview`, func(m []string) (string, url.Values) {
-			return "/stats/overview", url.Values{"iatas": {strings.ToUpper(m[1])}}
+		`beacon://iatas/([A-Za-z0-9]{2,8})`, func(_ context.Context, _ *service, m []string) (string, url.Values, error) {
+			return "/iatas/" + strings.ToUpper(m[1]), nil, nil
 		}),
+	route("beacon://iatas/{iata}/overview", "iata-overview", "IATA area overview", "Activity in one IATA area over a fixed window of 24 hours. coverage and missingHours say how much of it the totals hold.",
+		`beacon://iatas/([A-Za-z0-9]{2,8})/overview`, func(ctx context.Context, s *service, m []string) (string, url.Values, error) {
+			q, err := s.inArea(ctx, areaInput{IATA: &m[1]}) // the read itself answers zeros for a code nobody knows
+			if err != nil {
+				return "", nil, err
+			}
+			return "/stats/overview", q.params, nil
+		}).finishing(overviewValidity),
 }
 
-func (s *service) registerResources() {
+func (r resourceRoute) finishing(finish func(json.RawMessage, map[string]any) error) resourceRoute {
+	r.finish = finish
+	return r
+}
+
+// overviewValidity says how much of its window an overview counted. Totals over no hours at all become null: the
+// zeros there are not counts.
+func overviewValidity(raw json.RawMessage, answer map[string]any) error {
+	var o api.StatsOverview
+	if err := decode(raw, &o); err != nil {
+		return err
+	}
+	h := overviewHours(o)
+	answer["coverage"] = h.coverage()
+	if h.coverage() == coverageNone {
+		answer["reason"] = noCompleteHours
+		for total := range overviewTotals(o) {
+			answer[total] = nil
+		}
+	}
+	return nil
+}
+
+// activityValidity says how much of its window a node's activity is known for, as the tools do.
+func activityValidity(raw json.RawMessage, answer map[string]any) error {
+	var act api.NodeActivity
+	if err := decode(raw, &act); err != nil {
+		return err
+	}
+	answer["coverage"] = activityCoverage(&act)
+	unknownActivity(&act).describe(answer)
+	if summary, ok := answer["summary"].(map[string]any); ok && act.Summary.Observations == 0 && activityCoverage(&act) == coverageNone {
+		summary["observations"] = nil
+	}
+	return nil
+}
+
+func (s *service) addResources() {
 	for _, r := range resourceRoutes {
 		s.server.AddResourceTemplate(&sdk.ResourceTemplate{
 			URITemplate: r.template, Name: r.name, Title: r.title, Description: r.desc, MIMEType: jsonT,
-		}, s.readResource)
+		}, func(ctx context.Context, req *sdk.ReadResourceRequest) (*sdk.ReadResourceResult, error) {
+			// A template matches any text in its variables; the pattern takes only what an identifier can hold.
+			m := r.pattern.FindStringSubmatch(req.Params.URI)
+			if m == nil {
+				return nil, sdk.ResourceNotFoundError(cleanString(req.Params.URI, 200))
+			}
+			path, q, err := r.read(ctx, s, m)
+			var unknown *verdict
+			if errors.As(err, &unknown) {
+				return nil, sdk.ResourceNotFoundError(req.Params.URI)
+			} else if err != nil {
+				return nil, err
+			}
+			return s.jsonResource(ctx, req.Params.URI, path, q, r.finish)
+		})
 	}
 	s.server.AddResource(&sdk.Resource{
 		URI: "beacon://server/info", Name: "server-info", Title: "Server info", MIMEType: jsonT,
 		Description: "Server version, features and display units.",
-	}, s.readResource)
+	}, func(ctx context.Context, req *sdk.ReadResourceRequest) (*sdk.ReadResourceResult, error) {
+		return s.jsonResource(ctx, req.Params.URI, "/info", nil, nil)
+	})
 	s.server.AddResource(&sdk.Resource{
-		URI: "beacon://docs/overview", Name: "overview", Title: "How to use this server", MIMEType: "text/markdown",
+		URI: overviewURI, Name: "overview", Title: "How to use this server", MIMEType: "text/markdown",
 		Description: "MeshCore concepts and the tools this server offers.",
-	}, s.readResource)
+	}, func(context.Context, *sdk.ReadResourceRequest) (*sdk.ReadResourceResult, error) {
+		return contents(s.guide()), nil
+	})
 }
 
-// readResource answers every resource. The budget and concurrency slot come from limitMiddleware.
-func (s *service) readResource(ctx context.Context, req *sdk.ReadResourceRequest) (*sdk.ReadResourceResult, error) {
-	uri := req.Params.URI
-	if len(uri) > 200 {
-		return nil, sdk.ResourceNotFoundError("")
-	}
-	switch uri {
-	case "beacon://docs/overview":
-		return textResource(uri, "text/markdown", s.overview()), nil
-	case "beacon://server/info":
-		return s.jsonResource(ctx, uri, "/info", nil)
-	}
-	for _, r := range resourceRoutes {
-		if m := r.pattern.FindStringSubmatch(uri); m != nil {
-			path, q := r.path(m)
-			return s.jsonResource(ctx, uri, path, q)
-		}
-	}
-	if body, mime, ok := s.skillResource(uri); ok {
-		return textResource(uri, mime, body), nil
-	}
-	return nil, sdk.ResourceNotFoundError(uri)
+const overviewURI = "beacon://docs/overview"
+
+// contents wraps a text. The SDK fills in the URI and the media type.
+func contents(text string) *sdk.ReadResourceResult {
+	return &sdk.ReadResourceResult{Contents: []*sdk.ResourceContents{{Text: text}}}
 }
 
-func (s *service) jsonResource(ctx context.Context, uri, path string, q url.Values) (*sdk.ReadResourceResult, error) {
+func (s *service) jsonResource(ctx context.Context, uri, path string, q url.Values, finish func(json.RawMessage, map[string]any) error) (*sdk.ReadResourceResult, error) {
 	raw, err := s.get(ctx, path, q)
 	if err != nil {
 		if ce, ok := err.(*callError); ok && ce.Code == codeNotFound {
 			return nil, sdk.ResourceNotFoundError(uri)
 		}
-		return nil, publicError(err)
+		return nil, err
 	}
 	sh, err := shape(raw, false)
 	if err != nil {
-		return nil, publicError(err)
+		return nil, err
+	}
+	if finish != nil {
+		if err := finish(raw, sh.object()); err != nil {
+			return nil, err
+		}
 	}
 	body, err := json.Marshal(sh.value)
 	if err != nil || len(body) > resultMaxBytes {
-		return nil, publicError(&callError{Code: codeTooLarge, Message: "This resource is too large to read. Use the matching tool with a limit."})
+		return nil, &callError{Code: codeTooLarge, Message: "This resource is too large to read. Use the matching tool with a limit."}
 	}
-	return textResource(uri, jsonT, string(body)), nil
+	return contents(string(body)), nil
 }
 
-func textResource(uri, mime, text string) *sdk.ReadResourceResult {
-	return &sdk.ReadResourceResult{Contents: []*sdk.ResourceContents{{URI: uri, MIMEType: mime, Text: text}}}
-}
-
-// overview is the server guide as a readable document.
-func (s *service) overview() string {
+// guide is the server instructions and tool list as a readable document.
+func (s *service) guide() string {
 	var b strings.Builder
 	b.WriteString("# MeshCore Beacon\n\n")
 	b.WriteString(instructions)
 	b.WriteString("\n\n## Tools\n\n")
 	for _, t := range s.tools {
-		b.WriteString("- `" + t.name + "`: " + t.desc + "\n")
+		b.WriteString("- `" + t.Name + "`: " + t.Description + "\n")
 	}
 	return b.String()
 }

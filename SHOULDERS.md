@@ -20,6 +20,8 @@ projects that make this possible:
 - [coder/websocket](https://github.com/coder/websocket): WebSocket
   implementation
 - [modelcontextprotocol/go-sdk](https://github.com/modelcontextprotocol/go-sdk): Model Context Protocol server for the optional /mcp endpoint
+- [google/jsonschema-go](https://github.com/google/jsonschema-go): JSON Schemas for the
+  arguments of the /mcp tools
 - [swaggo/swag](https://github.com/swaggo/swag): OpenAPI documentation
   generation
 - [godotenv](https://github.com/joho/godotenv): .env file loading

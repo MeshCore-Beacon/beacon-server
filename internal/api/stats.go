@@ -38,6 +38,10 @@ type StatsOverview struct {
 	WindowHours       int   `json:"windowHours"` // complete rolled hours the totals cover, at most 24
 	Since             int64 `json:"since"`       // epoch ms, start of the window
 	Until             int64 `json:"until"`       // epoch ms, exclusive end of the window
+	// MissingHours are the hours in the window the totals leave out, epoch ms: their rollup is not there yet or
+	// their raw rows were deleted first. They say nothing about traffic.
+	MissingHours []int64 `json:"missingHours"`
+	Revision     int64   `json:"revision"` // the rollup revision the totals were read at, as in StatsSeries
 }
 
 // StatsSeries is hourly network activity read from the analytics rollups. Only complete
@@ -184,4 +188,15 @@ type ClockDriftEntry struct {
 	ClockDriftSeconds int        `json:"clockDriftSeconds"` // signed; +ve = device ahead of server
 	ClockCheckedAt    int64      `json:"clockCheckedAt"`    // epoch ms
 	IATAs             []NodeIATA `json:"iatas,omitempty"`   // IATAs this node has been heard in
+}
+
+// MissingHours lists the hours of a series that are not complete.
+func (s StatsSeries) MissingHours() []int64 {
+	missing := []int64{}
+	for _, h := range s.Hours {
+		if h.Status != "complete" {
+			missing = append(missing, h.Hour)
+		}
+	}
+	return missing
 }

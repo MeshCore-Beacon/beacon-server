@@ -64,7 +64,7 @@ activity, and bounded observer-directory slices that cannot use a completed whol
 Historical stats windows snap to UTC hours on the server, and responses report the
 effective window. The observer directory preserves exact millisecond bounds instead.
 `/stats/overview` spans the 24 newest eligible hours; its `windowHours` counts the complete
-ones its totals cover.
+ones its totals cover and its `missingHours` lists the others.
 
 ## Observer directory
 

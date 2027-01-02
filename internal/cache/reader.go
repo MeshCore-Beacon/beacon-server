@@ -28,7 +28,7 @@ const (
 	keyScopeNames               = "beacon:scope:names"
 	keyScopeStats               = "beacon:scope:stats"
 	keyScopeByNamePrefix        = "beacon:scope:name:"
-	keyStatsOverviewPrefix      = "beacon:stats:overview:"
+	keyStatsOverviewPrefix      = "beacon:stats:overview-v2:" // renamed when missingHours was added: without it an old entry reads as complete
 	keyStatsObservationsPrefix  = "beacon:stats:observations:"
 	keySignalStatsPrefix        = "beacon:stats:signal:"
 	keyStatsSeriesPrefix        = "beacon:stats:series:"
@@ -257,6 +257,19 @@ func (cr *CachedReader) GetNodeActivity(ctx context.Context, nodeID uuid.UUID, w
 	return getOrSet(ctx, cr.c, key, observerActivityTTL, func(ctx context.Context) (*api.NodeActivity, error) {
 		return cr.inner.GetNodeActivity(ctx, nodeID, window)
 	})
+}
+
+// GetNodeActivityExact implements [api.Reader].
+func (cr *CachedReader) GetNodeActivityExact(ctx context.Context, nodeID uuid.UUID, window time.Duration) (*api.NodeActivity, error) {
+	key := keyNodeActivityPrefix + "exact:" + nodeID.String() + ":" + window.String()
+	return getOrSet(ctx, cr.c, key, observerActivityTTL, func(ctx context.Context) (*api.NodeActivity, error) {
+		return cr.inner.GetNodeActivityExact(ctx, nodeID, window)
+	})
+}
+
+// FindEntities implements [api.Reader].
+func (cr *CachedReader) FindEntities(ctx context.Context, q api.EntityQuery) (api.EntityMatches, error) {
+	return cr.inner.FindEntities(ctx, q)
 }
 
 // GetNodesByIDs implements [api.Reader].

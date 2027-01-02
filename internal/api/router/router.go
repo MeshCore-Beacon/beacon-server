@@ -198,12 +198,13 @@ func New(h *hub.Hub, reader api.Reader, workers []*ingest.Worker, opts Options) 
 	return r
 }
 
-// mountPublicReads mounts the read-only routes anyone may call. MCP dispatches to the same set, so a
-// route added here must also be classified in mcp.Catalog (TestPublicReadsAreClassified).
+// mountPublicReads mounts the read-only routes anyone may call. MCP tools read through the same set, so
+// nothing private may be added here (TestMCPReachesOnlyPublicReads).
 func mountPublicReads(r chi.Router, reader api.Reader, workers []*ingest.Worker, opts Options, info api.Info) {
 	r.Mount("/packets", handlers.PacketsRouter(reader))
 	r.Mount("/nodes", handlers.NodesRouter(reader, opts.PollingEnabled))
 	r.Mount("/brokers", handlers.BrokersRouter(workers, reader))
+	r.Mount("/entities", handlers.EntitiesRouter(reader))
 	r.Mount("/observers", handlers.ObserversRouter(reader))
 	r.Mount("/channels", handlers.ChannelsRouter(reader))
 	r.Mount("/messages", handlers.MessagesRouter(reader))

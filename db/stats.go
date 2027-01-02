@@ -40,7 +40,7 @@ func pgUUID(id pgtype.UUID) *uuid.UUID {
 }
 
 // GetStatsOverview summarises the 24 most recent hours that can have been rolled;
-// WindowHours counts the complete ones the totals actually cover.
+// WindowHours counts the complete ones the totals actually cover and MissingHours lists the others.
 func (s *Store) GetStatsOverview(ctx context.Context, iatas []string) (*api.StatsOverview, error) {
 	until := time.Now().UTC().Add(-rollupDelay).Truncate(time.Hour).Add(time.Hour)
 	since := until.Add(-24 * time.Hour)
@@ -56,6 +56,8 @@ func (s *Store) GetStatsOverview(ctx context.Context, iatas []string) (*api.Stat
 		WindowHours:       series.CompleteHours,
 		Since:             since.UnixMilli(),
 		Until:             until.UnixMilli(),
+		MissingHours:      series.MissingHours(),
+		Revision:          series.Revision,
 	}, nil
 }
 
@@ -75,8 +77,13 @@ func (s *Store) GetStatsObservations(ctx context.Context, iatas []string, since 
 	return points, nil
 }
 
-func (s *Store) GetStatsPayloadBreakdown(ctx context.Context, iatas []string, since time.Time) ([]api.PayloadBreakdownItem, error) {
-	rows, err := s.q.GetStatsPayloadBreakdown(ctx, sqlc.GetStatsPayloadBreakdownParams{Iatas: iatas, Since: rollupSince(since, 24*time.Hour)})
+func (s *Store) GetStatsPayloadBreakdown(ctx context.Context, iatas []string, since, until time.Time) ([]api.PayloadBreakdownItem, error) {
+	if until.IsZero() {
+		until = time.Now().Add(time.Hour) // no hour after the current one exists
+	}
+	rows, err := s.q.GetStatsPayloadBreakdown(ctx, sqlc.GetStatsPayloadBreakdownParams{
+		Iatas: iatas, Since: rollupSince(since, 24*time.Hour), Until: ts(until.UTC().Truncate(time.Hour)),
+	})
 	if err != nil {
 		return nil, err
 	}

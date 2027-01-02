@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -99,6 +100,7 @@ const latestReadingsWindow = 7 * 24 * time.Hour
 //	@Param		iatas		query		string	false	"Filter by multiple IATA codes, comma-separated e.g. YVR,YYJ"
 //	@Param		regionId	query		int		false	"Filter by region ID, expands to member IATAs"
 //	@Param		region		query		string	false	"Filter by region slug, expands to member IATAs"
+//	@Param		names		query		bool	false	"Include each node's name (true/false); omit for none"
 //	@Success	200			{object}	api.NodeLatestReadings
 //	@Failure	400			{object}	handlers.APIError
 //	@Failure	500			{object}	handlers.APIError
@@ -123,6 +125,31 @@ func listLatestNodeReadings(reader api.Reader) http.HandlerFunc {
 		}
 		if items == nil {
 			items = []api.NodeLatestReading{}
+		}
+		if v := r.URL.Query().Get("names"); v != "" {
+			want, err := strconv.ParseBool(v)
+			if err != nil {
+				respondError(w, http.StatusBadRequest, "invalid names value")
+				return
+			}
+			if want && len(items) > 0 {
+				ids := make([]uuid.UUID, len(items))
+				for i, item := range items {
+					ids[i] = item.NodeID
+				}
+				nodes, err := reader.GetNodesByIDs(r.Context(), ids)
+				if err != nil {
+					respondReaderError(w, err, "internal server error")
+					return
+				}
+				// The reader may hand out a cached slice; name a copy.
+				items = slices.Clone(items)
+				for i := range items {
+					if node := nodes[items[i].NodeID]; node != nil {
+						items[i].NodeName = node.Name
+					}
+				}
+			}
 		}
 		respond(w, http.StatusOK, api.NodeLatestReadings{GeneratedAt: now.UnixMilli(), Items: items})
 	}
@@ -398,6 +425,7 @@ func listNodeObservations(reader api.Reader) http.HandlerFunc {
 //	@Produce	json
 //	@Param		nodeId	path		string	true	"Node UUID"
 //	@Param		range	query		string	false	"Trailing hourly window as a Go duration, from 1h to 720h (default 24h)"
+//	@Param		exact	query		bool	false	"Cover the whole range instead of starting at its first whole hour, and count distinct packets. The first point can then start before windowStart"
 //	@Success	200		{object}	api.NodeActivity
 //	@Failure	400		{object}	handlers.APIError
 //	@Failure	404		{object}	handlers.APIError
@@ -420,7 +448,18 @@ func getNodeActivity(reader api.Reader) http.HandlerFunc {
 			respondError(w, http.StatusBadRequest, "invalid range, use a duration from 1h to 720h e.g. 24h, 168h, 720h")
 			return
 		}
-		activity, err := reader.GetNodeActivity(r.Context(), nodeID, window)
+		read := reader.GetNodeActivity
+		if v := r.URL.Query().Get("exact"); v != "" {
+			exact, err := strconv.ParseBool(v)
+			if err != nil {
+				respondError(w, http.StatusBadRequest, "invalid exact value")
+				return
+			}
+			if exact {
+				read = reader.GetNodeActivityExact
+			}
+		}
+		activity, err := read(r.Context(), nodeID, window)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows), err == nil && activity == nil:
 			respondError(w, http.StatusNotFound, "node not found")

@@ -937,6 +937,45 @@ func (q *Queries) GetNodeActivityHourly(ctx context.Context, arg GetNodeActivity
 	return items, nil
 }
 
+const getNodeActivityPackets = `-- name: GetNodeActivityPackets :one
+SELECT count(*)::bigint AS packets, max(h.heard_at)::timestamptz AS last_heard_at
+FROM packets p
+CROSS JOIN LATERAL (SELECT max(po.heard_at) AS heard_at FROM packet_observations po
+                    WHERE po.packet_hash = p.packet_hash
+                      AND po.heard_at >= $1::timestamptz AND po.heard_at < $2::timestamptz) h
+WHERE p.origin_pubkey = $3::bytea
+  AND p.last_heard_at >= $4::timestamptz AND p.first_heard_at < $5::timestamptz
+  AND h.heard_at IS NOT NULL
+`
+
+type GetNodeActivityPacketsParams struct {
+	Since        pgtype.Timestamptz `json:"since"`
+	Until        pgtype.Timestamptz `json:"until"`
+	OriginPubkey []byte             `json:"origin_pubkey"`
+	LateFrom     pgtype.Timestamptz `json:"late_from"`
+	PacketUntil  pgtype.Timestamptz `json:"packet_until"`
+}
+
+type GetNodeActivityPacketsRow struct {
+	Packets     int64              `json:"packets"`
+	LastHeardAt pgtype.Timestamptz `json:"last_heard_at"`
+}
+
+// How many distinct packets a node originated were heard in [@since, @until) and when one last was, from raw rows.
+// @late_from and @packet_until widen the packet bounds by the ingest clamp; the hearings decide.
+func (q *Queries) GetNodeActivityPackets(ctx context.Context, arg GetNodeActivityPacketsParams) (GetNodeActivityPacketsRow, error) {
+	row := q.db.QueryRow(ctx, getNodeActivityPackets,
+		arg.Since,
+		arg.Until,
+		arg.OriginPubkey,
+		arg.LateFrom,
+		arg.PacketUntil,
+	)
+	var i GetNodeActivityPacketsRow
+	err := row.Scan(&i.Packets, &i.LastHeardAt)
+	return i, err
+}
+
 const getNodeByID = `-- name: GetNodeByID :one
 SELECT n.id, n.public_key, n.node_type, n.name, n.latitude, n.longitude, n.location_source, n.last_advert_at, n.supports_multibyte_paths, n.supports_multibyte_traces, n.default_scope_id, n.min_firmware_version, n.first_seen, n.last_seen, n.radio_freq_mhz, n.radio_sf, n.radio_bw_khz, n.metadata, n.device_clock_drift_seconds, n.prev_clock_drift_seconds, ts.name AS default_scope_name,
   EXISTS (SELECT 1 FROM observers o WHERE o.public_key = n.public_key) AS is_observer,
@@ -2469,7 +2508,7 @@ SELECT
   SUM(count)::bigint AS count
 FROM analytics_hourly_payload_breakdown
 WHERE (COALESCE(cardinality($1::bpchar[]), 0) = 0 OR iata = ANY($1::bpchar[]))
-  AND hour >= $2::timestamptz
+  AND hour >= $2::timestamptz AND hour < $3::timestamptz
 GROUP BY payload_type
 ORDER BY count DESC
 `
@@ -2477,6 +2516,7 @@ ORDER BY count DESC
 type GetStatsPayloadBreakdownParams struct {
 	Iatas []string           `json:"iatas"`
 	Since pgtype.Timestamptz `json:"since"`
+	Until pgtype.Timestamptz `json:"until"`
 }
 
 type GetStatsPayloadBreakdownRow struct {
@@ -2484,9 +2524,9 @@ type GetStatsPayloadBreakdownRow struct {
 	Count       int64 `json:"count"`
 }
 
-// Payload-type observation counts since the given hour, from the hourly rollup.
+// Payload-type observation counts for the hours in [@since, @until), from the hourly rollup.
 func (q *Queries) GetStatsPayloadBreakdown(ctx context.Context, arg GetStatsPayloadBreakdownParams) ([]GetStatsPayloadBreakdownRow, error) {
-	rows, err := q.db.Query(ctx, getStatsPayloadBreakdown, arg.Iatas, arg.Since)
+	rows, err := q.db.Query(ctx, getStatsPayloadBreakdown, arg.Iatas, arg.Since, arg.Until)
 	if err != nil {
 		return nil, err
 	}

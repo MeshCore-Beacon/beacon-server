@@ -102,7 +102,7 @@ func TestGetStatsObservations_OK(t *testing.T) {
 func TestGetStatsPayloadBreakdown_OK(t *testing.T) {
 	r := chi.NewRouter()
 	r.Get("/stats/payload-breakdown", getStatsPayloadBreakdown(stubReader{
-		getStatsPayloadBreakdown: func(_ context.Context, _ []string, _ time.Time) ([]api.PayloadBreakdownItem, error) {
+		getStatsPayloadBreakdown: func(_ context.Context, _ []string, _, _ time.Time) ([]api.PayloadBreakdownItem, error) {
 			return []api.PayloadBreakdownItem{{PayloadType: 4, Count: 100}}, nil
 		},
 	}))

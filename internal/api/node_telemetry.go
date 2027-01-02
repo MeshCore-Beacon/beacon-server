@@ -522,7 +522,8 @@ type NodePoller struct {
 // the two readings' times.
 type NodeLatestReading struct {
 	NodeID       uuid.UUID `json:"nodeId"`
-	SampledAt    int64     `json:"sampledAt"` // epoch ms
+	NodeName     *string   `json:"nodeName,omitempty"` // only when names were asked for
+	SampledAt    int64     `json:"sampledAt"`          // epoch ms
 	BatteryMV    *int32    `json:"batteryMv,omitempty"`
 	TemperatureC *float32  `json:"temperatureC,omitempty"`
 }

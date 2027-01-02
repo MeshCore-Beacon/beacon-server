@@ -1699,6 +1699,21 @@ func (mr *MockQuerierMockRecorder) FilterKnownSites(ctx, iatas any) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FilterKnownSites", reflect.TypeOf((*MockQuerier)(nil).FilterKnownSites), ctx, iatas)
 }
 
+// FindEntities mocks base method.
+func (m *MockQuerier) FindEntities(ctx context.Context, arg db.FindEntitiesParams) ([]db.FindEntitiesRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindEntities", ctx, arg)
+	ret0, _ := ret[0].([]db.FindEntitiesRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindEntities indicates an expected call of FindEntities.
+func (mr *MockQuerierMockRecorder) FindEntities(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindEntities", reflect.TypeOf((*MockQuerier)(nil).FindEntities), ctx, arg)
+}
+
 // FinishAlertPass mocks base method.
 func (m *MockQuerier) FinishAlertPass(ctx context.Context, passID uuid.UUID) error {
 	m.ctrl.T.Helper()
@@ -1951,6 +1966,21 @@ func (m *MockQuerier) GetNodeActivityHourly(ctx context.Context, arg db.GetNodeA
 func (mr *MockQuerierMockRecorder) GetNodeActivityHourly(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetNodeActivityHourly", reflect.TypeOf((*MockQuerier)(nil).GetNodeActivityHourly), ctx, arg)
+}
+
+// GetNodeActivityPackets mocks base method.
+func (m *MockQuerier) GetNodeActivityPackets(ctx context.Context, arg db.GetNodeActivityPacketsParams) (db.GetNodeActivityPacketsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetNodeActivityPackets", ctx, arg)
+	ret0, _ := ret[0].(db.GetNodeActivityPacketsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetNodeActivityPackets indicates an expected call of GetNodeActivityPackets.
+func (mr *MockQuerierMockRecorder) GetNodeActivityPackets(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetNodeActivityPackets", reflect.TypeOf((*MockQuerier)(nil).GetNodeActivityPackets), ctx, arg)
 }
 
 // GetNodeByID mocks base method.

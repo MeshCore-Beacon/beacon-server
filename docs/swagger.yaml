@@ -935,6 +935,51 @@ definitions:
       email:
         type: string
     type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.EntityMatch:
+    properties:
+      iatas:
+        description: where a node was heard, or the one area an observer is registered
+          in
+        items:
+          type: string
+        type: array
+      id:
+        type: string
+      kind:
+        enum:
+        - node
+        - observer
+        type: string
+      lastSeen:
+        description: epoch ms
+        type: integer
+      matchType:
+        description: MatchType is id (UUID or whole public key), exact_name, partial_name
+          or key_prefix.
+        enum:
+        - id
+        - exact_name
+        - partial_name
+        - key_prefix
+        type: string
+      name:
+        type: string
+      publicKey:
+        description: 64 lowercase hex
+        type: string
+      type:
+        description: node type name, or the observer's software type
+        type: string
+    type: object
+  github_com_MeshCore-Beacon_beacon-server_internal_api.EntityMatches:
+    properties:
+      hasMore:
+        type: boolean
+      items:
+        items:
+          $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.EntityMatch'
+        type: array
+    type: object
   github_com_MeshCore-Beacon_beacon-server_internal_api.IATA:
     properties:
       displayName:
@@ -1393,6 +1438,11 @@ definitions:
       rawFrom:
         description: start of the raw tail, epoch ms
         type: integer
+      requestedStart:
+        description: |-
+          RequestedStart is set when an exact window was asked for and windowStart had to be later: the raw rows
+          between them are gone, so what was heard then is unknown. Epoch ms.
+        type: integer
       rolledUntil:
         description: |-
           Hours before rolledUntil come from rollups and from rawFrom on from raw rows; when rawFrom is later, the
@@ -1404,7 +1454,7 @@ definitions:
         description: exclusive, epoch ms; the last hour is still filling
         type: integer
       windowStart:
-        description: inclusive, epoch ms, on the hour
+        description: inclusive, epoch ms, on the hour unless the window is exact
         type: integer
     type: object
   github_com_MeshCore-Beacon_beacon-server_internal_api.NodeActivityLatest:
@@ -1432,8 +1482,15 @@ definitions:
     type: object
   github_com_MeshCore-Beacon_beacon-server_internal_api.NodeActivitySummary:
     properties:
+      distinctPackets:
+        description: |-
+          Exact windows only. DistinctPackets is how many different packets the hearings were of, left out when raw
+          rows for part of the window are gone; LastHeardAt is the newest hearing still stored in it, epoch ms.
+        type: integer
       hopAvg:
         type: number
+      lastHeardAt:
+        type: integer
       observations:
         type: integer
       rssiAvg:
@@ -1454,6 +1511,9 @@ definitions:
       batteryMv:
         type: integer
       nodeId:
+        type: string
+      nodeName:
+        description: only when names were asked for
         type: string
       sampledAt:
         description: epoch ms
@@ -3282,6 +3342,16 @@ definitions:
       activeIatas:
         type: integer
       activeObservers:
+        type: integer
+      missingHours:
+        description: |-
+          MissingHours are the hours in the window the totals leave out, epoch ms: their rollup is not there yet or
+          their raw rows were deleted first. They say nothing about traffic.
+        items:
+          type: integer
+        type: array
+      revision:
+        description: the rollup revision the totals were read at, as in StatsSeries
         type: integer
       since:
         description: epoch ms, start of the window
@@ -5729,6 +5799,66 @@ paths:
       summary: List messages for a channel
       tags:
       - Channels
+  /entities:
+    get:
+      description: 'Matches a UUID, a public key (or its first 6+ hex characters)
+        or a name, ignoring case and repeated or outer spaces. Best match first: every
+        exact match comes before any partial one, whatever the limit.'
+      parameters:
+      - description: UUID, name (partial is fine), public key or key prefix
+        in: query
+        name: query
+        required: true
+        type: string
+      - description: Only nodes or only observers; both when omitted
+        enum:
+        - node
+        - observer
+        in: query
+        name: kind
+        type: string
+      - description: Nodes heard in, and observers registered in, any of these comma-separated
+          IATA codes
+        in: query
+        name: iatas
+        type: string
+      - description: Filter by region ID, expands to member IATAs
+        in: query
+        name: regionId
+        type: integer
+      - description: Filter by region slug, expands to member IATAs
+        in: query
+        name: region
+        type: string
+      - description: Max results (default 50); must be positive, values above 200
+          are clamped
+        in: query
+        maximum: 200
+        minimum: 1
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.EntityMatches'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
+        "503":
+          description: 'The read took too long: retry after Retry-After seconds'
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
+      summary: Find the nodes and observers an identifier could mean
+      tags:
+      - Entities
   /iatas:
     get:
       produces:
@@ -7232,6 +7362,12 @@ paths:
         in: query
         name: range
         type: string
+      - description: Cover the whole range instead of starting at its first whole
+          hour, and count distinct packets. The first point can then start before
+          windowStart
+        in: query
+        name: exact
+        type: boolean
       produces:
       - application/json
       responses:
@@ -7553,6 +7689,10 @@ paths:
         in: query
         name: region
         type: string
+      - description: Include each node's name (true/false); omit for none
+        in: query
+        name: names
+        type: boolean
       produces:
       - application/json
       responses:
@@ -8878,9 +9018,15 @@ paths:
         in: query
         name: region
         type: string
-      - description: Start of window epoch ms (default last 24h)
+      - description: Start of window epoch ms, rounded down to the hour (default last
+          24h)
         in: query
         name: since
+        type: integer
+      - description: Exclusive end of window epoch ms, rounded down to the hour (default
+          no upper bound)
+        in: query
+        name: until
         type: integer
       produces:
       - application/json
@@ -8891,6 +9037,10 @@ paths:
             items:
               $ref: '#/definitions/github_com_MeshCore-Beacon_beacon-server_internal_api.PayloadBreakdownItem'
             type: array
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_api_handlers.APIError'
         "500":
           description: Internal Server Error
           schema:

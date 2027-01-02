@@ -151,10 +151,14 @@ func (cr *CachedReader) GetStatsObservations(ctx context.Context, iatas []string
 }
 
 // GetStatsPayloadBreakdown implements [api.Reader].
-func (cr *CachedReader) GetStatsPayloadBreakdown(ctx context.Context, iatas []string, since time.Time) ([]api.PayloadBreakdownItem, error) {
+func (cr *CachedReader) GetStatsPayloadBreakdown(ctx context.Context, iatas []string, since, until time.Time) ([]api.PayloadBreakdownItem, error) {
+	parts := []any{cr.sinceKey(since)}
+	if !until.IsZero() {
+		parts = append(parts, hourKey(until))
+	}
 	return cachedRollup(ctx, cr, keyStatsBreakdownPrefix, iatas, func(ctx context.Context) ([]api.PayloadBreakdownItem, error) {
-		return cr.inner.GetStatsPayloadBreakdown(ctx, iatas, since)
-	}, cr.sinceKey(since))
+		return cr.inner.GetStatsPayloadBreakdown(ctx, iatas, since, until)
+	}, parts...)
 }
 
 // GetStatsTopNodes implements [api.Reader].

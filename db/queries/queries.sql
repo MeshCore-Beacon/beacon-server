@@ -1636,6 +1636,18 @@ FROM src
 GROUP BY 1
 ORDER BY 1;
 
+-- name: GetNodeActivityPackets :one
+-- How many distinct packets a node originated were heard in [@since, @until) and when one last was, from raw rows.
+-- @late_from and @packet_until widen the packet bounds by the ingest clamp; the hearings decide.
+SELECT count(*)::bigint AS packets, max(h.heard_at)::timestamptz AS last_heard_at
+FROM packets p
+CROSS JOIN LATERAL (SELECT max(po.heard_at) AS heard_at FROM packet_observations po
+                    WHERE po.packet_hash = p.packet_hash
+                      AND po.heard_at >= @since::timestamptz AND po.heard_at < @until::timestamptz) h
+WHERE p.origin_pubkey = @origin_pubkey::bytea
+  AND p.last_heard_at >= @late_from::timestamptz AND p.first_heard_at < @packet_until::timestamptz
+  AND h.heard_at IS NOT NULL;
+
 -- name: GetNodeLatestPacket :one
 -- The node's most recently first-heard packet, one probe of idx_packets_origin.
 SELECT encode(p.packet_hash, 'hex') AS packet_hash_hex, GREATEST(p.first_heard_at, p.last_heard_at)::timestamptz AS heard_at
@@ -2015,13 +2027,13 @@ LEFT JOIN nodes n ON n.public_key = r.origin_pubkey
 ORDER BY r.observation_count DESC, r.origin_pubkey;
 
 -- name: GetStatsPayloadBreakdown :many
--- Payload-type observation counts since the given hour, from the hourly rollup.
+-- Payload-type observation counts for the hours in [@since, @until), from the hourly rollup.
 SELECT
   payload_type,
   SUM(count)::bigint AS count
 FROM analytics_hourly_payload_breakdown
 WHERE (COALESCE(cardinality(@iatas::bpchar[]), 0) = 0 OR iata = ANY(@iatas::bpchar[]))
-  AND hour >= @since::timestamptz
+  AND hour >= @since::timestamptz AND hour < @until::timestamptz
 GROUP BY payload_type
 ORDER BY count DESC;
 

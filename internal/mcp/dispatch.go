@@ -5,59 +5,30 @@ package mcp
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"log/slog"
 	"net/http"
 	"net/url"
-	"runtime/debug"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
 	"github.com/MeshCore-Beacon/beacon-server/internal/metrics"
 )
 
-// Error codes a tool can fail with.
-const (
-	codeInvalidArgument  = "INVALID_ARGUMENT"
-	codeNotFound         = "NOT_FOUND"
-	codeDeadlineExceeded = "DEADLINE_EXCEEDED"
-	codeTooLarge         = "RESPONSE_TOO_LARGE"
-	codeExhausted        = "RESOURCE_EXHAUSTED"
-	codeUnavailable      = "UNAVAILABLE"
-	codeInternal         = "INTERNAL"
-)
-
-// callError is a failure the model should see and can act on.
-type callError struct {
-	Code       string `json:"code"`
-	Message    string `json:"message"`
-	RetryAfter int    `json:"retryAfterSeconds,omitempty"`
-}
-
-func (e *callError) Error() string { return e.Code + ": " + e.Message }
-
-func errInvalid(format string, a ...any) *callError {
-	return &callError{Code: codeInvalidArgument, Message: fmt.Sprintf(format, a...)}
-}
-
 // get runs one public REST read in-process and returns its JSON body. The path is relative to
-// /api/v1 and comes only from the catalog or a tool's own code, never from a caller.
+// /api/v1 and comes only from this package's own code, never from a caller.
 func (s *service) get(ctx context.Context, path string, query url.Values) (json.RawMessage, error) {
 	b := budgetFrom(ctx)
-	if b == nil {
-		return nil, &callError{Code: codeInternal, Message: "The server could not run this request."}
-	}
-	if !b.spendRead() {
+	if b.reads == 0 {
 		return nil, &callError{Code: codeExhausted, Message: "This request needed too many lookups. Ask for less in one call."}
 	}
+	b.reads--
 	// Every read is charged, not only the HTTP request: one request can carry several calls.
-	if wait, ok := s.rate.take(b.caller.client, s.rpmFor(b.caller), 1); !ok {
+	if wait, ok := s.rate.take(b.caller.client, s.rpmFor(b.caller)); !ok {
 		return nil, &callError{Code: codeExhausted, Message: "Request rate limit exceeded. Retry later.", RetryAfter: wait}
 	}
 	target := "/api/v1" + path
@@ -72,30 +43,46 @@ func (s *service) get(ctx context.Context, path string, query url.Values) (json.
 	}
 	req.RemoteAddr = b.caller.addr
 	rec := &boundedRecorder{header: http.Header{}, limit: readMaxBytes}
-	if !s.serveRead(rec, req) {
-		return nil, &callError{Code: codeInternal, Message: "The server could not answer this request."}
-	}
+	s.reads.ServeHTTP(rec, req)
 	metrics.MCPReads.WithLabelValues(strconv.Itoa(rec.statusOr200() / 100 * 100)).Inc()
 	return decodeRead(ctx, rec)
 }
 
-// serveRead runs the handler and contains a panic. This call is outside the HTTP router's own
-// recovery, so a handler bug must not take the process down.
-func (s *service) serveRead(rec *boundedRecorder, req *http.Request) (ok bool) {
-	defer func() {
-		if p := recover(); p != nil {
-			slog.Error("mcp: read panicked", "component", "mcp", "path", req.URL.Path, "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
-			ok = false
-		}
-	}()
-	s.reads.ServeHTTP(rec, req)
-	return true
+// read makes one REST read and decodes it.
+func (s *service) read(ctx context.Context, path string, query url.Values, into any) error {
+	raw, err := s.get(ctx, path, query)
+	if err != nil {
+		return err
+	}
+	return decode(raw, into)
 }
+
+func decode(raw json.RawMessage, into any) error {
+	if json.Unmarshal(raw, into) != nil {
+		return errInternal(unreadable)
+	}
+	return nil
+}
+
+// registry reads one of the area lists, once per call however often it is needed.
+func (s *service) registry(ctx context.Context, path string, into any) error {
+	b := budgetFrom(ctx)
+	if b.registry[path] == nil {
+		raw, err := s.get(ctx, path, nil)
+		if err != nil {
+			return err
+		}
+		b.registry[path] = raw
+	}
+	return decode(b.registry[path], into)
+}
+
+var epochDemand = regexp.MustCompile(`must be epoch milliseconds between 0 and \d+, with`)
 
 func decodeRead(ctx context.Context, rec *boundedRecorder) (json.RawMessage, error) {
 	status := rec.statusOr200()
 	if rec.overflow {
-		return nil, &callError{Code: codeTooLarge, Message: "The result is too large. Narrow the area or time range, or lower the limit."}
+		return nil, &callError{Code: codeTooLarge, Message: tooLarge}
 	}
 	if status >= 200 && status < 300 {
 		return json.RawMessage(bytes.TrimSpace(rec.body.Bytes())), nil
@@ -108,28 +95,22 @@ func decodeRead(ctx context.Context, rec *boundedRecorder) (json.RawMessage, err
 	}
 	_ = json.Unmarshal(rec.body.Bytes(), &upstream)
 	retry, _ := strconv.Atoi(rec.header.Get("Retry-After"))
-	msg := strings.TrimSpace(upstream.Error.Message)
+	// Tools take ages and dates, so a client cannot act on a demand for epoch times.
+	msg := epochDemand.ReplaceAllString(strings.TrimSpace(upstream.Error.Message), "need")
 	switch {
 	case status == http.StatusNotFound:
-		return nil, &callError{Code: codeNotFound, Message: orDefault(msg, "Nothing matches that identifier.")}
+		return nil, &callError{Code: codeNotFound, Message: cmp.Or(msg, "Nothing matches that identifier.")}
 	case status == http.StatusBadRequest || status == http.StatusUnprocessableEntity:
-		return nil, &callError{Code: codeInvalidArgument, Message: orDefault(msg, "The server rejected these arguments.")}
+		return nil, &callError{Code: codeInvalidArgument, Message: cmp.Or(msg, "The server rejected these arguments.")}
 	case status == http.StatusTooManyRequests:
 		return nil, &callError{Code: codeExhausted, Message: "Request rate limit exceeded. Retry later.", RetryAfter: retry}
 	case status == http.StatusServiceUnavailable && (upstream.Error.Code == "deadline_exceeded" || ctx.Err() != nil):
-		return nil, &callError{Code: codeDeadlineExceeded, Message: orDefault(msg, "This took too long. Ask for a shorter time range or a smaller area."), RetryAfter: retry}
+		return nil, &callError{Code: codeDeadlineExceeded, Message: cmp.Or(msg, tooSlow), RetryAfter: retry}
 	case status == http.StatusServiceUnavailable:
-		return nil, &callError{Code: codeUnavailable, Message: orDefault(msg, "This data is not available right now. Retry later."), RetryAfter: retry}
+		return nil, &callError{Code: codeUnavailable, Message: cmp.Or(msg, "This data is not available right now. Retry later."), RetryAfter: retry}
 	}
 	// Other failures can carry internals; say nothing specific.
-	return nil, &callError{Code: codeInternal, Message: "The server could not answer this request."}
-}
-
-func orDefault(s, d string) string {
-	if s == "" {
-		return d
-	}
-	return s
+	return nil, errInternal(cannotAnswer)
 }
 
 // boundedRecorder holds a handler's response up to limit bytes and drops the rest.
@@ -168,17 +149,4 @@ func (r *boundedRecorder) statusOr200() int {
 		return http.StatusOK
 	}
 	return r.status
-}
-
-// publicError turns a failure into a protocol error that is safe to show a client.
-func publicError(err error) error {
-	var ce *callError
-	if errors.As(err, &ce) {
-		code := int64(jsonrpc.CodeInternalError)
-		if ce.Code == codeInvalidArgument {
-			code = jsonrpc.CodeInvalidParams
-		}
-		return &jsonrpc.Error{Code: code, Message: ce.Code + ": " + ce.Message}
-	}
-	return &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: codeInternal + ": The server could not answer this request."}
 }

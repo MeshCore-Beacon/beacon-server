@@ -121,7 +121,7 @@ func (s *stubReader) GetStatsObservations(_ context.Context, _ []string, _ time.
 	return nil, nil
 }
 
-func (s *stubReader) GetStatsPayloadBreakdown(_ context.Context, _ []string, _ time.Time) ([]api.PayloadBreakdownItem, error) {
+func (s *stubReader) GetStatsPayloadBreakdown(_ context.Context, _ []string, _, _ time.Time) ([]api.PayloadBreakdownItem, error) {
 	return nil, nil
 }
 
@@ -192,6 +192,14 @@ func (s *stubReader) GetObserverTelemetryBucketed(_ context.Context, _ uuid.UUID
 
 func (s *stubReader) GetObserverActivity(_ context.Context, _ uuid.UUID, _, _ time.Duration, _ time.Time) (*api.ObserverActivity, error) {
 	return nil, nil
+}
+
+func (s *stubReader) GetNodeActivityExact(_ context.Context, _ uuid.UUID, _ time.Duration) (*api.NodeActivity, error) {
+	return nil, nil
+}
+
+func (s *stubReader) FindEntities(_ context.Context, _ api.EntityQuery) (api.EntityMatches, error) {
+	return api.EntityMatches{}, nil
 }
 
 func (s *stubReader) GetNodeActivity(_ context.Context, _ uuid.UUID, _ time.Duration) (*api.NodeActivity, error) {

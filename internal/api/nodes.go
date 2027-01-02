@@ -42,6 +42,10 @@ type NodeActivitySummary struct {
 	SNRAvg       *float64 `json:"snrAvg"`
 	RSSIAvg      *float64 `json:"rssiAvg"`
 	HopAvg       *float64 `json:"hopAvg"`
+	// Exact windows only. DistinctPackets is how many different packets the hearings were of, left out when raw
+	// rows for part of the window are gone; LastHeardAt is the newest hearing still stored in it, epoch ms.
+	DistinctPackets *int64 `json:"distinctPackets,omitempty"`
+	LastHeardAt     *int64 `json:"lastHeardAt,omitempty"`
 }
 
 // NodeActivityLatest is the node's most recently heard packet.
@@ -52,9 +56,12 @@ type NodeActivityLatest struct {
 
 // NodeActivity is the hourly heard-activity of the packets a node originated.
 type NodeActivity struct {
-	WindowStart int64 `json:"windowStart"` // inclusive, epoch ms, on the hour
+	WindowStart int64 `json:"windowStart"` // inclusive, epoch ms, on the hour unless the window is exact
 	WindowEnd   int64 `json:"windowEnd"`   // exclusive, epoch ms; the last hour is still filling
 	GeneratedAt int64 `json:"generatedAt"`
+	// RequestedStart is set when an exact window was asked for and windowStart had to be later: the raw rows
+	// between them are gone, so what was heard then is unknown. Epoch ms.
+	RequestedStart *int64 `json:"requestedStart,omitempty"`
 	// Hours before rolledUntil come from rollups and from rawFrom on from raw rows; when rawFrom is later, the
 	// hours between are uncovered, not quiet.
 	RolledUntil *int64 `json:"rolledUntil,omitempty"` // end of the newest complete rollup hour, epoch ms

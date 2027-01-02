@@ -48,6 +48,8 @@ type stubReader struct {
 	getNode                      func(ctx context.Context, nodeID uuid.UUID) (*api.Node, error)
 	getNodeNeighbors             func(ctx context.Context, nodeID uuid.UUID) ([]api.NodeNeighbor, error)
 	getNodeActivity              func(ctx context.Context, nodeID uuid.UUID, window time.Duration) (*api.NodeActivity, error)
+	getNodeActivityExact         func(ctx context.Context, nodeID uuid.UUID, window time.Duration) (*api.NodeActivity, error)
+	findEntities                 func(ctx context.Context, q api.EntityQuery) (api.EntityMatches, error)
 	listNodeObservations         func(ctx context.Context, nodeID uuid.UUID, cursor int64, limit int32) (api.Page[api.PacketObservationSummary], error)
 	searchPacketsByHashPrefix    func(ctx context.Context, lo, hi []byte, payloadTypes, routeTypes []int16, iatas []string, scopes []string, since, until time.Time, cursor int64, limit int32) (api.Page[api.PacketSummary], error)
 	listPackets                  func(ctx context.Context, payloadTypes, routeTypes []int16, iatas []string, scopes []string, since, until time.Time, cursor int64, pageCursor *api.PacketCursor, limit int32) (api.PacketPage, error)
@@ -56,7 +58,7 @@ type stubReader struct {
 	getRadioPresets              func(ctx context.Context, preset string, iatas []string) ([]api.RadioPreset, error)
 	getStatsOverview             func(ctx context.Context, iatas []string) (*api.StatsOverview, error)
 	getStatsObservations         func(ctx context.Context, iatas []string, since time.Time) ([]api.ObservationPoint, error)
-	getStatsPayloadBreakdown     func(ctx context.Context, iatas []string, since time.Time) ([]api.PayloadBreakdownItem, error)
+	getStatsPayloadBreakdown     func(ctx context.Context, iatas []string, since, until time.Time) ([]api.PayloadBreakdownItem, error)
 	getStatsTopNodes             func(ctx context.Context, iatas []string, since time.Time, limit int32) ([]api.TopNode, error)
 	getStatsTopObservers         func(ctx context.Context, iatas []string, since time.Time, limit int32) ([]api.TopObserver, error)
 	getStatsTopAdvertisers       func(ctx context.Context, iatas []string, since time.Time, limit int32, sort api.AdvertiserSort) ([]api.TopAdvertiser, error)
@@ -289,6 +291,20 @@ func (s stubReader) GetNodeNeighbors(ctx context.Context, nodeID uuid.UUID) ([]a
 	return nil, nil
 }
 
+func (s stubReader) GetNodeActivityExact(ctx context.Context, nodeID uuid.UUID, window time.Duration) (*api.NodeActivity, error) {
+	if s.getNodeActivityExact != nil {
+		return s.getNodeActivityExact(ctx, nodeID, window)
+	}
+	return nil, nil
+}
+
+func (s stubReader) FindEntities(ctx context.Context, q api.EntityQuery) (api.EntityMatches, error) {
+	if s.findEntities != nil {
+		return s.findEntities(ctx, q)
+	}
+	return api.EntityMatches{}, nil
+}
+
 func (s stubReader) GetNodeActivity(ctx context.Context, nodeID uuid.UUID, window time.Duration) (*api.NodeActivity, error) {
 	if s.getNodeActivity != nil {
 		return s.getNodeActivity(ctx, nodeID, window)
@@ -352,9 +368,9 @@ func (s stubReader) GetStatsObservations(ctx context.Context, iatas []string, si
 	return nil, nil
 }
 
-func (s stubReader) GetStatsPayloadBreakdown(ctx context.Context, iatas []string, since time.Time) ([]api.PayloadBreakdownItem, error) {
+func (s stubReader) GetStatsPayloadBreakdown(ctx context.Context, iatas []string, since, until time.Time) ([]api.PayloadBreakdownItem, error) {
 	if s.getStatsPayloadBreakdown != nil {
-		return s.getStatsPayloadBreakdown(ctx, iatas, since)
+		return s.getStatsPayloadBreakdown(ctx, iatas, since, until)
 	}
 	return nil, nil
 }
